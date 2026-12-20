@@ -47,7 +47,17 @@ FREE_TEXT = [("main_sale", "sale_id", "car_name", CAR_MODELS), ("main_sale", "sa
 WORD = re.compile(r"[^\W\d_]{2,}")  # letters in any script (Bangla too), 2 or more
 # Tables that would need rules before they can hold data; the run stops if they aren't empty.
 MUST_BE_EMPTY = ["main_jobcard", "main_customerrequest", "main_diagnosis", "main_issuedemand",
-                 "main_issuedemandengineer", "auth_user", "django_admin_log"]
+                 "main_issuedemandengineer", "main_car", "main_item", "auth_user", "django_admin_log"]
+# Fail closed: every text column of every other main_* table needs a rule here, or the run stops.
+TEXT_COLUMNS = {
+    "main_sale.customer_name": "fake", "main_sale.car_reg": "fake", "main_sale.car_name": "fake",
+    "main_sale.color": "fake", "main_sale.payment_status": "keep: one of five fixed values (checked)",
+    "main_cost.cost_name": "fake",
+    "main_stuff.stuff_name": "fake", "main_stuff.stuff_father": "fake", "main_stuff.stuff_nid": "fake",
+    "main_stuff.stuff_address": "fake", "main_stuff.stuff_mobile": "fake",
+    "main_stuff.join_date": "keep: a date (checked)",
+    "main_service.service_name": "keep: the shop's own service catalog",
+}
 KNOWN_PREFIXES = ("main_", "auth_", "django_", "sqlite_autoindex_", "sqlite_sequence")
 
 
@@ -86,14 +96,16 @@ def fake_reg(v: str) -> str:
     return f"Chatta Metro-{REG_LETTERS[n % 9]} {11 + n // 9 % 89}-{n // 801 % 9000 + 1000}"
 
 
+def text_columns(db: sqlite3.Connection) -> list[tuple[str, str]]:
+    """(table, column) for every text column of every main_* table."""
+    tables = [t for (t,) in db.execute("select name from sqlite_master where type='table' and name like 'main_%'")]
+    return [(t, c[1]) for t in tables for c in db.execute(f"pragma table_info({t})").fetchall()
+            if re.search("char|text", c[2], re.I)]
+
+
 def text_values(db: sqlite3.Connection) -> list[str]:
     """Every text value in every main_* table."""
-    out = []
-    for (table,) in db.execute("select name from sqlite_master where type='table' and name like 'main_%'"):
-        cols = [c[1] for c in db.execute(f"pragma table_info({table})") if re.search("char|text", c[2], re.I)]
-        for col in cols:
-            out += [v for (v,) in db.execute(f"select {col} from {table}") if v]
-    return out
+    return [v for t, c in text_columns(db) for (v,) in db.execute(f"select {c} from {t}") if v]
 
 
 def check_schema(db: sqlite3.Connection) -> None:
@@ -107,6 +119,15 @@ def check_schema(db: sqlite3.Connection) -> None:
     for table in MUST_BE_EMPTY:
         if db.execute(f"select count(*) from {table}").fetchone()[0]:
             fail(f"{table} has rows: add anonymization rules for it first")
+    for table, col in text_columns(db):
+        if table not in MUST_BE_EMPTY and f"{table}.{col}" not in TEXT_COLUMNS:
+            fail(f"{table}.{col} has no rule: add it to TEXT_COLUMNS")
+    if db.execute("select count(*) from main_sale where coalesce(payment_status, 'unpaid') "
+                  "not in ('cash', 'bkash', 'nagad', 'card', 'unpaid')").fetchone()[0]:
+        fail("main_sale.payment_status holds free text: add a rule")
+    if db.execute("select count(*) from main_stuff where coalesce(join_date, '') != '' "
+                  "and join_date not glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'").fetchone()[0]:
+        fail("main_stuff.join_date holds free text: add a rule")
 
 
 def personal_words(value: str | None, generic: set[str]) -> list[str]:
