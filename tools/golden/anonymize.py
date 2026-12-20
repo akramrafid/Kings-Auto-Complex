@@ -3,13 +3,13 @@
 Personal data is replaced with deterministic fakes (the same real value always gets the same
 fake within one run, so searches and relations keep working). Amounts, dates, services and
 every relation are kept exactly. The key is random per run and never stored, so a fake can't
-be traced back to the real value. The copy is built and verified in data/scratch (git-ignored)
-and only then moved to the output path, so a failed run never leaves real data there.
+be traced back to the real value. Free text (car names, expense names, colors) is replaced by
+values from fixed generic lists, so no real text, such as a landlord's or supplier's name, can
+reach the committed copy. The copy is built and verified in data/scratch (git-ignored) and only
+then moved to the output path, so a failed run never leaves real data there.
 
 Usage, from the repo root:
     python tools/golden/anonymize.py data/db.work.sqlite3 golden/anon/db.anon.sqlite3
-Free-text values kept because they are common are listed in data/anon-kept-values.txt for a
-one-off human review (that file is git-ignored).
 """
 from __future__ import annotations
 
@@ -20,13 +20,11 @@ import re
 import secrets
 import sqlite3
 import sys
-from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 TMP = REPO / "data" / "scratch" / "anon.tmp.sqlite3"
-KEPT_REPORT = REPO / "data" / "anon-kept-values.txt"
 KEY = secrets.token_bytes(32)
 FIRST = ["Rahim", "Karim", "Jamal", "Kamal", "Selim", "Rafiq", "Habib", "Sohel", "Shakil", "Rasel",
          "Mamun", "Faruk", "Babul", "Jahid", "Nayeem", "Tanvir", "Sabbir", "Arif", "Rubel", "Shahin",
@@ -34,11 +32,19 @@ FIRST = ["Rahim", "Karim", "Jamal", "Kamal", "Selim", "Rafiq", "Habib", "Sohel",
 LAST = ["Hossain", "Uddin", "Ahmed", "Islam", "Rahman", "Mia", "Chowdhury", "Khan", "Alam", "Sarkar"]
 AREAS = ["Agrabad", "Halishahar", "Pahartali", "Khulshi", "Panchlaish", "Bayezid", "Chawkbazar", "Patenga"]
 REG_LETTERS = ["Ka", "Kha", "Ga", "Gha", "Cha", "Ta", "Tha", "Ba", "Ha"]
-KEEP_IF_SEEN = 5  # free text this common is generic ("Lunch", "Axio"); rarer text may identify someone
+CAR_MODELS = ["Axio", "Premio", "Allion", "Corolla", "X Corolla", "Noah", "Voxy", "Esquire", "Hiace", "Probox",
+              "Fielder", "Aqua", "Vitz", "Yaris", "Camry", "Mark X", "Harrier", "Prado", "Land Cruiser", "Hilux",
+              "Pajero", "Outlander", "Vezel", "Grace", "Civic", "CR-V", "X-Trail", "Sunny", "Swift", "Wagon R"]
+EXPENSES = ["Lunch", "Breakfast", "Tea", "Staff lunch", "Guest entertainment", "Diesel", "Petrol", "Octane",
+            "CNG", "Generator fuel", "Electric bill", "Water bill", "Internet bill", "Shop rent", "Shampoo",
+            "Polish compound", "Paint", "Thinner", "Masking tape", "Sand paper", "Spare parts", "Engine oil",
+            "Grease", "Cleaning cloth", "Detergent", "Transport", "Rickshaw fare", "Courier", "Mobile recharge",
+            "Stationery", "Tools", "Repair", "Overtime", "Staff advance", "Waste disposal", "Water purchase"]
+COLORS = ["black", "white", "red wine", "mica blue", "blue", "sky blue", "gray", "golden", "silver", "bronze",
+          "pearl white", "cheery", "red", "green", "yellow", "orange", "pink"]  # the sale form's presets
+FREE_TEXT = [("main_sale", "sale_id", "car_name", CAR_MODELS), ("main_sale", "sale_id", "color", COLORS),
+             ("main_cost", "cost_id", "cost_name", EXPENSES)]
 WORD = re.compile(r"[^\W\d_]{2,}")  # letters in any script (Bangla too), 2 or more
-PHONE = re.compile(r"01\d{9}")
-FREE_TEXT = [("main_sale", "sale_id", "car_name"), ("main_sale", "sale_id", "color"),
-             ("main_cost", "cost_id", "cost_name")]
 # Tables that would need rules before they can hold data; the run stops if they aren't empty.
 MUST_BE_EMPTY = ["main_jobcard", "main_customerrequest", "main_diagnosis", "main_issuedemand",
                  "main_issuedemandengineer", "auth_user", "django_admin_log"]
@@ -55,11 +61,6 @@ def read_only(path: Path) -> sqlite3.Connection:
 
 def digits(value: str) -> str:
     return re.sub(r"\D", "", value)
-
-
-def has_phone(value: str) -> bool:
-    """Also catches numbers written as "01711 223344", "01711-223344" or "+88 01711223344"."""
-    return bool(PHONE.search(digits(value)))
 
 
 def h(value: str, salt: str) -> int:
@@ -112,21 +113,14 @@ def personal_words(value: str | None, generic: set[str]) -> list[str]:
     return [w for w in WORD.findall(value or "") if w.lower() not in generic]
 
 
-def anonymize_staff(db: sqlite3.Connection, generic: set[str], first: list[str], last: list[str]) -> dict[str, str]:
-    """Replace staff personal data; return real name word -> fake name word, for free text."""
-    word_map: dict[str, str] = {}
+def anonymize_staff(db: sqlite3.Connection, generic: set[str], first: list[str], last: list[str]) -> None:
     rows = db.execute("select stuff_id, stuff_name, stuff_father, stuff_nid, stuff_address, stuff_mobile "
                       "from main_stuff").fetchall()
     for sid, name, father, nid, address, mobile in rows:
         new = {}
         for col, real in (("stuff_name", name), ("stuff_father", father)):
-            personal = personal_words(real, generic)
-            if not personal:
-                continue  # empty, or a workshop section name like "Wash"
-            fake = f"{first[h(real, 'first') % len(first)]} {last[h(real, 'last') % len(last)]}"
-            new[col] = fake
-            for real_w, fake_w in zip(personal, fake.split() * len(personal)):
-                word_map.setdefault(real_w.lower(), fake_w)
+            if personal_words(real, generic):  # otherwise empty, or a workshop section name like "Wash"
+                new[col] = f"{first[h(real, 'first') % len(first)]} {last[h(real, 'last') % len(last)]}"
         if nid:
             new["stuff_nid"] = fake_digits(nid)
         if address:
@@ -136,51 +130,40 @@ def anonymize_staff(db: sqlite3.Connection, generic: set[str], first: list[str],
         if new:
             sets = ", ".join(f"{c} = ?" for c in new)
             db.execute(f"update main_stuff set {sets} where stuff_id = ?", [*new.values(), sid])
-    return word_map
 
 
-def scrub_free_text(db: sqlite3.Connection, table: str, pk: str, col: str,
-                    word_map: dict[str, str]) -> tuple[int, list[str]]:
-    """Swap staff names inside the text, then replace rare values with common ones."""
-    pattern = re.compile(r"\b(" + "|".join(map(re.escape, sorted(word_map, key=len, reverse=True))) + r")\b",
-                         re.IGNORECASE) if word_map else None
-    rows = db.execute(f"select {pk}, {col} from {table} where coalesce({col}, '') != ''").fetchall()
-    swapped = {r[0]: pattern.sub(lambda m: word_map[m.group(0).lower()], r[1]) if pattern else r[1] for r in rows}
-    counts = Counter(swapped.values())
-    common = sorted(v for v, k in counts.items() if k >= KEEP_IF_SEEN and not has_phone(v))
-    if not common:
-        fail(f"{table}.{col}: no value is common enough to keep; add a rule")
+def replace_free_text(db: sqlite3.Connection, table: str, pk: str, col: str, pool: list[str]) -> int:
+    """Keep a value only if it already is a list entry; map every other value to one."""
+    canonical = {v.lower(): v for v in pool}
     changed = 0
-    for row_pk, original in rows:
-        value = swapped[row_pk]
-        if counts[value] < KEEP_IF_SEEN or has_phone(value):
-            value = common[h(value, col) % len(common)]
-        if value != original:
-            db.execute(f"update {table} set {col} = ? where {pk} = ?", (value, row_pk))
+    for row_pk, value in db.execute(f"select {pk}, {col} from {table} where coalesce({col}, '') != ''").fetchall():
+        new = canonical.get(value.strip().lower()) or pool[h(value, col) % len(pool)]
+        if new != value:
+            db.execute(f"update {table} set {col} = ? where {pk} = ?", (new, row_pk))
             changed += 1
-    return changed, common
+    return changed
 
 
-def anonymize(db: sqlite3.Connection, generic: set[str], first: list[str], last: list[str]) -> tuple[dict, dict]:
+def anonymize(db: sqlite3.Connection, generic: set[str], first: list[str], last: list[str],
+              pools: dict[str, list[str]]) -> dict[str, int]:
     db.execute("pragma secure_delete = on")
     check_schema(db)
-    word_map = anonymize_staff(db, generic, first, last)
-    report: dict[str, int] = {"staff name words mapped": len(word_map)}
+    anonymize_staff(db, generic, first, last)
+    report: dict[str, int] = {}
     for pk, mobile in db.execute("select sale_id, customer_name from main_sale "
                                  "where coalesce(customer_name, '') not in ('', '01')").fetchall():
         db.execute("update main_sale set customer_name = ? where sale_id = ?", (fake_mobile(mobile), pk))
     for pk, reg in db.execute("select sale_id, car_reg from main_sale where coalesce(car_reg, '') != ''").fetchall():
         db.execute("update main_sale set car_reg = ? where sale_id = ?", (fake_reg(reg), pk))
-    kept: dict[str, list[str]] = {}
-    for table, pk, col in FREE_TEXT:
-        report[f"{table}.{col} changed"], kept[f"{table}.{col}"] = scrub_free_text(db, table, pk, col, word_map)
+    for table, pk, col, _pool in FREE_TEXT:
+        report[f"{table}.{col} replaced"] = replace_free_text(db, table, pk, col, pools[col])
     report["django_session rows removed"] = db.execute("delete from django_session").rowcount
     db.commit()
     db.execute("vacuum")  # drop freed pages that still hold the original text
-    return report, kept
+    return report
 
 
-def verify(src: sqlite3.Connection, out: Path, generic: set[str]) -> None:
+def verify(src: sqlite3.Connection, out: Path, generic: set[str], pools: dict[str, list[str]]) -> None:
     with closing(read_only(out)) as db:
         for table, col in (("main_sale", "customer_name"), ("main_sale", "car_reg"), ("main_stuff", "stuff_nid"),
                            ("main_stuff", "stuff_address"), ("main_stuff", "stuff_mobile")):
@@ -188,6 +171,12 @@ def verify(src: sqlite3.Connection, out: Path, generic: set[str]) -> None:
             kept = sum(1 for (v,) in db.execute(f"select distinct {col} from {table}") if v in originals)
             if kept:
                 fail(f"{table}.{col}: {kept} original values kept")
+        for table, _pk, col, _pool in FREE_TEXT:
+            pool = pools[col]
+            stray = db.execute(f"select count(*) from {table} where coalesce({col}, '') != '' and {col} not in "
+                               f"({','.join('?' * len(pool))})", pool).fetchone()[0]
+            if stray:
+                fail(f"{table}.{col}: {stray} values are not from the generic list")
         fake = {r[0]: r[1:] for r in db.execute("select stuff_id, stuff_name, stuff_father from main_stuff")}
         for sid, name, father in src.execute("select stuff_id, stuff_name, stuff_father from main_stuff"):
             for real, now in ((name, fake[sid][0]), (father, fake[sid][1])):
@@ -227,22 +216,25 @@ def main(src_arg: str, out_arg: str) -> None:
         last = [w for w in LAST if w.lower() not in real]
         if not first or not last:
             fail("every fake name collides with a real one; extend FIRST/LAST")
+        personal = real - generic  # e.g. a car model like "Sunny" is also a common nickname
+        pools = {col: [v for v in pool if not {w.lower() for w in WORD.findall(v)} & personal]
+                 for _t, _pk, col, pool in FREE_TEXT}
+        if not all(pools.values()):
+            fail("a generic list collides entirely with real names; extend it")
         for suffix in ("", "-journal", "-wal", "-shm"):
             Path(f"{TMP}{suffix}").unlink(missing_ok=True)
         try:
             with closing(sqlite3.connect(TMP)) as db:
                 src.backup(db)  # consistent copy, even with a journal or WAL next to the source
-                report, kept = anonymize(db, generic, first, last)
-            verify(src, TMP, generic)
+                report = anonymize(db, generic, first, last, pools)
+            verify(src, TMP, generic, pools)
         except BaseException:
             TMP.unlink(missing_ok=True)
             raise
     os.replace(TMP, out)
-    KEPT_REPORT.write_text("\n".join(f"[{col}]\n" + "\n".join(vals) for col, vals in kept.items()) + "\n",
-                           encoding="utf-8")
     for k, v in report.items():
         print(f"{k}: {v}")
-    print(f"verified, then written to {out}; kept common values listed in {KEPT_REPORT.relative_to(REPO)}")
+    print(f"verified, then written to {out}")
 
 
 if __name__ == "__main__":
