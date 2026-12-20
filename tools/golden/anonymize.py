@@ -48,16 +48,33 @@ WORD = re.compile(r"[^\W\d_]{2,}")  # letters in any script (Bangla too), 2 or m
 # Tables that would need rules before they can hold data; the run stops if they aren't empty.
 MUST_BE_EMPTY = ["main_jobcard", "main_customerrequest", "main_diagnosis", "main_issuedemand",
                  "main_issuedemandengineer", "main_car", "main_item", "auth_user", "django_admin_log"]
-# Fail closed: every text column of every other main_* table needs a rule here, or the run stops.
-TEXT_COLUMNS = {
-    "main_sale.customer_name": "fake", "main_sale.car_reg": "fake", "main_sale.car_name": "fake",
-    "main_sale.color": "fake", "main_sale.payment_status": "keep: one of five fixed values (checked)",
-    "main_cost.cost_name": "fake",
-    "main_stuff.stuff_name": "fake", "main_stuff.stuff_father": "fake", "main_stuff.stuff_nid": "fake",
-    "main_stuff.stuff_address": "fake", "main_stuff.stuff_mobile": "fake",
-    "main_stuff.join_date": "keep: a date (checked)",
-    "main_service.service_name": "keep: the shop's own service catalog",
-}
+# Fail closed: every column of every other main_* table needs a rule here, or the run stops.
+#   fake: replaced above and verified; number: integer/real/NULL only; date: NULL or YYYY-MM-DD text;
+#   payment: one of PAYMENT; service: one of APPROVED_SERVICES.
+NUMBER = ("main_cost.cost_id main_cost.cost_amount main_dues.due_id main_dues.due_total main_dues.due_received "
+          "main_dues.memo_id_id main_salary.salary_id main_salary.total main_salary.paid_status "
+          "main_salary.stuff_id main_sale.sale_id main_sale.memo_id main_sale.qty main_sale.sale_total "
+          "main_sale.service_id main_sale.stuff_id main_service.service_id main_service.service_charge "
+          "main_stock.stock_id main_stock.qty main_stock.item_id main_stuff.stuff_id main_stuff.stuff_salary "
+          "main_stuff.duty_days").split()
+DATE = ("main_cost.cost_date main_dues.due_date main_dues.due_received_date main_salary.salary_date "
+        "main_sale.sale_date main_stuff.join_date").split()
+FAKE = ("main_sale.customer_name main_sale.car_reg main_sale.car_name main_sale.color main_cost.cost_name "
+        "main_stuff.stuff_name main_stuff.stuff_father main_stuff.stuff_nid main_stuff.stuff_address "
+        "main_stuff.stuff_mobile").split()
+COLUMNS = {**dict.fromkeys(NUMBER, "number"), **dict.fromkeys(DATE, "date"), **dict.fromkeys(FAKE, "fake"),
+           "main_sale.payment_status": "payment", "main_service.service_name": "service"}
+PAYMENT = ("cash", "bkash", "nagad", "card", "unpaid")
+# The shop's catalog, reviewed by hand: no personal names. A new or renamed service stops the run
+# until it is reviewed and added here. Its words also mark workshop-section "staff" (Wash, Paint).
+APPROVED_SERVICES = [
+    "Full Wash (Sedan)", "Full Wash (SUV)", "Half Wash (Sedan)", "Half Wash (SUV)", "Engine Oil Change",
+    "Mechanical Service", "Regular Polish (Sedan)", "Regular Polish (SUV)", "Pro-Polish (Sedan)",
+    "Pro-Polish (SUV)", "Platinum Package (Sedan)", "Platinum Package (SUV)", "Hybrid Battery Service",
+    "Deep Clean Package (Sedan)", "Deep Clean Package (SUV)", "Gold Package (Sedan)", "Gold Package (SUV)",
+    "Health Checkup", "Dent & Paint", "Bike Full Wash", "Full Wash & Engine Oil Change (Sedan)",
+    "Full Wash & Engine Oil Change (SUV)", "BIKE WASH & POLISH", "PREMIUM POLISH PACKAGE (SEDAN)",
+    "PREMIUM POLISH PACKAGE (SUV)", "Full Wash (LARGE SUV)"]
 KNOWN_PREFIXES = ("main_", "auth_", "django_", "sqlite_autoindex_", "sqlite_sequence")
 
 
@@ -96,16 +113,15 @@ def fake_reg(v: str) -> str:
     return f"Chatta Metro-{REG_LETTERS[n % 9]} {11 + n // 9 % 89}-{n // 801 % 9000 + 1000}"
 
 
-def text_columns(db: sqlite3.Connection) -> list[tuple[str, str]]:
-    """(table, column) for every text column of every main_* table."""
+def all_columns(db: sqlite3.Connection) -> list[tuple[str, str]]:
+    """(table, column) for every column of every main_* table, whatever its declared type."""
     tables = [t for (t,) in db.execute("select name from sqlite_master where type='table' and name like 'main_%'")]
-    return [(t, c[1]) for t in tables for c in db.execute(f"pragma table_info({t})").fetchall()
-            if re.search("char|text", c[2], re.I)]
+    return [(t, c[1]) for t in tables for c in db.execute(f"pragma table_info({t})").fetchall()]
 
 
 def text_values(db: sqlite3.Connection) -> list[str]:
-    """Every text value in every main_* table."""
-    return [v for t, c in text_columns(db) for (v,) in db.execute(f"select {c} from {t}") if v]
+    """Every value stored as text anywhere in a main_* table (SQLite doesn't enforce declared types)."""
+    return [v for t, c in all_columns(db) for (v,) in db.execute(f"select {c} from {t} where typeof({c}) = 'text'")]
 
 
 def check_schema(db: sqlite3.Connection) -> None:
@@ -119,15 +135,24 @@ def check_schema(db: sqlite3.Connection) -> None:
     for table in MUST_BE_EMPTY:
         if db.execute(f"select count(*) from {table}").fetchone()[0]:
             fail(f"{table} has rows: add anonymization rules for it first")
-    for table, col in text_columns(db):
-        if table not in MUST_BE_EMPTY and f"{table}.{col}" not in TEXT_COLUMNS:
-            fail(f"{table}.{col} has no rule: add it to TEXT_COLUMNS")
-    if db.execute("select count(*) from main_sale where coalesce(payment_status, 'unpaid') "
-                  "not in ('cash', 'bkash', 'nagad', 'card', 'unpaid')").fetchone()[0]:
-        fail("main_sale.payment_status holds free text: add a rule")
-    if db.execute("select count(*) from main_stuff where coalesce(join_date, '') != '' "
-                  "and join_date not glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'").fetchone()[0]:
-        fail("main_stuff.join_date holds free text: add a rule")
+    approved = {s.strip().casefold() for s in APPROVED_SERVICES}
+    for table, col in all_columns(db):
+        if table in MUST_BE_EMPTY:
+            continue
+        kind = COLUMNS.get(f"{table}.{col}")
+        if kind is None:
+            fail(f"{table}.{col} has no rule: add it to COLUMNS")
+        bad = {"number": f"typeof({col}) not in ('integer', 'real', 'null')",
+               "date": f"coalesce({col}, '') != '' and (typeof({col}) != 'text' "  # blank join dates exist
+                       f"or {col} not glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
+               "payment": f"coalesce({col}, 'unpaid') not in ({','.join(repr(p) for p in PAYMENT)})"}.get(kind)
+        if bad and db.execute(f"select count(*) from {table} where {bad}").fetchone()[0]:
+            fail(f"{table}.{col} holds values its rule ({kind}) doesn't allow")
+        if kind == "service":
+            unknown = sum(1 for (v,) in db.execute(f"select {col} from {table}")
+                          if (v or "").strip().casefold() not in approved)
+            if unknown:
+                fail(f"{unknown} service names aren't in APPROVED_SERVICES: review them and add them")
 
 
 def personal_words(value: str | None, generic: set[str]) -> list[str]:
@@ -229,8 +254,7 @@ def main(src_arg: str, out_arg: str) -> None:
     TMP.parent.mkdir(parents=True, exist_ok=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     with closing(read_only(Path(src_arg))) as src:
-        generic = {w.lower() for (n,) in src.execute("select service_name from main_service")
-                   for w in WORD.findall(n or "")}
+        generic = {w.lower() for n in APPROVED_SERVICES for w in WORD.findall(n)}  # reviewed, not from the data
         real = {w.lower() for row in src.execute("select stuff_name, stuff_father from main_stuff")
                 for v in row for w in WORD.findall(v or "")}
         first = [w for w in FIRST if w.lower() not in real]  # a fake must never equal a real name word
