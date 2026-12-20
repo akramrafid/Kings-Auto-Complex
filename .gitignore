@@ -1,5 +1,7 @@
 # Shop data: live database, copies and backups hold customer mobiles and staff NIDs
 *.sqlite3
+# The anonymized copy is the committed test baseline (verified by tools/golden/anonymize.py)
+!golden/anon/db.anon.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal
 *.sqlite3-shm
