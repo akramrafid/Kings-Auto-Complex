@@ -15,7 +15,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
 import sys
 from contextlib import closing
@@ -76,11 +75,24 @@ def to_json(v: Any) -> Any:
 
 def write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8",
+                    newline="\n")
 
 
-def page(client: Any, method: str, path: str, data: dict | None = None, keys: list[str] = ()) -> dict:
-    resp = getattr(client, method)(path, data or {})
+def fresh_copy(source: Path, target: Path) -> None:
+    """A consistent copy via SQLite's backup API, with no leftover journal from a crashed run."""
+    from django.db import connections
+    connections.close_all()  # Windows can't replace a file that's still open
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        Path(f"{target}{suffix}").unlink(missing_ok=True)
+    with closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as src, closing(sqlite3.connect(target)) as dst:
+        src.backup(dst)
+
+
+def page(method: str, path: str, data: dict | None = None, keys: list[str] = ()) -> dict:
+    """One request from a fresh browser, so a range remembered by another report can't leak in."""
+    from django.test import Client
+    resp = getattr(Client(), method)(path, data or {})
     out = {"request": {"method": method.upper(), "path": path, "data": data or {}}, "status": resp.status_code}
     if keys:
         out["context"] = {k: to_json(resp.context.get(k)) if resp.context else None for k in keys}
@@ -107,57 +119,56 @@ def capture_reads() -> dict[str, Any]:
     from django.db.models import Count
     from django.test import Client
     from main.models import Cost, Sale, Stuff
-    r: dict[str, Any] = {"monthly_statement_default": page(Client(), "get", "/monthly-statement/", keys=STATEMENT_KEYS)}
-    c = Client()
-    r["sale_form"] = page(c, "get", "/sale/", keys=["current_memo_id"])
-    r["jobcard_form"] = page(c, "get", "/job-card/", keys=["order_id"])
-    r["sales_today"] = page(c, "get", "/sales-list/", keys=["sales"])
+    r: dict[str, Any] = {"monthly_statement_default": page("get", "/monthly-statement/", keys=STATEMENT_KEYS)}
+    r["sale_form"] = page("get", "/sale/", keys=["current_memo_id"])
+    r["jobcard_form"] = page("get", "/job-card/", keys=["order_id"])
+    r["sales_today"] = page("get", "/sales-list/", keys=["sales"])
     for p in (1, 2):
-        r[f"sales_all_p{p}"] = page(c, "get", "/sales-list-all/", {"page": p}, keys=["sales"])
+        r[f"sales_all_p{p}"] = page("get", "/sales-list-all/", {"page": p}, keys=["sales"])
     mobile = (Sale.objects.exclude(customer_name__in=["", "01"]).exclude(customer_name__isnull=True)
-              .order_by("sale_id").values_list("customer_name", flat=True).first())
+              .order_by("sale_id").values_list("customer_name", flat=True).first()) or "01"
     reg = (Sale.objects.exclude(car_reg="").exclude(car_reg__isnull=True)
-           .order_by("sale_id").values_list("car_reg", flat=True).first())
-    r["sales_search_mobile"] = page(c, "get", "/sales-list-all/", {"mobile": mobile}, keys=["sales"])
-    r["sales_search_registration"] = page(c, "get", "/sales-list-all/", {"registration": reg[:9]}, keys=["sales"])
+           .order_by("sale_id").values_list("car_reg", flat=True).first()) or ""
+    r["sales_search_mobile"] = page("get", "/sales-list-all/", {"mobile": mobile}, keys=["sales"])
+    r["sales_search_registration"] = page("get", "/sales-list-all/", {"registration": reg[:9]}, keys=["sales"])
     for start, end in month_ranges(3):
         rng, tag = {"start_date": start.isoformat(), "end_date": end.isoformat()}, start.strftime("%Y_%m")
-        r[f"sales_range_{tag}"] = page(c, "post", "/sales-list-previous/", rng, keys=["sales", "total_amount"])
-        r[f"sales_by_service_{tag}"] = page(c, "post", "/sales-list-month/", rng, keys=["sales", "grand_total", "month"])
-        r[f"costs_range_{tag}"] = page(c, "post", "/costs-list-month/", rng, keys=["costs", "total_amount"])
-    r["dues"] = page(c, "get", "/dues-list/", keys=["dues"])
-    r["dues_pending"] = page(c, "get", "/dues-list-pending/", keys=["dues"])
-    r["costs_today"] = page(c, "get", "/costs-list-day/", keys=["costs", "total_amount", "current_date"])
-    r["costs_all_p1"] = page(c, "get", "/costs-list/", keys=["costs"])
+        r[f"sales_range_{tag}"] = page("post", "/sales-list-previous/", rng, keys=["sales", "total_amount"])
+        r[f"sales_by_service_{tag}"] = page("post", "/sales-list-month/", rng, keys=["sales", "grand_total", "month"])
+        r[f"costs_range_{tag}"] = page("post", "/costs-list-month/", rng, keys=["costs", "total_amount"])
+    r["dues"] = page("get", "/dues-list/", keys=["dues"])
+    r["dues_pending"] = page("get", "/dues-list-pending/", keys=["dues"])
+    r["costs_today"] = page("get", "/costs-list-day/", keys=["costs", "total_amount", "current_date"])
+    r["costs_all_p1"] = page("get", "/costs-list/", keys=["costs"])
     common_cost = (Cost.objects.values("cost_name").annotate(n=Count("cost_id")).order_by("-n", "cost_name")
                    .first()["cost_name"])
-    r["costs_search"] = page(c, "get", "/costs-list/", {"search": common_cost}, keys=["costs"])
-    r["salary_list"] = page(c, "get", "/salary-list/", keys=["salaries"])
+    r["costs_search"] = page("get", "/costs-list/", {"search": common_cost}, keys=["costs"])
+    r["salary_list"] = page("get", "/salary-list/", keys=["salaries"])
     staff = list(Stuff.objects.order_by("stuff_id"))
-    r["salary_search"] = page(c, "get", "/salary-list/", {"q": staff[0].stuff_name.split()[0]}, keys=["salaries"])
-    r["salary_view"] = page(c, "get", "/salary/view", keys=["stuffs"])
+    first_word = ((staff[0].stuff_name or "").split() or [""])[0]
+    r["salary_search"] = page("get", "/salary-list/", {"q": first_word}, keys=["salaries"])
+    r["salary_view"] = page("get", "/salary/view", keys=["stuffs"])
     periods = salary_periods(12)
     r["salary_reports"] = {
-        s.stuff_id: {"default": page(c, "get", f"/salary_report/{s.stuff_id}/", keys=SALARY_KEYS),
-                     **{start.isoformat(): page(c, "get", f"/salary_report/{s.stuff_id}/",
+        s.stuff_id: {"default": page("get", f"/salary_report/{s.stuff_id}/", keys=SALARY_KEYS),
+                     **{start.isoformat(): page("get", f"/salary_report/{s.stuff_id}/",
                                                 {"start_date": start.isoformat(), "end_date": end.isoformat()},
                                                 keys=SALARY_KEYS)
                         for start, end in periods}}
         for s in staff}
     start, end = periods[-1]
-    r["salary_info_json"] = {s.stuff_id: c.get(f"/getSalaryInfo/{s.stuff_id}", {"start_date": start.isoformat(),
-                                                                                 "end_date": end.isoformat()}).json()
+    r["salary_info_json"] = {s.stuff_id: Client().get(f"/getSalaryInfo/{s.stuff_id}",
+                                                      {"start_date": start.isoformat(), "end_date": end.isoformat()}).json()
                              for s in staff[:5]}
     for name, path, key in [("stock_list", "/stock_list/", "stocks"), ("item_list", "/item-list/", "items"),
                             ("service_list", "/service-list/", "services"), ("staff_list", "/stuff-list/", "stuffs"),
                             ("car_list", "/car-list/", "cars"), ("jobcard_list", "/jobcard_list/", "jobcards")]:
-        r[name] = page(c, "get", path, keys=[key])
+        r[name] = page("get", path, keys=[key])
     for start, end in month_ranges(12):
         r[f"monthly_statement_{start:%Y_%m}"] = page(
-            c, "post", "/monthly-statement/", {"start_date": start.isoformat(), "end_date": end.isoformat()},
+            "post", "/monthly-statement/", {"start_date": start.isoformat(), "end_date": end.isoformat()},
             keys=STATEMENT_KEYS)
-    r["month_to_month"] = page(Client(), "get", "/month-to-month-statement/",
-                               keys=["month_to_month_profits", "grand_profit"])
+    r["month_to_month"] = page("get", "/month-to-month-statement/", keys=["month_to_month_profits", "grand_profit"])
     return r
 
 
@@ -199,7 +210,7 @@ def defect_evidence() -> dict[str, str]:
 # ---------- write side ----------
 
 def snapshot(db: Path) -> dict[str, dict[Any, dict[str, Any]]]:
-    with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+    with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
         conn.row_factory = sqlite3.Row
         tables = [t for (t,) in conn.execute("select name from sqlite_master where type='table' and name like 'main_%'")]
         out = {}
@@ -428,9 +439,10 @@ def sc_jobcard(c: Recorder) -> dict:
     keys = ["jobcard_records", "customer_records", "diagnosis_records", "issue_demand_records",
             "issue_demand_engineer_records"]
     view = c.get(f"/view_jobcard/{order}").context
+    shown = {k: to_json(view.get(k)) for k in keys}  # before the delete: unread querysets would come back empty
     c.get(f"/delete_jobcard/{order}")
     c.checkpoint("delete job card")
-    return {"order_number_on_form": order, "view": {k: to_json(view.get(k)) for k in keys}}
+    return {"order_number_on_form": order, "view": shown}
 
 
 def sc_delete_sale_with_due(c: Recorder) -> dict:
@@ -450,10 +462,8 @@ SCENARIOS: dict[str, Callable[[Recorder], dict]] = {
 
 
 def run_scenarios(source: Path, out_dir: Path) -> None:
-    from django.db import connections
     for name, scenario in SCENARIOS.items():
-        connections.close_all()  # Windows can't replace a file that's still open
-        shutil.copyfile(source, SCRATCH)
+        fresh_copy(source, SCRATCH)
         rec = Recorder(SCRATCH)
         notes = scenario(rec)
         write_json(out_dir / "write" / f"{name}.json", {"scenario": scenario.__doc__, "today": TODAY.isoformat(),
@@ -464,8 +474,8 @@ def run_scenarios(source: Path, out_dir: Path) -> None:
 def main(source_arg: str, out_arg: str) -> None:
     source, out_dir = Path(source_arg).resolve(), Path(out_arg).resolve()
     SCRATCH.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, SCRATCH)
-    boot_django(SCRATCH)
+    boot_django(SCRATCH)  # connects lazily, so the copy below is what Django opens
+    fresh_copy(source, SCRATCH)
     import django
     from main import globals as old_login
     old_login.is_logged_in = True  # the old app's site-wide login flag (§4 item 1)
@@ -480,6 +490,10 @@ def main(source_arg: str, out_arg: str) -> None:
         "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "row_counts": {t: len(rows) for t, rows in snapshot(source).items()},
         "reads": sorted(reads), "scenarios": sorted(SCENARIOS)})
+    from django.db import connections
+    connections.close_all()
+    for suffix in ("", "-journal", "-wal", "-shm"):  # the scratch copy may hold real data
+        Path(f"{SCRATCH}{suffix}").unlink(missing_ok=True)
     print(f"wrote {len(reads)} read captures and {len(SCENARIOS)} write scenarios to {out_dir}")
 
 
