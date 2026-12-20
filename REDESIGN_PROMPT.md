@@ -50,7 +50,7 @@ Success means all of:
 
 **Old app**
 - Django 5.0.3 project in `kingsapp/` (`manage.py`), one app `main`: 14 models, 73 routes, function-based views in `main/views.py` (1,733 lines), 42 templates in `main/templates/main/`.
-- Images in `kingsapp/static/`: `logo1.jpg` (5000×5000, 704 KB, login background), `logo.jpg` (852 KB), `logo_zoom.jpg` (nav), `sign.jpg` (signature printed on documents).
+- Images in `kingsapp/static/`: `logo1.jpg` (5000×5000, 704 KB, login background), `logo.jpg` (852 KB), `logo_zoom.jpg` (nav), `sign.jpg` (the letterhead banner printed at the top of documents: black, a yellow car silhouette, and the shop name in English and Bangla, কিংস অটো কমপ্লেক্স).
 - `kingsapp/db.sqlite3` holds live shop data, including customer mobile numbers and staff NID numbers. Treat it as private.
 - UI: Bootstrap 4 and jQuery from CDNs, with a hover-only menu. `base.html` is the login page and `home.html` is empty. `admin.py` registers no models, so `/admin/` only manages users.
 - Not a git repo. No `requirements.txt`. No tests. `kingsauto.bat` runs `python manage.py runserver`.
@@ -122,7 +122,7 @@ Old Django paths are given for reference; the new routes are in §8. Copy this i
 - Customer: name, address, phone. Vehicle: chassis, name, model year, model, engine no., registration.
 - Line items: SL, description, service, qty, Taka, delete, with an automatic total.
 - Engineer, service advisor, mobile, created by, technician, ref job no., ref est. no., mileage (km), remarks.
-- Signature image, text areas that grow as you type, and an A4 print layout.
+- Letterhead banner (`sign.jpg`), text areas that grow as you type, and an A4 print layout.
 
 **Job card.**
 - Automatic order no., date, and the same customer and vehicle block as the estimate.
@@ -139,8 +139,8 @@ Old Django paths are given for reference; the new routes are in §8. Copy this i
 - Per day: sales, expenses, salaries and dues received, with grand totals.
 - Profit = sales + dues received − expenses − salaries. Also today's profit.
 - Today's sales by status (cash, bKash, Nagad, card, unpaid).
-- The last 12 months, with monthly profit and a total.
-- Print layout with signature.
+- (The old view also computes a 12-month table, but the page never displays it. It's a dashboard candidate, not a parity item.)
+- Print layout with the letterhead banner.
 
 **Month-to-month statement** (old `/month-to-month-statement/`). 12 two-month ranges (Jan–Feb through Dec–Jan). Each has its own editable, remembered range, with profit per range and a grand total. Print layout.
 
@@ -208,10 +208,10 @@ Put these in `docs/KNOWN_ISSUES.md`, each with a reproduction.
 **Design**
 - `DESIGN.md` (repo root) is the single design source of truth, owned by `/impeccable` in **Operate** mode. Other skills feed research into it; none may write a competing design-system file.
 - shadcn/ui is only the primitive layer: re-theme it completely from the `DESIGN.md` tokens. Magic UI and 21st.dev are for reference only, never on data-entry screens.
-- Brand, from the logo: black, gold and steel; a crown-and-wrench mark; an angular italic wordmark. Bright gold text on white fails contrast, so use gold as a fill under near-black text, or a darkened gold for text.
+- Brand, from the logo and the letterhead banner: black, gold, yellow and steel; a crown-and-wrench mark; an angular italic wordmark; the Bangla name কিংস অটো কমপ্লেক্স (any font choice must render it). Bright gold text on white fails contrast, so use gold as a fill under near-black text, or a darkened gold for text.
 - At most two font families, with tabular figures for every amount. The Taka sign ৳ (U+09F3) is in the Bengali block and many Latin fonts lack it. Check the chosen font; if it's missing, add a `unicode-range` fallback (a one-glyph subset of Noto Sans Bengali).
 - Desktop-first at 1366×768 (the shop counter), fully usable at 390 px (the owner's phone), and A4 print.
-- Printed documents keep every field, the shop header and address, and the signature image. A4 portrait, black on white, table headers repeated across pages, no app chrome.
+- Printed documents keep every field, the letterhead banner, and the shop name and address. A4 portrait, black on white, table headers repeated across pages, no app chrome.
 - Accessibility: WCAG 2.2 AA.
   - Visible focus, and full keyboard use of the memo and job card (Enter still adds a row).
   - A label on every input in a dynamic row.
