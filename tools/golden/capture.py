@@ -283,12 +283,12 @@ def sc_memo_overwrites_old_due(c: Recorder) -> dict:
     """§4 item 5: saving memo N rewrites the due of the old sale whose id is N."""
     from main.models import Dues, Sale, Service, Stuff
     memo = c.get("/sale/").context["current_memo_id"]
-    victim = Sale.objects.filter(sale_id=memo).first()
-    if victim is None:
-        return {"note": f"no sale has id {memo} in this data, so the overwrite can't be shown"}
+    st, sv = Stuff.objects.order_by("stuff_id").first(), Service.objects.order_by("service_id").first()
+    victim = Sale.objects.filter(sale_id=memo).first() or Sale.objects.create(  # an old unpaid sale with that id
+        sale_id=memo, memo_id=1, sale_date=date(2024, 5, 1), customer_name="01", car_name="Axio", color="white",
+        car_reg="", service=sv, stuff=st, sale_total=0, payment_status="unpaid")
     planted = Dues.objects.create(memo_id=victim, due_date=victim.sale_date, due_total=750, due_received=0)
     c.checkpoint("plant a 750 due on the old sale whose id equals the next memo number")
-    st, sv = Stuff.objects.order_by("stuff_id").first(), Service.objects.order_by("service_id").first()
     c.post("/create_sale/", memo_rows([(st.stuff_id, "01", "Axio", "white", "", sv.service_id,
                                         sv.service_charge, sv.service_charge, "cash")]))
     c.checkpoint("save a fully paid memo")
