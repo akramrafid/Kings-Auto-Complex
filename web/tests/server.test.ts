@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveDatePreset } from "@/lib/dates";
 import { getDb, runTransaction, type Db } from "@/lib/db";
 import { toDecimal } from "@/lib/money";
-import { createCar, createItem, getCarById, getItemById, getServiceById, getStaffById, updateStaff } from "@/server/catalog";
+import { createCar, createItem, createStaff, getCarById, getItemById, getServiceById, getStaffById, updateStaff } from "@/server/catalog";
 import { collectDuePayment } from "@/server/dues";
 import { createExpenses, deleteExpense, getExpenseById, updateExpense } from "@/server/expenses";
 import { createJobcard, deleteJobcard, getJobcardDetail, listJobcards } from "@/server/jobcards";
@@ -152,7 +152,8 @@ it("edits and deletes an expense without touching its date", async () => {
 });
 
 it("gives the money back to the period when a salary payment is deleted", async () => {
-  const period = { staffId: 7, startDate: "2026-12-15", endDate: "2027-01-14" };
+  const staffId = await createStaff(db, { staffName: "Night Guard", monthlySalary: 9000, address: "Agrabad", joinDate: TODAY, fatherName: "", nid: "", mobile: "", dutyDays: 30 });
+  const period = { staffId, startDate: "2026-12-15", endDate: "2027-01-14" };
   const { salaryId } = await createSalaryPayment(db, { ...period, salaryDate: TODAY, amount: 5000 });
   expect((await getSalaryById(db, salaryId))?.amount).toBe("5000.00");
   expect((await getSalaryPeriodSummary(db, period))?.remaining).toBe("4000.00");

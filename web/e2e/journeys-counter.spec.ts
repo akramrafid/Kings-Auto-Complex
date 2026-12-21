@@ -149,18 +149,27 @@ test("expenses add up in today's total, and can be edited and deleted", async ({
 });
 
 test("a part-paid salary shows what's left, then turns paid", async ({ page }) => {
-  await page.goto("/salary/pay");
-  await page.getByLabel("Staff Member").selectOption("7"); // Sumon Sarkar, paid monthly
+  await page.goto("/staff/new");
+  await page.getByLabel("Staff Name").fill("Night Guard");
+  await page.getByLabel(/Monthly Salary/).fill("9000");
+  await page.getByLabel("Address").fill("Agrabad");
+  await page.getByRole("button", { name: "Add Staff Member" }).click();
+  await expect(page).toHaveURL("/staff");
+
+  const openPayment = async () => {
+    await page.goto("/salary/pay");
+    await page.getByLabel("Staff Member").selectOption({ label: "Night Guard (৳ 9,000.00)" });
+  };
+  await openPayment();
   await page.getByLabel(/Amount to Pay/).fill("5000");
   await expect(main(page)).toContainText("Advance / Partial");
   await page.getByRole("button", { name: "Record Salary Payment" }).click();
   await expect(page).toHaveURL("/salary");
 
   await page.goto("/salary/staff");
-  await main(page).locator("tr", { hasText: "Sumon Sarkar" }).getByRole("link").first().click();
+  await main(page).locator("tr", { hasText: "Night Guard" }).getByRole("link").first().click();
   await expect(main(page)).toContainText("৳ 4,000.00");
-  await page.goto("/salary/pay");
-  await page.getByLabel("Staff Member").selectOption("7"); // Sumon Sarkar, paid monthly
+  await openPayment();
   await page.getByRole("button", { name: /Fill Remaining \(৳ 4,000.00\)/ }).click();
   await page.getByRole("button", { name: "Record Salary Payment" }).click();
   await expect(page).toHaveURL("/salary");
