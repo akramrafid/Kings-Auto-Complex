@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireActionSession } from "@/lib/auth";
+import { userMessage } from "@/lib/errors";
 import { getDb } from "@/lib/db";
 import { createJobcard, deleteJobcard } from "@/server/jobcards";
 
@@ -65,7 +66,7 @@ export async function createJobcardAction(
     revalidatePath("/job-cards/new");
     return { ok: true, orderId: res.orderId };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Could not save job card." };
+    return { ok: false, error: userMessage(err) };
   }
 }
 

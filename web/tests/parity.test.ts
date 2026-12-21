@@ -324,6 +324,11 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     expect(toDecimal(summary?.received ?? 0).toNumber()).toBe(half + 100);
   });
 
+  it("keeps everything in one file, so copying db.sqlite3 is a complete backup", () => {
+    createItem(db, { itemName: "Backup check", itemCost: 1, itemCharge: 1 });
+    expect(fs.existsSync(`${dbPath}-wal`)).toBe(false);
+  });
+
   it("creates and reads full workshop job cards with requests, diagnoses, and materials", () => {
     const created = createJobcard(db, {
       orderDate: "2026-12-17",

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useSubmitOnce, useUnsavedWarning } from "@/lib/form-guards";
+import React, { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Decimal from "decimal.js";
 import { Plus, Trash2, Check } from "lucide-react";
@@ -24,16 +25,9 @@ export function NewExpenseClient({ today }: { today: string }) {
   const [dirty, setDirty] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const once = useSubmitOnce();
 
-  useEffect(() => {
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!dirty) return;
-      e.preventDefault();
-      e.returnValue = "You have unsaved expense entries.";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  useUnsavedWarning(dirty);
 
   const grandTotal = useMemo(
     () => rows.reduce((acc, r) => acc.plus(toDecimal(r.costAmount)), new Decimal(0)),
@@ -62,7 +56,7 @@ export function NewExpenseClient({ today }: { today: string }) {
   };
 
   const handleSave = () => {
-    startTransition(async () => {
+    startTransition(() => once(async () => {
       const res = await createExpensesAction({
         costDate,
         rows: rows.map((r) => ({
@@ -78,7 +72,7 @@ export function NewExpenseClient({ today }: { today: string }) {
       setDirty(false);
       toast(`Saved ${res.count} expense entry(s) totaling ${formatTaka(grandTotal)}.`, "success");
       router.push("/expenses?tab=today");
-    });
+    }));
   };
 
   return (

@@ -41,12 +41,11 @@ async function main() {
 
   const args = process.argv.slice(2);
   let username = "";
-  let password = "";
+  let password = ""; // always asked for: an argument would stay in the shell history
   let displayName = "Shop Owner";
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--username" && args[i + 1]) username = args[++i];
-    else if (args[i] === "--password" && args[i + 1]) password = args[++i];
     else if (args[i] === "--name" && args[i + 1]) displayName = args[++i];
   }
 
@@ -57,7 +56,7 @@ async function main() {
         username = (await rl.question("Owner username (default: admin): ")).trim() || "admin";
       }
       if (!password) {
-        password = (await rl.question("Owner password (min 6 chars): ")).trim();
+        password = (await rl.question("Owner password (min 8 characters): ")).trim();
       }
       const nameAnswer = (await rl.question("Display name (default: Shop Owner): ")).trim();
       if (nameAnswer) displayName = nameAnswer;
@@ -66,8 +65,8 @@ async function main() {
     }
   }
 
-  if (password.length < 6) {
-    console.error("Password must be at least 6 characters.");
+  if (password.length < 8) {
+    console.error("Password must be at least 8 characters.");
     process.exit(1);
   }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSubmitOnce } from "@/lib/form-guards";
 import React, { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
@@ -17,6 +18,7 @@ export function StockMoveClient({ items }: { items: ItemRecord[] }) {
   const [quantity, setQuantity] = useState("1");
   const [stockInfo, setStockInfo] = useState<ItemStockInfo | null>(null);
   const [isPending, startTransition] = useTransition();
+  const once = useSubmitOnce();
 
   useEffect(() => {
     if (!itemId) return;
@@ -45,7 +47,7 @@ export function StockMoveClient({ items }: { items: ItemRecord[] }) {
       return;
     }
 
-    startTransition(async () => {
+    startTransition(() => once(async () => {
       const payload = { itemId: Number(itemId), quantity: qtyInt };
       const res =
         txType === "buy" ? await buyStockAction(payload) : await sellStockAction(payload);
@@ -60,7 +62,7 @@ export function StockMoveClient({ items }: { items: ItemRecord[] }) {
         "success"
       );
       router.push("/stock");
-    });
+    }));
   };
 
   if (items.length === 0) {

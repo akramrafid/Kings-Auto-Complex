@@ -33,7 +33,7 @@ function resolveDatabasePath(): string {
 export function ensureAppSchema(db: DatabaseSync): void {
   db.exec(`
     PRAGMA foreign_keys = ON;
-    PRAGMA journal_mode = WAL;
+    PRAGMA journal_mode = DELETE; -- one file: WAL would leave recent sales in a -wal file that a copied backup misses
     PRAGMA busy_timeout = 5000;
 
     CREATE TABLE IF NOT EXISTS app_user (

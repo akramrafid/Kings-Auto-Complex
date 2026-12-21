@@ -71,7 +71,7 @@ export async function logoutAction(): Promise<void> {
 const passwordSchema = z
   .object({
     currentPassword: z.string().min(1, "Enter your current password."),
-    newPassword: z.string().min(6, "New password must be at least 6 characters."),
+    newPassword: z.string().min(8, "New password must be at least 8 characters."),
     confirmPassword: z.string().min(1, "Confirm your new password."),
   })
   .refine((d) => d.newPassword === d.confirmPassword, {

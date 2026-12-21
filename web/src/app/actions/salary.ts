@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireActionSession } from "@/lib/auth";
+import { userMessage } from "@/lib/errors";
 import { isValidIsoDate } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import {
@@ -43,7 +44,7 @@ export async function createSalaryAction(
     revalidatePath("/reports/month-to-month");
     return { ok: true, ...res };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Failed to save salary." };
+    return { ok: false, error: userMessage(err) };
   }
 }
 
@@ -70,7 +71,7 @@ export async function updateSalaryAction(
     revalidatePath("/reports/month-to-month");
     return { ok: true, ...res };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Failed to update salary." };
+    return { ok: false, error: userMessage(err) };
   }
 }
 
@@ -91,6 +92,6 @@ export async function deleteSalaryAction(
     revalidatePath("/reports/month-to-month");
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Failed to delete salary." };
+    return { ok: false, error: userMessage(err) };
   }
 }

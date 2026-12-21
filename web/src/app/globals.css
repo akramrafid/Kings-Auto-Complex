@@ -508,3 +508,8 @@ a {
     appearance: none !important;
   }
 }
+
+/* Hidden labels are absolutely positioned; without this they escape the scroll box and widen the page on phones. */
+.overflow-x-auto {
+  position: relative;
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSubmitOnce } from "@/lib/form-guards";
 import React, { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { HandCoins, History } from "lucide-react";
@@ -16,6 +17,7 @@ export function DuesTableClient({ items }: { items: DueRecord[] }) {
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [pendingId, setPendingId] = useState<number | null>(null);
   const [, startTransition] = useTransition();
+  const once = useSubmitOnce();
 
   const handleCollect = (due: DueRecord) => {
     const raw = amounts[due.dueId]?.trim() ?? "";
@@ -30,7 +32,7 @@ export function DuesTableClient({ items }: { items: DueRecord[] }) {
     }
 
     setPendingId(due.dueId);
-    startTransition(async () => {
+    startTransition(() => once(async () => {
       const res = await collectDueAction({
         dueId: due.dueId,
         amount: Number(parsed.toFixed(2)),
@@ -48,7 +50,7 @@ export function DuesTableClient({ items }: { items: DueRecord[] }) {
         "success"
       );
       router.refresh();
-    });
+    }));
   };
 
   return (

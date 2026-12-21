@@ -1,5 +1,6 @@
 "use client";
 
+import { useSubmitOnce } from "@/lib/form-guards";
 import React, { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Decimal from "decimal.js";
@@ -45,6 +46,7 @@ export function SalaryPayFormClient({
   const [summary, setSummary] = useState<SalaryPeriodSummary | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
   const [isPending, startTransition] = useTransition();
+  const once = useSubmitOnce();
   const requestKey =
     staffId && startDate && endDate && startDate <= endDate
       ? `${staffId}|${startDate}|${endDate}|${mode === "edit" ? salaryId ?? "" : ""}`
@@ -85,7 +87,7 @@ export function SalaryPayFormClient({
       toast("Enter a salary amount greater than ৳ 0.00.", "error");
       return;
     }
-    startTransition(async () => {
+    startTransition(() => once(async () => {
       const payload = {
         staffId: Number(staffId),
         salaryDate,
@@ -108,7 +110,7 @@ export function SalaryPayFormClient({
         "success"
       );
       router.push("/salary");
-    });
+    }));
   };
 
   return (

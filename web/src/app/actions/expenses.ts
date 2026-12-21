@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireActionSession } from "@/lib/auth";
+import { userMessage } from "@/lib/errors";
 import { isValidIsoDate } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { createExpenses, deleteExpense, updateExpense } from "@/server/expenses";
@@ -42,7 +43,7 @@ export async function createExpensesAction(
     revalidatePath("/reports/month-to-month");
     return { ok: true, count: ids.length };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Could not save expenses." };
+    return { ok: false, error: userMessage(err) };
   }
 }
 
@@ -66,7 +67,7 @@ export async function updateExpenseAction(
     revalidatePath("/reports/month-to-month");
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Could not update expense." };
+    return { ok: false, error: userMessage(err) };
   }
 }
 
@@ -86,6 +87,6 @@ export async function deleteExpenseAction(
     revalidatePath("/reports/month-to-month");
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Could not delete expense." };
+    return { ok: false, error: userMessage(err) };
   }
 }

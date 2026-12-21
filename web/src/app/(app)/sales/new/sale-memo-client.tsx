@@ -1,5 +1,6 @@
 "use client";
 
+import { useSubmitOnce, useUnsavedWarning } from "@/lib/form-guards";
 import React, { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Decimal from "decimal.js";
@@ -67,6 +68,7 @@ export function SaleMemoClient({
   const [invalidKeys, setInvalidKeys] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const once = useSubmitOnce();
 
   const makeBlankRow = useCallback(
     (uid: number): MemoRowState => ({
@@ -91,15 +93,7 @@ export function SaleMemoClient({
   const [rows, setRows] = useState<MemoRowState[]>(() => [makeBlankRow(1)]);
 
   // Warn before unloading with unsaved changes (SALE-07)
-  useEffect(() => {
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!dirty) return;
-      e.preventDefault();
-      e.returnValue = "You have unsaved sale memo entries. Leave anyway?";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  useUnsavedWarning(dirty);
 
   const addRow = useCallback(() => {
     const uid = nextUidRef.current++;
@@ -132,8 +126,7 @@ export function SaleMemoClient({
   };
 
   const handleMobileChange = (uid: number, raw: string) => {
-    const digitsOnly = raw.replace(/[^\d]/g, "");
-    let normalized = digitsOnly;
+    let normalized = raw.replace(/[^\d]/g, "").replace(/^88(?=01)/, ""); // pasted as +88 01...
     if (!normalized.startsWith("01")) {
       normalized = "01" + normalized.replace(/^0*1?/, "");
     }
@@ -146,8 +139,8 @@ export function SaleMemoClient({
         .then((res) => (res.ok ? res.json() : null))
         .then((data: { match?: MemoRowState["returningHint"] } | null) => {
           if (data?.match) {
-            setRows((prev) =>
-              prev.map((r) => (r.uid === uid ? { ...r, returningHint: data.match ?? null } : r))
+            setRows((prev) => // only if the number hasn't changed while we looked it up
+              prev.map((r) => (r.uid === uid && r.customerMobile === normalized ? { ...r, returningHint: data.match ?? null } : r))
             );
           }
         })
@@ -220,7 +213,7 @@ export function SaleMemoClient({
 
     for (const r of rows) {
       if (!r.staffId) bad.add(`${r.uid}:staffId`);
-      if (!r.customerMobile.startsWith("01") || r.customerMobile.length < 2) {
+      if (r.customerMobile !== "01" && !/^01\d{9}$/.test(r.customerMobile)) {
         bad.add(`${r.uid}:customerMobile`);
       }
       if (!r.carName.trim()) bad.add(`${r.uid}:carName`);
@@ -256,7 +249,7 @@ export function SaleMemoClient({
   }, [addRow, validateAndOpenConfirm]);
 
   const handleConfirmSave = () => {
-    startTransition(async () => {
+    startTransition(() => once(async () => {
       const payload = {
         saleDate,
         rows: rows.map((r) => ({
@@ -287,8 +280,8 @@ export function SaleMemoClient({
         }`,
         "success"
       );
-      router.push("/sales?tab=today");
-    });
+      router.push(saleDate === initialDate ? "/sales?tab=today" : `/sales?tab=range&start=${saleDate}&end=${saleDate}`);
+    }));
   };
 
   return (

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireActionSession } from "@/lib/auth";
+import { userMessage } from "@/lib/errors";
 import { getDb } from "@/lib/db";
 import { isValidIsoDate } from "@/lib/dates";
 import { createSaleMemo, deleteSale } from "@/server/sales";
@@ -12,9 +13,7 @@ const saleRowSchema = z.object({
   customerMobile: z
     .string()
     .trim()
-    .min(2, "Mobile number must start with 01.")
-    .max(15, "Mobile number is too long.")
-    .refine((v) => v.startsWith("01"), "Mobile number must start with 01."),
+    .refine((v) => v === "01" || /^01\d{9}$/.test(v), "Enter the full 11-digit mobile number, or leave it as 01."),
   carName: z.string().trim().min(1, "Enter car name.").max(100),
   color: z.string().trim().min(1, "Select or enter vehicle color.").max(50),
   carReg: z.string().trim().max(20).default(""),
@@ -64,7 +63,7 @@ export async function createSaleMemoAction(
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "Could not save sale memo.",
+      error: userMessage(err),
     };
   }
 }
@@ -86,6 +85,6 @@ export async function deleteSaleAction(
     revalidatePath("/reports/month-to-month");
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Failed to delete sale." };
+    return { ok: false, error: userMessage(err) };
   }
 }

@@ -175,8 +175,8 @@ export function changeUserPassword(
   if (!verifyPassword(currentPassword, row.password_hash)) {
     return { ok: false, error: "Current password is incorrect." };
   }
-  if (newPassword.length < 6) {
-    return { ok: false, error: "New password must be at least 6 characters long." };
+  if (newPassword.length < 8) {
+    return { ok: false, error: "New password must be at least 8 characters long." };
   }
   const newHash = hashPassword(newPassword);
   runTransaction(db, () => {
