@@ -141,13 +141,18 @@ const OLD_ADDRESSES: Array<[string, string]> = [
 
 test("all 73 old addresses open their new page, and none of them changes data", async ({ page }) => {
   expect(OLD_ADDRESSES).toHaveLength(73);
-  const landed = await Promise.all(
-    OLD_ADDRESSES.map(async ([old]) => {
-      const response = await page.request.get(old);
-      const { pathname, search } = new URL(response.url());
-      return [old, `${pathname}${search}`, response.status()];
-    })
-  );
+  const landed: Array<[string, string, number]> = [];
+  for (let i = 0; i < OLD_ADDRESSES.length; i += 10) {
+    const chunk = OLD_ADDRESSES.slice(i, i + 10);
+    const results = await Promise.all(
+      chunk.map(async ([old]): Promise<[string, string, number]> => {
+        const response = await page.request.get(old, { timeout: 15_000 });
+        const { pathname, search } = new URL(response.url());
+        return [old, `${pathname}${search}`, response.status()];
+      })
+    );
+    landed.push(...results);
+  }
   expect(landed).toEqual(OLD_ADDRESSES.map(([old, now]) => [old, now, 200]));
   await page.goto("/salary/1124/edit"); // an old "delete" link deleted nothing
   await expect(page.locator("main")).toContainText("1124");

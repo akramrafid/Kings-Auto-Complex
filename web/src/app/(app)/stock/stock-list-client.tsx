@@ -14,15 +14,18 @@ import { useSave } from "@/lib/form-guards";
 export function StockListClient({ items }: { items: StockRecord[] }) {
   const router = useRouter();
   const { toast } = useToast();
-  const [qtys, setQtys] = useState<Record<number, string>>(() =>
-    Object.fromEntries(items.map((st) => [st.stockId, String(st.qty)]))
-  );
+  const [edits, setEdits] = useState<Record<number, string>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StockRecord | null>(null);
   const [isPending, save] = useSave();
 
   const handleSaveQty = (stock: StockRecord) => {
-    const val = Number(qtys[stock.stockId] ?? stock.qty);
+    const raw = edits[stock.stockId] !== undefined ? edits[stock.stockId]! : String(stock.qty);
+    if (raw.trim() === "") {
+      toast("Enter a non-negative whole number before saving.", "error");
+      return;
+    }
+    const val = Number(raw);
     if (!Number.isInteger(val) || val < 0) {
       toast("Quantity must be a non-negative whole number.", "error");
       return;
@@ -35,6 +38,11 @@ export function StockListClient({ items }: { items: StockRecord[] }) {
         toast(res.error, "error");
         return;
       }
+      setEdits((prev) => {
+        const next = { ...prev };
+        delete next[stock.stockId];
+        return next;
+      });
       toast(`Updated stock #${stock.stockId} quantity to ${val}.`, "success");
       router.refresh();
     });
@@ -103,9 +111,9 @@ export function StockListClient({ items }: { items: StockRecord[] }) {
                         type="number"
                         min={0}
                         step={1}
-                        value={qtys[st.stockId] ?? String(st.qty)}
+                        value={edits[st.stockId] ?? String(st.qty)}
                         onChange={(e) =>
-                          setQtys((prev) => ({ ...prev, [st.stockId]: e.target.value }))
+                          setEdits((prev) => ({ ...prev, [st.stockId]: e.target.value }))
                         }
                         className="kac-input kac-input-compact num w-28 text-right font-semibold"
                       />

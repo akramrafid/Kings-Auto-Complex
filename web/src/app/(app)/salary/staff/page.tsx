@@ -5,7 +5,7 @@ import { requirePageSession } from "@/lib/auth";
 import {
   defaultSalaryPeriod,
   formatDateDisplay,
-  isValidIsoDate,
+  resolveDateRangeParams,
   todayInDhaka,
 } from "@/lib/dates";
 import { getDb } from "@/lib/db";
@@ -27,12 +27,7 @@ export default async function SalaryStaffOverviewPage({
   const db = await getDb();
   const today = todayInDhaka();
   const fallback = defaultSalaryPeriod(today);
-  const startDate =
-    isValidIsoDate(params.start) && (!params.end || params.start <= params.end)
-      ? params.start
-      : fallback.startDate;
-  const endDate =
-    isValidIsoDate(params.end) && params.end >= startDate ? params.end : fallback.endDate;
+  const { startDate, endDate } = resolveDateRangeParams(params, fallback);
 
   const rows = await listStaffSalaryOverview(db, { startDate, endDate });
 
@@ -99,12 +94,14 @@ export default async function SalaryStaffOverviewPage({
                         <FileBarChart2 className="h-3.5 w-3.5" />
                         Report
                       </Link>
-                      <Link
-                        href={`/salary/pay?staffId=${r.staffId}`}
-                        className="kac-btn kac-btn-primary kac-btn-sm py-1 px-2.5"
-                      >
-                        Pay
-                      </Link>
+                      {!r.isArchived ? (
+                        <Link
+                          href={`/salary/pay?staffId=${r.staffId}`}
+                          className="kac-btn kac-btn-primary kac-btn-sm py-1 px-2.5"
+                        >
+                          Pay
+                        </Link>
+                      ) : null}
                     </div>
                   </td>
                 </tr>

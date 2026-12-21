@@ -16,6 +16,7 @@ import { getJobcardDetail, listJobcards } from "@/server/jobcards";
 import {
   calculatePeriodFinancials,
   getDashboardData,
+  getPaymentBreakdownInRange,
   getTodayPaymentBreakdown,
   globalSearch,
 } from "@/server/reports";
@@ -199,7 +200,6 @@ async function handleMobileLookup(db: Db, mobile: string): Promise<AssistantRepl
     };
   }
 
-  const totalPaid = sales.items.reduce((acc, s) => acc.plus(toDecimal(s.amountPaid)), new Decimal(0));
   const vehicleSummary = hint
     ? `${hint.carName}${hint.color ? ` (${hint.color})` : ""}${hint.carReg ? ` · ${hint.carReg}` : ""}`
     : sales.items[0]?.carName || "Customer";
@@ -210,7 +210,7 @@ async function handleMobileLookup(db: Db, mobile: string): Promise<AssistantRepl
     message: `Latest vehicle: ${vehicleSummary}. Found ${sales.totalCount} sale line${sales.totalCount === 1 ? "" : "s"}${dues.totalCount > 0 ? ` and ${dues.totalCount} open due balance${dues.totalCount === 1 ? "" : "s"}` : ""}.`,
     metrics: [
       { label: "Total Records", value: String(sales.totalCount) },
-      { label: "Recent Paid", value: formatTaka(totalPaid), tone: "gold" },
+      { label: "Total Paid", value: formatTaka(sales.totalAmount), tone: "gold" },
       {
         label: "Open Dues",
         value: formatTaka(dues.totalOutstanding),
@@ -463,49 +463,52 @@ export async function answerWorkshopQuestion(
     };
   }
 
-  // 9. Payment Channel Mix / bKash / Nagad / Credit Card / Cash spotlight
-  if (
-    (concepts.has("payment_mix") ||
-      concepts.has("bkash") ||
-      concepts.has("nagad") ||
-      concepts.has("card") ||
-      concepts.has("cash")) &&
-    !concepts.has("jobcard")
-  ) {
-    const breakdown = await getTodayPaymentBreakdown(db, today);
+  // 9. Payment Channel Mix / bKash / Nagad / Credit Card / Cash spotlight (respects date range)
+  const hasExplicitChannel =
+    concepts.has("payment_mix") ||
+    concepts.has("bkash") ||
+    concepts.has("nagad") ||
+    concepts.has("card") ||
+    (concepts.has("cash") && !concepts.has("statement") && !concepts.has("profit") && !concepts.has("summary"));
+  if (hasExplicitChannel && !concepts.has("jobcard")) {
+    const startDate = parsedRange ? parsedRange.startDate : today;
+    const endDate = parsedRange ? parsedRange.endDate : today;
+    const periodLabel = parsedRange ? parsedRange.label : `Today (${formatDateDisplay(today)})`;
+    const shortSuffix = parsedRange && !parsedRange.isToday ? parsedRange.label : "Today";
+    const breakdown = await getPaymentBreakdownInRange(db, startDate, endDate);
     const total = toDecimal(breakdown.cash)
       .plus(breakdown.bkash)
       .plus(breakdown.nagad)
       .plus(breakdown.card);
 
     const askedChannel = concepts.has("bkash") && !concepts.has("nagad") && !concepts.has("card") && !concepts.has("cash")
-      ? { label: "bKash Today", value: formatTaka(breakdown.bkash) }
+      ? { label: `bKash · ${shortSuffix}`, value: formatTaka(breakdown.bkash) }
       : concepts.has("nagad") && !concepts.has("bkash") && !concepts.has("card") && !concepts.has("cash")
-        ? { label: "Nagad Today", value: formatTaka(breakdown.nagad) }
+        ? { label: `Nagad · ${shortSuffix}`, value: formatTaka(breakdown.nagad) }
         : concepts.has("card") && !concepts.has("bkash") && !concepts.has("nagad") && !concepts.has("cash")
-          ? { label: "Credit/Debit Card Today", value: formatTaka(breakdown.card) }
+          ? { label: `Credit/Debit Card · ${shortSuffix}`, value: formatTaka(breakdown.card) }
           : concepts.has("cash") && !concepts.has("bkash") && !concepts.has("nagad") && !concepts.has("card")
-            ? { label: "Cash Today", value: formatTaka(breakdown.cash) }
+            ? { label: `Cash · ${shortSuffix}`, value: formatTaka(breakdown.cash) }
             : null;
 
     return {
       intent: "payment_breakdown",
       title: askedChannel
-        ? `${askedChannel.label} · ${formatDateDisplay(today)}`
-        : `Today's Settlement Mix (${formatDateDisplay(today)})`,
+        ? askedChannel.label
+        : `Settlement Mix · ${periodLabel}`,
       message: askedChannel
         ? `${askedChannel.label}: ${askedChannel.value}. Full settled channel breakdown across Cash, bKash, Nagad, and Card:`
-        : `Collected ${formatTaka(total)} across settled payment channels today, with ${formatTaka(breakdown.unpaid)} unpaid without due.`,
+        : `Collected ${formatTaka(total)} across settled payment channels for ${periodLabel}, with ${formatTaka(breakdown.unpaid)} unpaid without due.`,
       metrics: askedChannel
         ? [
             { label: askedChannel.label, value: askedChannel.value, tone: "gold" },
-            { label: "All Settled Today", value: formatTaka(total) },
+            { label: "All Settled", value: formatTaka(total) },
           ]
         : undefined,
       paymentMix: breakdown,
       actions: [
-        { label: "Monthly Statement", href: "/reports/monthly" },
-        { label: "Today's Sales", href: "/sales?tab=today" },
+        { label: "Monthly Statement", href: `/reports/monthly?start=${startDate}&end=${endDate}` },
+        { label: "Sales Ledger", href: parsedRange && !parsedRange.isToday ? `/sales?tab=range&start=${startDate}&end=${endDate}` : "/sales?tab=today" },
       ],
       followUps: ["Today's summary", "Pending dues", "This month profit"],
     };
@@ -621,12 +624,15 @@ export async function answerWorkshopQuestion(
       };
     }
 
-    const overview = await listStaffSalaryOverview(db, period);
+    const overview = (await listStaffSalaryOverview(db, period)).filter((r) => !r.isArchived);
     const unpaidRows = overview.filter((r) => !r.paidStatus);
     const paidRows = overview.filter((r) => r.paidStatus);
     const totalPayable = overview.reduce((acc, r) => acc.plus(toDecimal(r.monthlySalary)), new Decimal(0));
     const totalPaid = overview.reduce((acc, r) => acc.plus(toDecimal(r.received)), new Decimal(0));
-    const totalRemaining = overview.reduce((acc, r) => acc.plus(toDecimal(r.remaining)), new Decimal(0));
+    const totalRemaining = overview.reduce(
+      (acc, r) => acc.plus(Decimal.max(0, toDecimal(r.remaining))),
+      new Decimal(0)
+    );
 
     const focusList = concepts.has("paid_salary") && !concepts.has("unpaid_salary")
       ? paidRows
@@ -717,7 +723,7 @@ export async function answerWorkshopQuestion(
           orphanCount === 0
             ? "There are no legacy unlinked stock rows in your register."
             : `There are ${orphanCount} legacy unlinked stock rows carried over from the old system. You can view or clean them from Stock Register.`,
-        actions: [{ label: "View Legacy Stock Rows", href: "/stock?orphans=1" }],
+        actions: [{ label: "View Legacy Stock Rows", href: "/stock?legacy=show" }],
         followUps: ["Stock summary", "Zero-stock parts"],
       };
     }
@@ -1492,7 +1498,7 @@ export async function answerWorkshopQuestion(
       const candidateTerms = [
         cleanTokens.join(" "),
         ...cleanTokens.filter((t) => t.length >= 4),
-      ];
+      ].slice(0, 3);
       for (const cand of candidateTerms) {
         if (cand === searchTerm) continue;
         const retry = await globalSearch(db, cand);

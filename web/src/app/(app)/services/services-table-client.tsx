@@ -96,7 +96,7 @@ export function ServicesTableClient({ items }: { items: ServiceRecord[] }) {
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </Link>
-                        {svc.saleCount > 0 ? (
+                        {svc.isArchived || svc.saleCount > 0 ? (
                           <button
                             type="button"
                             disabled={isPending}
@@ -114,7 +114,8 @@ export function ServicesTableClient({ items }: { items: ServiceRecord[] }) {
                               </>
                             )}
                           </button>
-                        ) : (
+                        ) : null}
+                        {svc.saleCount === 0 ? (
                           <button
                             type="button"
                             onClick={() => setTarget(svc)}
@@ -123,7 +124,7 @@ export function ServicesTableClient({ items }: { items: ServiceRecord[] }) {
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                        )}
+                        ) : null}
                       </div>
                     </td>
                   </tr>

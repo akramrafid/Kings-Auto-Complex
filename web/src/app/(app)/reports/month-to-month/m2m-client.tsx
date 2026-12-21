@@ -75,6 +75,7 @@ export function MonthToMonthClient({
                 <th className="w-44">End Date</th>
                 <th className="no-print w-36">Action</th>
                 <th className="text-right">Sales</th>
+                <th className="text-right">Dues Collected</th>
                 <th className="text-right">Costs + Salary</th>
                 <th className="text-right">Net Profit</th>
               </tr>
@@ -133,6 +134,9 @@ export function MonthToMonthClient({
                       </button>
                     </td>
                     <td className="text-right num text-xs">{formatTaka(row.sales)}</td>
+                    <td className="text-right num text-xs" style={{ color: "var(--status-cash-fg)" }}>
+                      {formatTaka(row.duesReceived)}
+                    </td>
                     <td className="text-right num text-xs" style={{ color: "var(--fg-secondary)" }}>
                       {formatTaka(outflow)}
                     </td>
@@ -152,7 +156,9 @@ export function MonthToMonthClient({
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={6} className="text-right text-base">
+                <td colSpan={3} />
+                <td className="no-print" />
+                <td colSpan={3} className="text-right text-base">
                   Grand Profit
                 </td>
                 <td

@@ -115,7 +115,7 @@ export function StaffTableClient({ items }: { items: StaffRecord[] }) {
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </Link>
-                          {hasHistory ? (
+                          {st.isArchived || hasHistory ? (
                             <button
                               type="button"
                               disabled={isPending}
@@ -137,7 +137,8 @@ export function StaffTableClient({ items }: { items: StaffRecord[] }) {
                                 </>
                               )}
                             </button>
-                          ) : (
+                          ) : null}
+                          {!hasHistory ? (
                             <button
                               type="button"
                               onClick={() => setTarget(st)}
@@ -146,7 +147,7 @@ export function StaffTableClient({ items }: { items: StaffRecord[] }) {
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
-                          )}
+                          ) : null}
                         </div>
                       </td>
                     </tr>

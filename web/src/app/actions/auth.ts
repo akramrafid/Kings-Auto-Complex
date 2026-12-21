@@ -18,8 +18,8 @@ import {
 import { getDb } from "@/lib/db";
 
 const loginSchema = z.object({
-  username: z.string().trim().min(1, "Enter your username."),
-  password: z.string().min(1, "Enter your password."),
+  username: z.string().trim().min(1, "Enter your username.").max(100, "Username is too long."),
+  password: z.string().min(1, "Enter your password.").max(128, "Password is too long."),
   next: z.string().optional(),
 });
 
@@ -71,9 +71,9 @@ export async function logoutAction(): Promise<void> {
 
 const passwordSchema = z
   .object({
-    currentPassword: z.string().min(1, "Enter your current password."),
-    newPassword: z.string().min(1, "Enter a new password."),
-    confirmPassword: z.string().min(1, "Confirm your new password."),
+    currentPassword: z.string().min(1, "Enter your current password.").max(128),
+    newPassword: z.string().min(1, "Enter a new password.").max(128, "Password must be at most 128 characters."),
+    confirmPassword: z.string().min(1, "Confirm your new password.").max(128),
   })
   .refine((d) => d.newPassword === d.confirmPassword, {
     message: "New password and confirmation do not match.",

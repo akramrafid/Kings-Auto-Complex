@@ -5,7 +5,7 @@ import { requirePageSession } from "@/lib/auth";
 import {
   currentMonthToDateRange,
   formatDateDisplay,
-  isValidIsoDate,
+  resolveDateRangeParams,
   todayInDhaka,
 } from "@/lib/dates";
 import { getDb } from "@/lib/db";
@@ -51,12 +51,9 @@ export default async function ExpensesPage({
   if (tab === "range") {
     const fallback = currentMonthToDateRange(today);
     const saved = await getReportRangePref(db, "expenses_range", fallback);
-    rangeStart =
-      isValidIsoDate(params.start) && (!params.end || params.start <= params.end)
-        ? params.start
-        : saved.startDate;
-    rangeEnd =
-      isValidIsoDate(params.end) && params.end >= rangeStart ? params.end : saved.endDate;
+    const resolved = resolveDateRangeParams(params, saved);
+    rangeStart = resolved.startDate;
+    rangeEnd = resolved.endDate;
     rangeData = await listExpensesRange(db, {
       startDate: rangeStart,
       endDate: rangeEnd,
@@ -81,7 +78,7 @@ export default async function ExpensesPage({
       />
 
       <div className="no-print mb-5">
-        <div className="kac-tablist" role="tablist">
+        <nav aria-label="Expenses views" className="kac-tablist">
           {(
             [
               { id: "today", label: "Today" },
@@ -94,15 +91,14 @@ export default async function ExpensesPage({
               <Link
                 key={t.id}
                 href={`/expenses?tab=${t.id}`}
-                role="tab"
-                aria-selected={active}
+                aria-current={active ? "page" : undefined}
                 className="kac-tab"
               >
                 {t.label}
               </Link>
             );
           })}
-        </div>
+        </nav>
       </div>
 
       {todayData ? (

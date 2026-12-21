@@ -253,6 +253,12 @@ export function AppShell({
 
   return (
     <div className="min-h-screen flex items-stretch">
+      <a
+        href="#main-content"
+        className="no-print sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[70] kac-btn kac-btn-primary kac-btn-sm"
+      >
+        Skip to main content
+      </a>
       {/* Desktop Obsidian Rail — full document height, inner menu sticky at viewport */}
       <aside
         className="no-print hidden lg:block w-60 shrink-0 border-r"
@@ -263,7 +269,15 @@ export function AppShell({
 
       {/* Mobile Drawer */}
       {mobileOpen ? (
-        <div className="no-print fixed inset-0 z-50 lg:hidden flex">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setMobileOpen(false);
+          }}
+          className="no-print fixed inset-0 z-50 lg:hidden flex"
+        >
           <div
             className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
             onClick={() => setMobileOpen(false)}
@@ -283,6 +297,7 @@ export function AppShell({
             type="button"
             onClick={() => setMobileOpen(true)}
             aria-label="Open navigation menu"
+            aria-expanded={mobileOpen}
             className="lg:hidden kac-btn kac-btn-secondary kac-btn-sm p-2"
           >
             <Menu className="h-4 w-4" />
@@ -329,7 +344,7 @@ export function AppShell({
         </header>
 
         {/* Page canvas */}
-        <main className="flex-1 px-4 py-5 lg:px-7 lg:py-7 max-w-[1440px] w-full mx-auto">
+        <main id="main-content" className="flex-1 px-4 py-5 lg:px-7 lg:py-7 max-w-[1440px] w-full mx-auto">
           {children}
         </main>
 
@@ -346,14 +361,16 @@ export function AppShell({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/images/logo-emblem-light.png"
-              alt={SHOP_INFO.name}
+              alt=""
               className="kac-emblem-img-light h-5 w-auto object-contain"
+              aria-hidden="true"
             />
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/images/logo-emblem.png"
-              alt={SHOP_INFO.name}
+              alt=""
               className="kac-emblem-img-dark h-5 w-auto object-contain"
+              aria-hidden="true"
             />
             <span>{SHOP_INFO.name}</span>
           </Link>

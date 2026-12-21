@@ -142,25 +142,27 @@ export async function deleteServiceSafe(
   db: Db,
   serviceId: number
 ): Promise<{ ok: true } | { ok: false; error: string; saleCount: number }> {
-  const row = (await db.get<{ c: number }>(
-    "SELECT COUNT(*) as c FROM main_sale WHERE service_id = ?",
-    serviceId
-  )) ?? { c: 0 };
-  if (row.c > 0) {
-    return {
-      ok: false,
-      saleCount: row.c,
-      error: `Cannot delete this service because ${row.c} historical sale record(s) reference it. Deactivate it instead to preserve past financial statements.`,
-    };
-  }
-  await runTransaction(db, async (tx) => {
-    await tx.run(
-      "DELETE FROM app_archived_entity WHERE entity_type = 'service' AND entity_id = ?",
+  return runTransaction(db, async (tx) => {
+    const row = (await tx.get<{ c: number }>(
+      "SELECT COUNT(*) as c FROM main_sale WHERE service_id = ?",
       serviceId
-    );
-    await tx.run("DELETE FROM main_service WHERE service_id = ?", serviceId);
+    )) ?? { c: 0 };
+    if (row.c > 0) {
+      return {
+        ok: false as const,
+        saleCount: row.c,
+        error: `Cannot delete this service because ${row.c} historical sale record(s) reference it. Deactivate it instead to preserve past financial statements.`,
+      };
+    }
+    await tx.batch([
+      {
+        sql: "DELETE FROM app_archived_entity WHERE entity_type = 'service' AND entity_id = ?",
+        args: [serviceId],
+      },
+      { sql: "DELETE FROM main_service WHERE service_id = ?", args: [serviceId] },
+    ]);
+    return { ok: true as const };
   });
-  return { ok: true };
 }
 
 export async function setServiceArchived(
@@ -353,36 +355,38 @@ export async function deleteStaffSafe(
   db: Db,
   staffId: number
 ): Promise<{ ok: true } | { ok: false; error: string; saleCount: number; salaryCount: number }> {
-  const [saleRow, salaryRow] = await Promise.all([
-    db.get<{ c: number }>(
-      `SELECT COUNT(*) as c FROM main_sale ms
-       WHERE ms.stuff_id = ?
-          OR EXISTS (SELECT 1 FROM app_sale_staff ass WHERE ass.sale_id = ms.sale_id AND ass.stuff_id = ?)`,
-      staffId,
-      staffId
-    ),
-    db.get<{ c: number }>("SELECT COUNT(*) as c FROM main_salary WHERE stuff_id = ?", staffId),
-  ]);
-  const saleCount = saleRow?.c ?? 0;
-  const salaryCount = salaryRow?.c ?? 0;
+  return runTransaction(db, async (tx) => {
+    const [saleRow, salaryRow] = await Promise.all([
+      tx.get<{ c: number }>(
+        `SELECT COUNT(*) as c FROM main_sale ms
+         WHERE ms.stuff_id = ?
+            OR EXISTS (SELECT 1 FROM app_sale_staff ass WHERE ass.sale_id = ms.sale_id AND ass.stuff_id = ?)`,
+        staffId,
+        staffId
+      ),
+      tx.get<{ c: number }>("SELECT COUNT(*) as c FROM main_salary WHERE stuff_id = ?", staffId),
+    ]);
+    const saleCount = saleRow?.c ?? 0;
+    const salaryCount = salaryRow?.c ?? 0;
 
-  if (saleCount > 0 || salaryCount > 0) {
-    return {
-      ok: false,
-      saleCount,
-      salaryCount,
-      error: `Cannot delete this staff member because ${saleCount} sale(s) and ${salaryCount} salary payment(s) depend on them. Deactivate instead to protect historical profit statements.`,
-    };
-  }
+    if (saleCount > 0 || salaryCount > 0) {
+      return {
+        ok: false as const,
+        saleCount,
+        salaryCount,
+        error: `Cannot delete this staff member because ${saleCount} sale(s) and ${salaryCount} salary payment(s) depend on them. Deactivate instead to protect historical profit statements.`,
+      };
+    }
 
-  await runTransaction(db, async (tx) => {
-    await tx.run(
-      "DELETE FROM app_archived_entity WHERE entity_type = 'staff' AND entity_id = ?",
-      staffId
-    );
-    await tx.run("DELETE FROM main_stuff WHERE stuff_id = ?", staffId);
+    await tx.batch([
+      {
+        sql: "DELETE FROM app_archived_entity WHERE entity_type = 'staff' AND entity_id = ?",
+        args: [staffId],
+      },
+      { sql: "DELETE FROM main_stuff WHERE stuff_id = ?", args: [staffId] },
+    ]);
+    return { ok: true as const };
   });
-  return { ok: true };
 }
 
 export async function setStaffArchived(db: Db, staffId: number, archived: boolean): Promise<void> {

@@ -210,38 +210,73 @@ class LibSqlDb implements Db {
 class LocalSqliteDb implements Db {
   readonly isRemote = false;
   private readonly raw: DatabaseSync;
+  private readonly rawExec: DbExecutor;
   private txTail: Promise<void> = Promise.resolve();
 
   constructor(raw: DatabaseSync) {
     this.raw = raw;
-  }
-
-  async get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> {
-    return this.raw.prepare(sql).get(...(args as SQLInputValue[])) as T | undefined;
-  }
-
-  async all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T[]> {
-    return this.raw.prepare(sql).all(...(args as SQLInputValue[])) as T[];
-  }
-
-  async run(sql: string, ...args: SqlValue[]): Promise<RunResult> {
-    const info = this.raw.prepare(sql).run(...(args as SQLInputValue[]));
-    return {
-      changes: Number(info.changes),
-      lastInsertRowid: Number(info.lastInsertRowid),
+    this.rawExec = {
+      get: async <T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> =>
+        this.raw.prepare(sql).get(...(args as SQLInputValue[])) as T | undefined,
+      all: async <T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T[]> =>
+        this.raw.prepare(sql).all(...(args as SQLInputValue[])) as T[],
+      run: async (sql: string, ...args: SqlValue[]): Promise<RunResult> => {
+        const info = this.raw.prepare(sql).run(...(args as SQLInputValue[]));
+        return {
+          changes: Number(info.changes),
+          lastInsertRowid: Number(info.lastInsertRowid),
+        };
+      },
+      batch: async (statements: Statement[]): Promise<RunResult[]> =>
+        statements.map(({ sql, args }) => {
+          const info = this.raw.prepare(sql).run(...(args as SQLInputValue[]));
+          return {
+            changes: Number(info.changes),
+            lastInsertRowid: Number(info.lastInsertRowid),
+          };
+        }),
+      exec: async (sql: string): Promise<void> => {
+        this.raw.exec(sql);
+      },
     };
   }
 
+  private async waitForIdle(): Promise<void> {
+    // Re-check in a loop in case another transaction queued while awaiting
+    while (true) {
+      const current = this.txTail;
+      await current;
+      if (this.txTail === current) break;
+    }
+  }
+
+  async get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> {
+    await this.waitForIdle();
+    return this.rawExec.get<T>(sql, ...args);
+  }
+
+  async all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T[]> {
+    await this.waitForIdle();
+    return this.rawExec.all<T>(sql, ...args);
+  }
+
+  async run(sql: string, ...args: SqlValue[]): Promise<RunResult> {
+    await this.waitForIdle();
+    return this.rawExec.run(sql, ...args);
+  }
+
   batch(statements: Statement[]): Promise<RunResult[]> {
-    return Promise.all(statements.map(({ sql, args }) => this.run(sql, ...args)));
+    return this.transaction((tx) => tx.batch(statements));
   }
 
   async exec(sql: string): Promise<void> {
-    this.raw.exec(sql);
+    await this.waitForIdle();
+    return this.rawExec.exec(sql);
   }
 
   async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
-    // Serialize concurrent async transactions on the same local SQLite handle.
+    // Serialize concurrent async transactions on the same local SQLite handle,
+    // and pass rawExec so external queries wait on txTail without interleaving.
     let release!: () => void;
     const prev = this.txTail;
     this.txTail = new Promise<void>((resolve) => {
@@ -251,7 +286,7 @@ class LocalSqliteDb implements Db {
     try {
       this.raw.exec("BEGIN IMMEDIATE");
       try {
-        const result = await fn(this);
+        const result = await fn(this.rawExec);
         this.raw.exec("COMMIT");
         return result;
       } catch (err) {

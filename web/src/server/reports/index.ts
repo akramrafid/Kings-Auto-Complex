@@ -162,13 +162,18 @@ async function sumDuesReceivedInRange(db: Db, startDate: string, endDate: string
   return daily.reduce((acc, r) => acc.plus(r.total), new Decimal(0));
 }
 
-export async function getTodayPaymentBreakdown(db: Db, today: string): Promise<PaymentStatusTotals> {
+export async function getPaymentBreakdownInRange(
+  db: Db,
+  startDate: string,
+  endDate: string
+): Promise<PaymentStatusTotals> {
   const rows = await db.all<{ payment_status: string; total: number | string }>(
     `SELECT payment_status, COALESCE(SUM(sale_total), 0) AS total
      FROM main_sale
-     WHERE sale_date = ?
+     WHERE sale_date BETWEEN ? AND ?
      GROUP BY payment_status`,
-    today
+    startDate,
+    endDate
   );
 
   const map = new Map<string, Decimal>();
@@ -183,6 +188,10 @@ export async function getTodayPaymentBreakdown(db: Db, today: string): Promise<P
     card: toMoneyString(map.get("card") ?? 0),
     nagad: toMoneyString(map.get("nagad") ?? 0),
   };
+}
+
+export async function getTodayPaymentBreakdown(db: Db, today: string): Promise<PaymentStatusTotals> {
+  return getPaymentBreakdownInRange(db, today, today);
 }
 
 export async function calculatePeriodFinancials(
@@ -395,9 +404,10 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
     db.get<{ c: number }>("SELECT COUNT(DISTINCT memo_id) AS c FROM main_sale WHERE sale_date = ?", today),
     calculatePeriodFinancials(db, monthRange.startDate, monthRange.endDate),
     db.get<{ c: number; remaining: number | string }>(
-      `SELECT COUNT(*) AS c, COALESCE(SUM(due_total - due_received), 0) AS remaining
-       FROM main_dues
-       WHERE CAST(due_total AS REAL) > CAST(due_received AS REAL)`
+      `SELECT COUNT(*) AS c, COALESCE(SUM(d.due_total - d.due_received), 0) AS remaining
+       FROM main_dues d
+       JOIN main_sale s ON s.sale_id = d.memo_id_id
+       WHERE CAST(d.due_total AS REAL) > CAST(d.due_received AS REAL)`
     ),
     Promise.all(
       windows.map(async (w) => {

@@ -10,7 +10,7 @@ import { createSaleMemo, deleteSale } from "@/server/sales";
 
 const saleRowSchema = z.object({
   staffId: z.coerce.number().int().positive("Select a staff member."),
-  staffIds: z.array(z.coerce.number().int().positive("Select a valid staff member.")).min(1).optional(),
+  staffIds: z.array(z.coerce.number().int().positive("Select a valid staff member.")).min(1).max(30).optional(),
   customerMobile: z
     .string()
     .trim()
@@ -27,7 +27,7 @@ const saleRowSchema = z.object({
 
 const createMemoSchema = z.object({
   saleDate: z.string().refine(isValidIsoDate, "Select a valid sale date."),
-  rows: z.array(saleRowSchema).min(1, "Add at least one row to the sale memo."),
+  rows: z.array(saleRowSchema).min(1, "Add at least one row to the sale memo.").max(100, "Maximum 100 rows per memo."),
 });
 
 export type CreateMemoActionResult =

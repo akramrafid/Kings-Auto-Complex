@@ -67,7 +67,7 @@ export function SalesLedgerTable({
                 <th>Car</th>
                 <th>Color</th>
                 <th>Registration</th>
-                <th>Service</th>
+                <th>Service &amp; Staff</th>
                 <th className="text-right">Paid</th>
                 <th>Status</th>
                 <th className="no-print text-right">Actions</th>
@@ -103,7 +103,7 @@ export function SalesLedgerTable({
                     {span !== undefined ? (
                       <td
                         rowSpan={span}
-                        className="font-mono font-bold align-top border-r"
+                        className={`font-mono font-bold align-top border-r${idx + span === items.length ? " !border-b-0" : ""}`}
                         style={{ borderColor: "var(--border-subtle)" }}
                       >
                         #{sale.memoId}
@@ -139,7 +139,7 @@ export function SalesLedgerTable({
                       <button
                         type="button"
                         onClick={() => setTargetSale(sale)}
-                        className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
+                        className="kac-btn kac-btn-danger kac-btn-sm min-h-8 min-w-8 p-1.5"
                         aria-label={`Delete sale ${sale.saleId}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -164,7 +164,7 @@ export function SalesLedgerTable({
                       <button
                         type="button"
                         onClick={() => setTargetSale(sale)}
-                        className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
+                        className="kac-btn kac-btn-danger kac-btn-sm min-h-8 min-w-8 p-1.5"
                         aria-label={`Delete sale ${sale.saleId}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />

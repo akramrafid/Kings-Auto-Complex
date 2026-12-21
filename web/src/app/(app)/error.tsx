@@ -21,7 +21,9 @@ export default function AppError({
       </div>
       <h1 className="text-lg font-bold">Something interrupted this screen</h1>
       <p className="mt-2 text-sm" style={{ color: "var(--fg-secondary)" }}>
-        {error.message || "An unexpected error occurred while reading workshop data."}
+        {error.message && !/sqlite|database|turso|libsql|enoent|DATABASE_PATH|TURSO_DATABASE_URL/i.test(error.message)
+          ? error.message
+          : "An unexpected error occurred while reading workshop data. Please try again."}
       </p>
       <button type="button" onClick={reset} className="kac-btn kac-btn-primary mt-5">
         <RotateCcw className="h-4 w-4" />

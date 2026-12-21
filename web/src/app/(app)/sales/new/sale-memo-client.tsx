@@ -121,6 +121,60 @@ export function SaleMemoClient({
     window.setTimeout(() => document.getElementById(`svc-${uid}`)?.focus(), 10);
   }, [makeBlankRow]);
 
+  const addBlankVehicleRow = useCallback(() => {
+    const uid = nextUidRef.current++;
+    setRows((prev) => [...prev, makeBlankRow(uid)]);
+    setDirty(true);
+    window.setTimeout(() => document.getElementById(`car-${uid}`)?.focus(), 10);
+  }, [makeBlankRow]);
+
+  const addServiceForVehicle = useCallback(
+    (sourceUid: number, serviceId: string) => {
+      if (!serviceId) return;
+      const svc = services.find((s) => String(s.serviceId) === serviceId);
+      if (!svc) return;
+
+      const uid = nextUidRef.current++;
+      setRows((prev) => {
+        const idx = prev.findIndex((r) => r.uid === sourceUid);
+        if (idx === -1) return prev;
+        const src = prev[idx]!;
+        const isPaidStatus = src.paymentStatus !== "unpaid";
+        const charge = svc.serviceCharge;
+        const paidStr = isPaidStatus ? toDecimal(charge).toDecimalPlaces(2).toFixed(2) : "0.00";
+
+        // If the source row has no service selected yet, fill it directly instead of leaving an empty row
+        if (!src.serviceId) {
+          return prev.map((r) =>
+            r.uid === sourceUid
+              ? { ...r, serviceId, grossTotal: charge, amountPaid: paidStr }
+              : r
+          );
+        }
+
+        const nextRow: MemoRowState = {
+          ...makeBlankRow(uid),
+          staffId: src.staffId,
+          extraStaffIds: [...src.extraStaffIds],
+          customerMobile: src.customerMobile || "01",
+          carName: src.carName,
+          color: src.color,
+          customColor: src.customColor,
+          isCustomColor: src.isCustomColor,
+          carReg: src.carReg,
+          serviceId,
+          grossTotal: charge,
+          discountPercent: "0",
+          amountPaid: paidStr,
+          paymentStatus: src.paymentStatus,
+        };
+        return [...prev.slice(0, idx + 1), nextRow, ...prev.slice(idx + 1)];
+      });
+      setDirty(true);
+    },
+    [makeBlankRow, services]
+  );
+
   const removeRow = (uid: number) => {
     setRows((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.uid !== uid)));
     setDirty(true);
@@ -128,6 +182,20 @@ export function SaleMemoClient({
 
   const updateRow = (uid: number, updater: (r: MemoRowState) => MemoRowState) => {
     setRows((prev) => prev.map((r) => (r.uid === uid ? updater(r) : r)));
+    setInvalidKeys((prev) => {
+      if (prev.size === 0) return prev;
+      const prefix = `${uid}:`;
+      let changed = false;
+      const next = new Set<string>();
+      for (const k of prev) {
+        if (k.startsWith(prefix)) {
+          changed = true;
+        } else {
+          next.add(k);
+        }
+      }
+      return changed ? next : prev;
+    });
     setDirty(true);
   };
 
@@ -210,25 +278,45 @@ export function SaleMemoClient({
 
   const validateAndOpenConfirm = useCallback(() => {
     const bad = new Set<string>();
-    if (!saleDate) bad.add("saleDate");
+    let firstInvalidId: string | null = null;
+    const markBad = (key: string, elementId: string) => {
+      bad.add(key);
+      if (!firstInvalidId) firstInvalidId = elementId;
+    };
+
+    if (!saleDate) markBad("saleDate", "sale-date");
 
     for (const r of rows) {
-      if (!r.staffId) bad.add(`${r.uid}:staffId`);
+      if (!r.staffId) markBad(`${r.uid}:staffId`, `staff-${r.uid}`);
       if (r.customerMobile !== "01" && !/^01\d{9}$/.test(r.customerMobile)) {
-        bad.add(`${r.uid}:customerMobile`);
+        markBad(`${r.uid}:customerMobile`, `mobile-${r.uid}`);
       }
-      if (!r.carName.trim()) bad.add(`${r.uid}:carName`);
+      if (!r.carName.trim()) markBad(`${r.uid}:carName`, `car-${r.uid}`);
       const resolvedColor = r.isCustomColor ? r.customColor.trim() : r.color.trim();
-      if (!resolvedColor) bad.add(`${r.uid}:color`);
-      if (!r.serviceId) bad.add(`${r.uid}:serviceId`);
-      if (toDecimal(r.grossTotal).lt(0) || r.grossTotal.trim() === "") {
-        bad.add(`${r.uid}:grossTotal`);
+      if (!resolvedColor) markBad(`${r.uid}:color`, `color-${r.uid}`);
+      if (!r.serviceId) markBad(`${r.uid}:serviceId`, `svc-${r.uid}`);
+      const rawGross = toDecimal(r.grossTotal);
+      if (rawGross.lt(0) || r.grossTotal.trim() === "") {
+        markBad(`${r.uid}:grossTotal`, `gross-${r.uid}`);
+      }
+      const rawDisc = toDecimal(r.discountPercent);
+      if (rawDisc.lt(0) || rawDisc.gt(100)) {
+        markBad(`${r.uid}:discountPercent`, `disc-${r.uid}`);
+      }
+      const calc = computeRow(r);
+      const rawPaid = toDecimal(r.amountPaid);
+      if (rawPaid.lt(0) || rawPaid.gt(calc.netPayable)) {
+        markBad(`${r.uid}:amountPaid`, `paid-${r.uid}`);
       }
     }
 
     setInvalidKeys(bad);
     if (bad.size > 0) {
-      toast("Complete all highlighted required fields (Car Registration is optional).", "error");
+      if (firstInvalidId) document.getElementById(firstInvalidId)?.focus();
+      toast(
+        "Complete all highlighted required fields (mobile must be 11 digits starting with 01 or left as 01; paid cannot exceed net payable).",
+        "error"
+      );
       return;
     }
     setConfirmOpen(true);
@@ -237,6 +325,8 @@ export function SaleMemoClient({
   // Keyboard shortcuts: Alt+A adds row, Ctrl+Enter opens save confirmation
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (confirmOpen || isPending) return;
+      if (e.target instanceof Element && e.target.closest("dialog, [role='dialog']")) return;
       if (e.altKey && e.key.toLowerCase() === "a") {
         e.preventDefault();
         addRow();
@@ -247,7 +337,7 @@ export function SaleMemoClient({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [addRow, validateAndOpenConfirm]);
+  }, [addRow, validateAndOpenConfirm, confirmOpen, isPending]);
 
   const handleConfirmSave = () => {
     save(async () => {
@@ -315,6 +405,12 @@ export function SaleMemoClient({
               aria-invalid={invalidKeys.has("saleDate") || undefined}
               onChange={(e) => {
                 setSaleDate(e.target.value);
+                setInvalidKeys((prev) => {
+                  if (!prev.has("saleDate")) return prev;
+                  const next = new Set(prev);
+                  next.delete("saleDate");
+                  return next;
+                });
                 setDirty(true);
               }}
               className="kac-input kac-input-compact num w-44"
@@ -525,8 +621,9 @@ export function SaleMemoClient({
                                         customColor: "",
                                       }))
                                     }
+                                    aria-label="Back to color presets"
                                     title="Back to color presets"
-                                    className="text-xs px-1.5 h-9 rounded-[3px] border border-[var(--border-strong)] cursor-pointer"
+                                    className="text-xs min-w-7 px-1.5 h-9 rounded-[3px] border border-[var(--border-strong)] cursor-pointer"
                                   >
                                     ×
                                   </button>
@@ -612,6 +709,7 @@ export function SaleMemoClient({
                               max="100"
                               step="0.5"
                               value={row.discountPercent}
+                              aria-invalid={invalidKeys.has(`${row.uid}:discountPercent`) || undefined}
                               onChange={(e) =>
                                 handleGrossOrDiscountChange(row.uid, {
                                   discountPercent: e.target.value,
@@ -636,6 +734,7 @@ export function SaleMemoClient({
                               min="0"
                               step="0.01"
                               value={row.amountPaid}
+                              aria-invalid={invalidKeys.has(`${row.uid}:amountPaid`) || undefined}
                               onChange={(e) =>
                                 updateRow(row.uid, (r) => ({ ...r, amountPaid: e.target.value }))
                               }
@@ -695,7 +794,7 @@ export function SaleMemoClient({
                         </div>
                       </td>
                     </tr>
-                    {staff.length > 1 ? (
+                    {staff.length > 1 || services.length > 0 ? (
                       <tr>
                         <td
                           colSpan={7}
@@ -705,91 +804,128 @@ export function SaleMemoClient({
                             borderTop: "1px dashed var(--border-subtle)",
                           }}
                         >
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span
-                              className="inline-flex items-center gap-1.5 font-semibold"
-                              style={{ color: "var(--fg-secondary)" }}
-                            >
-                              <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                              Co-staff:
-                            </span>
-                            {row.extraStaffIds.map((extraId) => {
-                              const member = staff.find((st) => String(st.staffId) === extraId);
-                              if (!member) return null;
-                              return (
+                          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+                            {staff.length > 1 ? (
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span
-                                  key={extraId}
-                                  className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-strong)",
-                                    color: "var(--fg-primary)",
-                                  }}
+                                  className="inline-flex items-center gap-1.5 font-semibold"
+                                  style={{ color: "var(--fg-secondary)" }}
                                 >
-                                  <span>{member.staffName}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      updateRow(row.uid, (r) => ({
-                                        ...r,
-                                        extraStaffIds: r.extraStaffIds.filter((id) => id !== extraId),
-                                      }))
-                                    }
-                                    aria-label={`Remove ${member.staffName} from row ${rowNum}`}
-                                    className="inline-flex items-center justify-center rounded-full p-0.5 hover:opacity-75 cursor-pointer"
+                                  <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Co-staff:
+                                </span>
+                                {row.extraStaffIds.map((extraId) => {
+                                  const member = staff.find((st) => String(st.staffId) === extraId);
+                                  if (!member) return null;
+                                  return (
+                                    <span
+                                      key={extraId}
+                                      className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                                      style={{
+                                        backgroundColor: "var(--bg-surface)",
+                                        borderColor: "var(--border-strong)",
+                                        color: "var(--fg-primary)",
+                                      }}
+                                    >
+                                      <span>{member.staffName}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          updateRow(row.uid, (r) => ({
+                                            ...r,
+                                            extraStaffIds: r.extraStaffIds.filter((id) => id !== extraId),
+                                          }));
+                                          window.setTimeout(() => document.getElementById(`costaff-${row.uid}`)?.focus(), 0);
+                                        }}
+                                        aria-label={`Remove ${member.staffName} from row ${rowNum}`}
+                                        className="inline-flex items-center justify-center rounded-full h-6 w-6 -mr-1 hover:opacity-75 cursor-pointer"
+                                        style={{ color: "var(--fg-muted)" }}
+                                      >
+                                        <X className="h-3 w-3" />
+                                      </button>
+                                    </span>
+                                  );
+                                })}
+                                {(() => {
+                                  const taken = new Set([row.staffId, ...row.extraStaffIds]);
+                                  const available = staff.filter((st) => !taken.has(String(st.staffId)));
+                                  if (available.length === 0) {
+                                    return (
+                                      <span style={{ color: "var(--fg-muted)" }}>
+                                        All active staff assigned
+                                      </span>
+                                    );
+                                  }
+                                  return (
+                                    <>
+                                      <label htmlFor={`costaff-${row.uid}`} className="sr-only">
+                                        Row {rowNum} Add Co-Staff
+                                      </label>
+                                      <select
+                                        id={`costaff-${row.uid}`}
+                                        value=""
+                                        onChange={(e) => {
+                                          const nextId = e.target.value;
+                                          if (!nextId) return;
+                                          updateRow(row.uid, (r) =>
+                                            r.staffId === nextId || r.extraStaffIds.includes(nextId)
+                                              ? r
+                                              : { ...r, extraStaffIds: [...r.extraStaffIds, nextId] }
+                                          );
+                                        }}
+                                        className="kac-select kac-select-compact h-7 py-0 text-xs w-44"
+                                      >
+                                        <option value="">+ Add co-staff...</option>
+                                        {available.map((st) => (
+                                          <option key={st.staffId} value={st.staffId}>
+                                            {st.staffName}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </>
+                                  );
+                                })()}
+                                {row.extraStaffIds.length > 0 ? (
+                                  <span
+                                    className="text-[11px] font-medium"
                                     style={{ color: "var(--fg-muted)" }}
                                   >
-                                    <X className="h-3 w-3" />
-                                  </button>
-                                </span>
-                              );
-                            })}
-                            {(() => {
-                              const taken = new Set([row.staffId, ...row.extraStaffIds]);
-                              const available = staff.filter((st) => !taken.has(String(st.staffId)));
-                              if (available.length === 0) {
-                                return (
-                                  <span style={{ color: "var(--fg-muted)" }}>
-                                    All active staff assigned
+                                    {row.extraStaffIds.length + 1} staff assigned to this service
                                   </span>
-                                );
-                              }
-                              return (
-                                <>
-                                  <label htmlFor={`costaff-${row.uid}`} className="sr-only">
-                                    Row {rowNum} Add Co-Staff
-                                  </label>
-                                  <select
-                                    id={`costaff-${row.uid}`}
-                                    value=""
-                                    onChange={(e) => {
-                                      const nextId = e.target.value;
-                                      if (!nextId) return;
-                                      updateRow(row.uid, (r) =>
-                                        r.staffId === nextId || r.extraStaffIds.includes(nextId)
-                                          ? r
-                                          : { ...r, extraStaffIds: [...r.extraStaffIds, nextId] }
-                                      );
-                                    }}
-                                    className="kac-select kac-select-compact h-7 py-0 text-xs w-44"
-                                  >
-                                    <option value="">+ Add co-staff...</option>
-                                    {available.map((st) => (
-                                      <option key={st.staffId} value={st.staffId}>
-                                        {st.staffName}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </>
-                              );
-                            })()}
-                            {row.extraStaffIds.length > 0 ? (
-                              <span
-                                className="ml-auto text-[11px] font-medium"
-                                style={{ color: "var(--fg-muted)" }}
-                              >
-                                {row.extraStaffIds.length + 1} staff assigned to this service
-                              </span>
+                                ) : null}
+                              </div>
+                            ) : null}
+
+                            {services.length > 0 ? (
+                              <div className="flex flex-wrap items-center gap-2 ml-auto">
+                                <span
+                                  className="inline-flex items-center gap-1 font-semibold"
+                                  style={{ color: "var(--fg-secondary)" }}
+                                >
+                                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                                  More services:
+                                </span>
+                                <label htmlFor={`addsvc-${row.uid}`} className="sr-only">
+                                  Row {rowNum} Add Another Service For This Vehicle
+                                </label>
+                                <select
+                                  id={`addsvc-${row.uid}`}
+                                  value=""
+                                  onChange={(e) => {
+                                    const nextSvc = e.target.value;
+                                    if (!nextSvc) return;
+                                    addServiceForVehicle(row.uid, nextSvc);
+                                  }}
+                                  className="kac-select kac-select-compact h-7 py-0 text-xs w-56"
+                                >
+                                  <option value="">+ Add another service (same car)...</option>
+                                  {services.map((svc) => (
+                                    <option key={svc.serviceId} value={svc.serviceId}>
+                                      {svc.serviceName} ({formatTaka(svc.serviceCharge)})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
                             ) : null}
                           </div>
                         </td>
@@ -848,10 +984,11 @@ export function SaleMemoClient({
             borderColor: "var(--rail-border)",
           }}
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={addRow}
+              title="Add another service row for the same vehicle (Alt+A)"
               className="kac-btn kac-btn-sm"
               style={{
                 backgroundColor: "var(--rail-hover)",
@@ -862,42 +999,54 @@ export function SaleMemoClient({
               <Plus className="h-4 w-4" />
               Add Row
             </button>
+            <button
+              type="button"
+              onClick={addBlankVehicleRow}
+              title="Add a fresh row for a different vehicle"
+              className="kac-btn kac-btn-sm"
+              style={{
+                backgroundColor: "transparent",
+                color: "var(--rail-muted)",
+                borderColor: "var(--rail-border)",
+              }}
+            >
+              + New Vehicle
+            </button>
             <span className="text-xs font-mono" style={{ color: "var(--rail-muted)" }}>
-              {rows.length} row{rows.length === 1 ? "" : "s"}
+              {rows.length} service{rows.length === 1 ? "" : "s"}
             </span>
           </div>
 
-          <div
-            aria-live="polite"
-            className="flex flex-wrap items-center gap-6 ml-auto"
-          >
-            <div className="text-right">
-              <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--rail-muted)" }}>
-                Gross / Discount
-              </div>
-              <div className="num text-xs font-medium text-[#D5D3CB]">
-                {formatTaka(totals.gross)}
-                {totals.discount.gt(0) ? ` (−${formatTaka(totals.discount)})` : ""}
-              </div>
-            </div>
-
-            {totals.due.gt(0) ? (
+          <div className="flex flex-wrap items-center gap-6 ml-auto">
+            <div aria-live="polite" className="flex flex-wrap items-center gap-6">
               <div className="text-right">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#FCA5A5]">
-                  Total Due
+                <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--rail-muted)" }}>
+                  Gross / Discount
                 </div>
-                <div className="num text-sm font-bold text-[#FCA5A5]">
-                  {formatTaka(totals.due)}
+                <div className="num text-xs font-medium text-[#D5D3CB]">
+                  {formatTaka(totals.gross)}
+                  {totals.discount.gt(0) ? ` (−${formatTaka(totals.discount)})` : ""}
                 </div>
               </div>
-            ) : null}
 
-            <div className="text-right pl-4 border-l border-[#2a2d34]">
-              <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--gold-fill)" }}>
-                Grand Total Paid
-              </div>
-              <div className="num text-2xl font-bold tracking-tight text-white">
-                {formatTaka(totals.paid)}
+              {totals.due.gt(0) ? (
+                <div className="text-right">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#FCA5A5]">
+                    Total Due
+                  </div>
+                  <div className="num text-sm font-bold text-[#FCA5A5]">
+                    {formatTaka(totals.due)}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="text-right sm:pl-4 sm:border-l border-[#2a2d34]">
+                <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--gold-fill)" }}>
+                  Grand Total Paid
+                </div>
+                <div className="num text-2xl font-bold tracking-tight text-white">
+                  {formatTaka(totals.paid)}
+                </div>
               </div>
             </div>
 

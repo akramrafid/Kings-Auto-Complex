@@ -344,10 +344,12 @@ export async function getJobcardDetail(db: Db, orderId: number): Promise<Jobcard
 
 export async function deleteJobcard(db: Db, orderId: number): Promise<void> {
   await runTransaction(db, async (tx) => {
-    await tx.run("DELETE FROM main_customerrequest WHERE order_id_id = ?", orderId);
-    await tx.run("DELETE FROM main_diagnosis WHERE order_id_id = ?", orderId);
-    await tx.run("DELETE FROM main_issuedemand WHERE order_id_id = ?", orderId);
-    await tx.run("DELETE FROM main_issuedemandengineer WHERE order_id_id = ?", orderId);
-    await tx.run("DELETE FROM main_jobcard WHERE order_id = ?", orderId);
+    await tx.batch([
+      { sql: "DELETE FROM main_customerrequest WHERE order_id_id = ?", args: [orderId] },
+      { sql: "DELETE FROM main_diagnosis WHERE order_id_id = ?", args: [orderId] },
+      { sql: "DELETE FROM main_issuedemand WHERE order_id_id = ?", args: [orderId] },
+      { sql: "DELETE FROM main_issuedemandengineer WHERE order_id_id = ?", args: [orderId] },
+      { sql: "DELETE FROM main_jobcard WHERE order_id = ?", args: [orderId] },
+    ]);
   });
 }

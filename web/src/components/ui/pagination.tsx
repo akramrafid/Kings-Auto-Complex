@@ -14,7 +14,13 @@ export function Pagination({ page, totalPages, totalCount }: PaginationProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const [syncedPage, setSyncedPage] = useState(page);
   const [jumpValue, setJumpValue] = useState(String(page));
+
+  if (syncedPage !== page) {
+    setSyncedPage(page);
+    setJumpValue(String(page));
+  }
 
   const goTo = (target: number) => {
     const clamped = Math.min(Math.max(1, target), totalPages);

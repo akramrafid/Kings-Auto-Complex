@@ -6,7 +6,7 @@ import { todayInDhaka } from "@/lib/dates";
 import { answerWorkshopQuestion } from "@/server/assistant";
 
 const BodySchema = z.object({
-  query: z.string().trim().max(300),
+  query: z.string().max(400).trim().max(300),
 });
 
 export async function POST(request: NextRequest) {
@@ -27,7 +27,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Query is too long or invalid." }, { status: 400 });
   }
 
-  const db = await getDb();
-  const reply = await answerWorkshopQuestion(db, parsed.data.query, todayInDhaka());
-  return NextResponse.json(reply);
+  try {
+    const db = await getDb();
+    const reply = await answerWorkshopQuestion(db, parsed.data.query, todayInDhaka());
+    return NextResponse.json(reply, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (err) {
+    console.error(err);
+    return NextResponse.json({ error: "Temporary database error. Please try again." }, { status: 500 });
+  }
 }

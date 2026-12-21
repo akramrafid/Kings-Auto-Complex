@@ -6,7 +6,7 @@ import { requirePageSession } from "@/lib/auth";
 import {
   defaultSalaryPeriod,
   formatDateDisplay,
-  isValidIsoDate,
+  resolveDateRangeParams,
   todayInDhaka,
 } from "@/lib/dates";
 import { getDb } from "@/lib/db";
@@ -34,10 +34,7 @@ export default async function StaffSalaryReportPage({
   const db = await getDb();
   const today = todayInDhaka();
   const fallback = defaultSalaryPeriod(today);
-  const startDate =
-    isValidIsoDate(sp.start) && (!sp.end || sp.start <= sp.end) ? sp.start : fallback.startDate;
-  const endDate =
-    isValidIsoDate(sp.end) && sp.end >= startDate ? sp.end : fallback.endDate;
+  const { startDate, endDate } = resolveDateRangeParams(sp, fallback);
 
   const summary = await getSalaryPeriodSummary(db, { staffId, startDate, endDate });
   if (!summary) notFound();

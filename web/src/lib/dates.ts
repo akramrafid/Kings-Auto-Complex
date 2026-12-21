@@ -129,15 +129,55 @@ export function currentMonthToDateRange(today: string): { startDate: string; end
 }
 
 /**
- * Default payroll period in Kings Auto Complex: 15th of current month to 14th of next month.
+ * Active payroll period in Kings Auto Complex: 15th to 14th containing `today`.
+ * Days 1–14 belong to (prev month 15th → current month 14th);
+ * Days 15–31 belong to (current month 15th → next month 14th).
  */
 export function defaultSalaryPeriod(today: string): { startDate: string; endDate: string } {
-  const { year, month } = parseIsoParts(today);
-  const startDate = toIsoDate(year, month, 15);
+  const { year, month, day } = parseIsoParts(today);
+  if (day < 15) {
+    const prevMonthFirst = shiftMonths(toIsoDate(year, month, 1), -1);
+    const prevParts = parseIsoParts(prevMonthFirst);
+    return {
+      startDate: toIsoDate(prevParts.year, prevParts.month, 15),
+      endDate: toIsoDate(year, month, 14),
+    };
+  }
   const nextMonthFirst = shiftMonths(toIsoDate(year, month, 1), 1);
   const nextParts = parseIsoParts(nextMonthFirst);
-  const endDate = toIsoDate(nextParts.year, nextParts.month, 14);
-  return { startDate, endDate };
+  return {
+    startDate: toIsoDate(year, month, 15),
+    endDate: toIsoDate(nextParts.year, nextParts.month, 14),
+  };
+}
+
+/**
+ * Safely resolves URL query `?start=&end=` against a fallback window,
+ * guaranteeing `startDate <= endDate` even with partial or invalid params.
+ */
+export function resolveDateRangeParams(
+  params: { start?: string; end?: string },
+  fallback: { startDate: string; endDate: string }
+): { startDate: string; endDate: string } {
+  const pStart = isValidIsoDate(params.start) ? params.start : null;
+  const pEnd = isValidIsoDate(params.end) ? params.end : null;
+  let startDate = fallback.startDate;
+  let endDate = fallback.endDate;
+
+  if (pStart && pEnd) {
+    if (pStart <= pEnd) {
+      startDate = pStart;
+      endDate = pEnd;
+    }
+  } else if (pStart) {
+    startDate = pStart;
+    endDate = pStart <= fallback.endDate ? fallback.endDate : pStart;
+  } else if (pEnd) {
+    endDate = pEnd;
+    startDate = fallback.startDate <= pEnd ? fallback.startDate : pEnd;
+  }
+
+  return startDate <= endDate ? { startDate, endDate } : fallback;
 }
 
 /**

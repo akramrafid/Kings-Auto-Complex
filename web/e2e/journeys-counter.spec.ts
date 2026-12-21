@@ -248,3 +248,31 @@ test("assigns multiple co-staff to a single service row without splitting or dou
   await page.goto(`/sales?tab=range&start=${d}&end=${d}`);
   await expect(main(page)).toContainText("Sumon Sarkar, Fahim Chowdhury");
 });
+
+test("adds multiple services to a single vehicle in 1 click and saves them under one memo", async ({ page }) => {
+  await page.goto("/sales/new");
+  await page.getByLabel("Row 1 Staff").selectOption("7");
+  await page.getByLabel("Row 1 Car Name").fill("Toyota Harrier");
+  await page.getByLabel("Row 1 Vehicle Color").selectOption("white");
+  await page.getByLabel("Row 1 Service").selectOption("7"); // Full Wash (Sedan) ৳500
+  await page.getByLabel("Row 1 Payment Status").selectOption("cash");
+
+  // Add a 2nd and 3rd service directly for the same vehicle without retyping car/color/staff
+  await page.getByLabel("Row 1 Add Another Service For This Vehicle").selectOption("11"); // Engine Oil Change ৳300
+  await page.getByLabel("Row 2 Add Another Service For This Vehicle").selectOption("13"); // Regular Polish (Sedan) ৳2500
+
+  await expect(page.getByLabel("Row 2 Car Name")).toHaveValue("Toyota Harrier");
+  await expect(page.getByLabel("Row 3 Car Name")).toHaveValue("Toyota Harrier");
+  await expect(main(page)).toContainText("3 services");
+  await expect(main(page)).toContainText("৳ 3,300.00");
+
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("dialog")).toContainText("3 service row(s)");
+  await expect(page.getByRole("dialog")).toContainText("৳ 3,300.00");
+  await page.keyboard.press("Enter");
+
+  await expect(page).toHaveURL("/sales?tab=today");
+  await expect(main(page).getByText("Toyota Harrier")).toHaveCount(3);
+  await expect(main(page)).toContainText("Engine Oil Change");
+  await expect(main(page)).toContainText("Regular Polish (Sedan)");
+});

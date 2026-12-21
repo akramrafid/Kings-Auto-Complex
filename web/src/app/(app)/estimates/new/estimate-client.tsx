@@ -165,7 +165,7 @@ export function EstimateBuilderClient({ today }: { today: string }) {
             </button>
           </div>
           <div className="overflow-x-auto border" style={{ borderColor: "var(--border-subtle)" }}>
-            <table className="kac-table table-fixed">
+            <table className="kac-table table-fixed min-w-[680px] print:min-w-0">
               <colgroup>
                 <col style={{ width: "64px" }} />
                 <col />

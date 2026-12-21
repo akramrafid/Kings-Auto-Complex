@@ -14,12 +14,13 @@ const EXIT_DURATION_MS = 760;
 export function LoginSplash() {
   const [phase, setPhase] = useState<"active" | "exiting" | "done">("active");
   const exitingRef = useRef(false);
+  const doneTimerRef = useRef<number | null>(null);
 
   const triggerExit = useCallback(() => {
     if (exitingRef.current) return;
     exitingRef.current = true;
     setPhase("exiting");
-    window.setTimeout(() => setPhase("done"), EXIT_DURATION_MS);
+    doneTimerRef.current = window.setTimeout(() => setPhase("done"), EXIT_DURATION_MS);
   }, []);
 
   useEffect(() => {
@@ -36,6 +37,7 @@ export function LoginSplash() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
         triggerExit();
       }
     };
@@ -43,6 +45,7 @@ export function LoginSplash() {
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.clearTimeout(autoTimer);
+      if (doneTimerRef.current !== null) window.clearTimeout(doneTimerRef.current);
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [triggerExit]);

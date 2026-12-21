@@ -108,6 +108,16 @@ describe("deterministic workshop assistant (zero-AI)", () => {
     expect(mechSales.intent).toBe("sales_by_service");
     expect(mechSales.title).toContain("Mechanical Service");
     expect((mechSales.items?.length ?? 0) > 0).toBe(true);
+
+    const modalMay = await answerWorkshopQuestion(db, "May I see today's summary?", TODAY);
+    expect(modalMay.intent).toBe("today_summary");
+
+    const pastSales = await answerWorkshopQuestion(db, "Past sales last month", TODAY);
+    expect(pastSales.intent).toBe("sales_range");
+
+    const bkashMonth = await answerWorkshopQuestion(db, "bKash last month", TODAY);
+    expect(bkashMonth.intent).toBe("payment_breakdown");
+    expect(bkashMonth.title).toContain("Last Month");
   });
 
   it("provides step-by-step how-to guides and falls back cleanly to universal search", async () => {

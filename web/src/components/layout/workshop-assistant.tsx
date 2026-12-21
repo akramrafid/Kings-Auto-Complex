@@ -77,19 +77,27 @@ export function WorkshopAssistant() {
   const nextIdRef = useRef(2);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const closeAssistant = useCallback((restoreFocus = true) => {
+    setOpen(false);
+    if (restoreFocus) {
+      window.setTimeout(() => triggerRef.current?.focus(), 0);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") closeAssistant(true);
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, closeAssistant]);
 
   useEffect(() => {
     if (!open) return;
@@ -151,7 +159,7 @@ export function WorkshopAssistant() {
   );
 
   const navigate = (href: string) => {
-    setOpen(false);
+    closeAssistant(false);
     router.push(href);
   };
 
@@ -167,10 +175,12 @@ export function WorkshopAssistant() {
     <div className="no-print relative">
       {/* Header Assistant Trigger Pill */}
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => (open ? closeAssistant(true) : setOpen(true))}
         aria-label={open ? "Close Workshop Assistant" : "Open Workshop Assistant"}
         aria-expanded={open}
+        aria-controls="kac-assistant-drawer"
         title="Workshop Assistant"
         className="kac-assistant-trigger"
         data-open={open ? "true" : undefined}
@@ -187,6 +197,7 @@ export function WorkshopAssistant() {
       {open
         ? createPortal(
             <section
+              id="kac-assistant-drawer"
               role="dialog"
               aria-label="Kings Auto Workshop Assistant"
               className="kac-assistant-panel no-print"
@@ -249,7 +260,7 @@ export function WorkshopAssistant() {
                   ) : null}
                   <button
                     type="button"
-                    onClick={() => setOpen(false)}
+                    onClick={() => closeAssistant(true)}
                     aria-label="Close Workshop Assistant"
                     title="Close (Esc)"
                     className="h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-subtle)]"
@@ -263,7 +274,10 @@ export function WorkshopAssistant() {
               {/* Clean Airy Conversation Stream */}
               <div
                 ref={scrollRef}
-                className="flex-1 overflow-y-auto px-4 py-4 space-y-4"
+                role="log"
+                aria-live="polite"
+                aria-relevant="additions text"
+                className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 space-y-4"
                 style={{ backgroundColor: "var(--bg-surface)" }}
               >
                 {turns.map((turn, idx) => {
@@ -329,8 +343,8 @@ export function WorkshopAssistant() {
 
                             {rest.length > 0 ? (
                               <div
-                                className="grid grid-cols-2 divide-y divide-x"
-                                style={{ borderColor: "var(--border-subtle)" }}
+                                className="grid grid-cols-2 gap-px"
+                                style={{ backgroundColor: "var(--border-subtle)" }}
                               >
                                 {rest.map((m, mIdx) => (
                                   <div
@@ -340,7 +354,7 @@ export function WorkshopAssistant() {
                                         ? "col-span-2"
                                         : ""
                                     }`}
-                                    style={{ borderColor: "var(--border-subtle)" }}
+                                    style={{ backgroundColor: "var(--bg-subtle)" }}
                                   >
                                     <div
                                       className="text-[10px] font-semibold uppercase tracking-[0.07em]"
@@ -504,7 +518,7 @@ export function WorkshopAssistant() {
 
                 {loading ? (
                   <div className="flex items-center gap-2 text-xs py-1" style={{ color: "var(--fg-muted)" }}>
-                    <span className="h-2 w-2 rounded-full bg-[#F0BE28] animate-pulse" />
+                    <span className="h-2 w-2 rounded-full bg-[#F0BE28] animate-pulse" aria-hidden="true" />
                     <span>Reading live workshop ledger...</span>
                   </div>
                 ) : null}
@@ -535,7 +549,7 @@ export function WorkshopAssistant() {
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder='Ask "baki koto", "memo 1431", "Nov profit"...'
-                    className="flex-1 min-w-0 bg-transparent text-[13px] outline-none placeholder:text-[var(--fg-muted)]"
+                    className="flex-1 min-w-0 bg-transparent text-base sm:text-[13px] outline-none placeholder:text-[var(--fg-muted)]"
                     style={{ color: "var(--fg-primary)" }}
                     autoComplete="off"
                     maxLength={300}

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveDatePreset } from "@/lib/dates";
+import { defaultSalaryPeriod, resolveDatePreset, resolveDateRangeParams } from "@/lib/dates";
 import { getDb, runTransaction, type Db } from "@/lib/db";
 import { toDecimal } from "@/lib/money";
 import { createCar, createItem, createStaff, deleteStaffSafe, getCarById, getItemById, getServiceById, getStaffById, updateStaff } from "@/server/catalog";
@@ -208,11 +208,55 @@ it("remembers a report's dates for 14 days, and never a backwards range", async 
   expect(await getReportRangePref(db, "sales_range", NONE)).toEqual(NONE);
 });
 
-it("fills the date buttons", () => {
+it("fills the date buttons and computes the active 15th-14th payroll cycle on days 1-14 and 15-31", () => {
   expect(resolveDatePreset("today", TODAY)).toEqual({ startDate: TODAY, endDate: TODAY });
   expect(resolveDatePreset("this-month", TODAY)).toEqual({ startDate: "2026-12-01", endDate: TODAY });
   expect(resolveDatePreset("last-month", "2026-01-05")).toEqual({ startDate: "2025-12-01", endDate: "2025-12-31" });
   expect(resolveDatePreset("salary-period", TODAY)).toEqual({ startDate: "2026-12-15", endDate: "2027-01-14" });
+  expect(defaultSalaryPeriod("2026-04-01")).toEqual({ startDate: "2026-03-15", endDate: "2026-04-14" });
+  expect(defaultSalaryPeriod("2026-04-14")).toEqual({ startDate: "2026-03-15", endDate: "2026-04-14" });
+  expect(defaultSalaryPeriod("2026-04-15")).toEqual({ startDate: "2026-04-15", endDate: "2026-05-14" });
+  expect(defaultSalaryPeriod("2026-01-05")).toEqual({ startDate: "2025-12-15", endDate: "2026-01-14" });
+  expect(resolveDateRangeParams({ start: "2026-12-10" }, { startDate: "2026-11-01", endDate: "2026-11-30" })).toEqual({
+    startDate: "2026-12-10",
+    endDate: "2026-12-10",
+  });
+});
+
+it("preserves prior legacy due collections when collecting remaining balance on a pre-migration due", async () => {
+  const saved = await createSaleMemo(db, {
+    saleDate: "2026-10-10",
+    rows: [
+      {
+        staffId: 7,
+        customerMobile: "01712345678",
+        carName: "Legacy Due Car",
+        color: "white",
+        carReg: "",
+        serviceId: 7,
+        grossTotal: 1000,
+        discountPercent: 0,
+        amountPaid: 0,
+        paymentStatus: "unpaid",
+      },
+    ],
+  });
+  const dueId = saved.dueIds[0]!;
+  // Simulate pre-migration partial payment recorded directly on main_dues (zero app_due_payment rows)
+  await db.run(
+    "UPDATE main_dues SET due_date = '2026-10-10', due_received = 400, due_received_date = '2026-10-15' WHERE due_id = ?",
+    dueId
+  );
+  const octBefore = await getMonthlyStatement(db, { startDate: "2026-10-01", endDate: "2026-10-31", today: TODAY });
+
+  const res = await collectDuePayment(db, { dueId, amount: 600, today: "2026-12-20" });
+  expect(res.ok).toBe(true);
+
+  const octAfter = await getMonthlyStatement(db, { startDate: "2026-10-01", endDate: "2026-10-31", today: TODAY });
+  const decAfter = await getMonthlyStatement(db, { startDate: "2026-12-01", endDate: "2026-12-31", today: TODAY });
+  // October retains its historical ৳400 collection instead of losing it
+  expect(octAfter.grandDueReceivedTotal).toBe(octBefore.grandDueReceivedTotal);
+  expect(toDecimal(decAfter.grandDueReceivedTotal).gte(600)).toBe(true);
 });
 
 it("assigns multiple co-staff to a single service row without doubling revenue and protects co-staff from deletion", async () => {

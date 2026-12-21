@@ -141,8 +141,17 @@ export async function collectDuePayment(
   }
 
   return runTransaction(db, async (tx) => {
-    const row = await tx.get<{ due_id: number; due_total: string; due_received: string }>(
-      "SELECT due_id, CAST(due_total AS TEXT) AS due_total, CAST(due_received AS TEXT) AS due_received FROM main_dues WHERE due_id = ?",
+    const row = await tx.get<{
+      due_id: number;
+      due_date: string;
+      due_received_date: string | null;
+      due_total: string;
+      due_received: string;
+    }>(
+      `SELECT due_id, due_date, due_received_date,
+              CAST(due_total AS TEXT) AS due_total,
+              CAST(due_received AS TEXT) AS due_received
+       FROM main_dues WHERE due_id = ?`,
       input.dueId
     );
 
@@ -163,6 +172,24 @@ export async function collectDuePayment(
         ok: false as const,
         error: `Amount exceeds remaining due (৳ ${remaining.toFixed(2)}).`,
       };
+    }
+
+    // Preserve pre-migration legacy partial payments in app_due_payment before recording a new payment,
+    // because getDailyDuesReceived switches from main_dues to app_due_payment once any payment row exists.
+    if (prevReceived.gt(0)) {
+      const existing = await tx.get<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM app_due_payment WHERE due_id = ?",
+        input.dueId
+      );
+      if ((existing?.c ?? 0) === 0) {
+        await tx.run(
+          "INSERT INTO app_due_payment (due_id, amount, paid_date, note) VALUES (?, ?, ?, ?)",
+          input.dueId,
+          toMoneyString(prevReceived),
+          row.due_received_date && row.due_received_date.trim() ? row.due_received_date : row.due_date,
+          "Legacy prior collection"
+        );
+      }
     }
 
     const newReceived = prevReceived.plus(receiveAmt).toDecimalPlaces(2);

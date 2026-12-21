@@ -21,7 +21,10 @@ export default async function PaySalaryPage({
   const today = todayInDhaka();
   const period = defaultSalaryPeriod(today);
   const staff = await listStaff(db, { includeArchived: false });
-  const initialStaffId = Number(params.staffId) || staff[0]?.staffId || 0;
+  const requestedId = Number(params.staffId);
+  const initialStaffId = staff.some((s) => s.staffId === requestedId)
+    ? requestedId
+    : (staff[0]?.staffId ?? 0);
 
   return (
     <div>

@@ -16,6 +16,9 @@ export function LoginLogo3D({ alt }: LoginLogo3DProps) {
   });
 
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2; // -1..1
     const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2; // -1..1

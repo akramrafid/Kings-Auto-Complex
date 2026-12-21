@@ -21,7 +21,7 @@ const STOP_WORDS = new Set([
   "a", "an", "the", "is", "are", "was", "were", "be", "been", "am",
   "to", "of", "in", "on", "at", "for", "by", "with", "from", "about",
   "it", "this", "that", "these", "those", "my", "our", "your", "me", "us", "we", "i",
-  "do", "does", "did", "can", "could", "would", "should", "will", "please", "pls", "plz",
+  "do", "does", "did", "can", "could", "would", "should", "will", "please", "pls", "plz", "past",
   "tell", "show", "give", "get", "check", "see", "find", "know", "want", "need", "much", "many",
   "bhai", "bro", "boss", "sir", "ektu", "dekhao", "dekhan", "bolo", "bolen",
   "amar", "amader", "ei", "ta", "ti", "er", "te", "ke", "ki", "kono", "ache", "ase", "hoyeche", "hoise",
@@ -407,10 +407,26 @@ export function extractDateRange(raw: string, concepts: Set<string>, today: stri
     };
   }
 
-  // Specific month name + optional year (checked before generic "this_month")
+  // This month / MTD / ei mash (checked before bare month names so "May I see this month profit?" works)
+  if (concepts.has("this_month")) {
+    const r = currentMonthToDateRange(today);
+    return {
+      label: `This Month (${formatDateDisplay(r.startDate)} — ${formatDateDisplay(r.endDate)})`,
+      ...r,
+      isToday: false,
+    };
+  }
+
+  // Today / ajker (checked before bare month names so "May I see today's summary?" works)
+  if (concepts.has("today")) {
+    return { label: `Today (${formatDateDisplay(today)})`, startDate: today, endDate: today, isToday: true };
+  }
+
+  // Specific month name + optional year (skip modal verb "may I" / "may we" / "may be")
+  const monthInput = raw.replace(/\bmay\s+(?:i|we|you|be|not|have)\b/gi, " ");
   const monthRegex =
     /\b(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)(?:\s+(\d{4}))?\b/i;
-  const mHit = raw.match(monthRegex);
+  const mHit = monthInput.match(monthRegex);
   if (mHit) {
     const monthNum = MONTH_INDEX[(mHit[1] ?? "").toLowerCase()];
     if (monthNum) {
@@ -429,21 +445,6 @@ export function extractDateRange(raw: string, concepts: Set<string>, today: stri
         isToday: false,
       };
     }
-  }
-
-  // This month / MTD / ei mash
-  if (concepts.has("this_month")) {
-    const r = currentMonthToDateRange(today);
-    return {
-      label: `This Month (${formatDateDisplay(r.startDate)} — ${formatDateDisplay(r.endDate)})`,
-      ...r,
-      isToday: false,
-    };
-  }
-
-  // Today / ajker
-  if (concepts.has("today")) {
-    return { label: `Today (${formatDateDisplay(today)})`, startDate: today, endDate: today, isToday: true };
   }
 
   return null;

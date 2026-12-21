@@ -41,7 +41,11 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/images") ||
     PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
   ) {
-    return NextResponse.next();
+    const response = NextResponse.next();
+  if (pathname.startsWith("/api/")) {
+    response.headers.set("Cache-Control", "private, no-store");
+  }
+  return response;
   }
 
   const sessionToken = request.cookies.get(SESSION_COOKIE)?.value;
@@ -56,7 +60,11 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next();
+  if (pathname.startsWith("/api/")) {
+    response.headers.set("Cache-Control", "private, no-store");
+  }
+  return response;
 }
 
 export const config = {

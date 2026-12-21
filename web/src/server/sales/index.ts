@@ -223,7 +223,7 @@ export async function createSaleMemo(
     const extraStaffStmts = lines.flatMap((line) =>
       line.staffIds.length > 1
         ? line.staffIds.map((staffId, sortOrder) => ({
-            sql: `INSERT OR IGNORE INTO app_sale_staff (sale_id, stuff_id, sort_order)
+            sql: `INSERT INTO app_sale_staff (sale_id, stuff_id, sort_order)
                   VALUES (?, ?, ?)`,
             args: [line.saleId, staffId, sortOrder],
           }))
@@ -515,10 +515,15 @@ export async function listSalesByService(
 
 export async function deleteSale(db: Db, saleId: number): Promise<void> {
   await runTransaction(db, async (tx) => {
-    await tx.run("DELETE FROM app_due_payment WHERE due_id IN (SELECT due_id FROM main_dues WHERE memo_id_id = ?)", saleId);
-    await tx.run("DELETE FROM main_dues WHERE memo_id_id = ?", saleId);
-    await tx.run("DELETE FROM app_sale_staff WHERE sale_id = ?", saleId);
-    await tx.run("DELETE FROM app_sale_meta WHERE sale_id = ?", saleId);
-    await tx.run("DELETE FROM main_sale WHERE sale_id = ?", saleId);
+    await tx.batch([
+      {
+        sql: "DELETE FROM app_due_payment WHERE due_id IN (SELECT due_id FROM main_dues WHERE memo_id_id = ?)",
+        args: [saleId],
+      },
+      { sql: "DELETE FROM main_dues WHERE memo_id_id = ?", args: [saleId] },
+      { sql: "DELETE FROM app_sale_staff WHERE sale_id = ?", args: [saleId] },
+      { sql: "DELETE FROM app_sale_meta WHERE sale_id = ?", args: [saleId] },
+      { sql: "DELETE FROM main_sale WHERE sale_id = ?", args: [saleId] },
+    ]);
   });
 }

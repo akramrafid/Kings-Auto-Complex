@@ -6,8 +6,8 @@ import {
   currentMonthToDateRange,
   formatDateDisplay,
   formatMonthName,
-  isValidIsoDate,
   parseIsoParts,
+  resolveDateRangeParams,
   todayInDhaka,
 } from "@/lib/dates";
 import { getDb } from "@/lib/db";
@@ -76,28 +76,7 @@ export default async function SalesPage({
 
   const resolveRange = async (prefKey: string) => {
     const saved = await getReportRangePref(db, prefKey, defaultRange);
-    const pStart = isValidIsoDate(params.start) ? params.start : null;
-    const pEnd = isValidIsoDate(params.end) ? params.end : null;
-    let startDate = saved.startDate;
-    let endDate = saved.endDate;
-
-    if (pStart && pEnd) {
-      if (pStart <= pEnd) {
-        startDate = pStart;
-        endDate = pEnd;
-      }
-    } else if (pStart) {
-      startDate = pStart;
-      endDate = pStart <= saved.endDate ? saved.endDate : pStart;
-    } else if (pEnd) {
-      endDate = pEnd;
-      startDate = saved.startDate <= pEnd ? saved.startDate : pEnd;
-    }
-
-    if (startDate > endDate) {
-      return defaultRange;
-    }
-    return { startDate, endDate };
+    return resolveDateRangeParams(params, saved);
   };
 
   const mobile = params.mobile?.trim() ?? "";
@@ -137,22 +116,21 @@ export default async function SalesPage({
 
       {/* Mode tabs */}
       <div className="no-print mb-5">
-        <div className="kac-tablist" role="tablist">
+        <nav aria-label="Sales views" className="kac-tablist">
           {TABS.map((t) => {
             const active = t.id === tab;
             return (
               <Link
                 key={t.id}
                 href={`/sales?tab=${t.id}`}
-                role="tab"
-                aria-selected={active}
+                aria-current={active ? "page" : undefined}
                 className="kac-tab"
               >
                 {t.label}
               </Link>
             );
           })}
-        </div>
+        </nav>
       </div>
 
       {todayData ? (
@@ -229,8 +207,12 @@ export default async function SalesPage({
             </div>
 
             <div
-              className="kac-service-banner rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-3"
-              style={{ backgroundColor: "var(--rail-bg)", color: "var(--rail-fg)" }}
+              className="kac-service-banner rounded-lg border px-5 py-4 flex flex-wrap items-center justify-between gap-3"
+              style={{
+                backgroundColor: "var(--rail-bg)",
+                color: "var(--rail-fg)",
+                borderColor: "var(--rail-border)",
+              }}
             >
               <div>
                 <div className="text-sm font-bold">
@@ -263,10 +245,10 @@ export default async function SalesPage({
                   return (
                     <section
                       key={grp.serviceName}
-                      className="kac-sheet overflow-hidden print:break-inside-avoid"
+                      className="kac-sheet overflow-hidden"
                     >
                       <div
-                        className="px-4 py-3 border-b flex items-center justify-between gap-3"
+                        className="px-4 py-3 border-b flex items-center justify-between gap-3 print:break-after-avoid"
                         style={{
                           borderColor: "var(--border-subtle)",
                           backgroundColor: "var(--bg-subtle)",

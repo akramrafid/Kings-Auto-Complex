@@ -110,7 +110,7 @@ export function CommandSearch() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex items-center gap-2.5 rounded-[9px] border px-3 h-9 text-sm transition-all cursor-pointer min-w-0 flex-1 max-w-sm hover:border-[var(--fg-muted)]"
+        className="flex items-center gap-2.5 rounded-[9px] border px-3 h-9 text-sm transition-[border-color] cursor-pointer min-w-0 flex-1 max-w-sm hover:border-[var(--fg-muted)]"
         style={{
           backgroundColor: "var(--bg-subtle)",
           borderColor: "var(--border-subtle)",
@@ -145,12 +145,16 @@ export function CommandSearch() {
         aria-label="Global workshop search"
       >
         <div
-          className="flex items-center gap-2.5 px-4 py-3 border-b"
+          className="flex items-center gap-2.5 px-4 py-3 border-b focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--focus-ring)]"
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          <Search className="h-4 w-4 shrink-0" style={{ color: "var(--fg-muted)" }} />
+          <Search className="h-4 w-4 shrink-0" style={{ color: "var(--fg-muted)" }} aria-hidden="true" />
+          <label htmlFor="kac-command-search" className="sr-only">
+            Search memos, mobile, registration, job cards, staff, services, or parts
+          </label>
           <input
             ref={inputRef}
+            id="kac-command-search"
             type="search"
             value={query}
             onChange={(e) => {

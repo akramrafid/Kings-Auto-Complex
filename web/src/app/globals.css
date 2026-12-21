@@ -251,7 +251,6 @@ a {
   .kac-input::placeholder,
   .kac-textarea::placeholder {
     color: var(--fg-muted);
-    opacity: 0.85;
   }
 
   .kac-input:hover,
@@ -398,20 +397,22 @@ a {
     font-size: 0.8125rem;
     font-weight: 600;
     color: var(--fg-secondary);
-    transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+    transition: box-shadow 150ms ease;
   }
 
   .kac-tab:hover {
     color: var(--fg-primary);
   }
 
-  .kac-tab[aria-selected="true"] {
+  .kac-tab[aria-selected="true"],
+  .kac-tab[aria-current="page"] {
     background-color: var(--bg-surface);
     color: var(--fg-primary);
     box-shadow: 0 1px 3px rgba(17, 18, 20, 0.08), 0 0 0 1px var(--border-subtle);
   }
 
-  [data-theme="dark"] .kac-tab[aria-selected="true"] {
+  [data-theme="dark"] .kac-tab[aria-selected="true"],
+  [data-theme="dark"] .kac-tab[aria-current="page"] {
     box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 2px 6px rgba(0, 0, 0, 0.4);
   }
 
@@ -428,11 +429,7 @@ a {
     padding: 0.58rem 0.98rem;
     cursor: pointer;
     border: 1px solid transparent;
-    transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 150ms ease,
-      color 150ms ease,
-      box-shadow 150ms ease,
-      transform 110ms ease;
+    transition: border-color 150ms ease, box-shadow 150ms ease, transform 110ms ease;
     white-space: nowrap;
   }
 
@@ -696,6 +693,7 @@ a {
       top: 4.2rem;
       width: auto;
       height: min(78vh, 600px);
+      height: min(78dvh, calc(100dvh - 5rem), 600px);
       border-radius: 18px;
     }
   }
@@ -773,6 +771,7 @@ a {
     font-size: 0.65rem;
     font-weight: 700;
     background: linear-gradient(180deg, #22252d 0%, #111317 100%);
+    border: 1px solid var(--border-strong);
     color: #f4c842;
   }
 
@@ -787,7 +786,7 @@ a {
     font-size: 0.725rem;
     font-weight: 500;
     cursor: pointer;
-    transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+    transition: border-color 140ms ease, transform 120ms ease;
   }
 
   .kac-assistant-chip:hover:not(:disabled) {
@@ -804,7 +803,7 @@ a {
     border: 1px solid var(--border-strong);
     background-color: var(--bg-subtle);
     padding: 0.32rem 0.34rem 0.32rem 0.85rem;
-    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
   }
 
   .kac-assistant-composer:focus-within {
@@ -1583,8 +1582,23 @@ a {
     --fg-muted: #444444 !important;
     --border-subtle: #333333 !important;
     --border-strong: #000000 !important;
+    --gold-text: #000000 !important;
+    --gold-fill: #000000 !important;
+    --gold-soft: #f4f4f4 !important;
+    --status-cash-fg: #000000 !important;
+    --status-unpaid-fg: #000000 !important;
+    --status-bkash-fg: #000000 !important;
+    --status-nagad-fg: #000000 !important;
+    --status-card-fg: #000000 !important;
+    --danger-fg: #000000 !important;
+    --success-fg: #000000 !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  main {
+    padding: 0 !important;
+    max-width: none !important;
   }
 
   .no-print {
@@ -1608,14 +1622,23 @@ a {
     border: 1px solid #000000 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
+    overflow: visible !important;
   }
 
+  .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  .kac-exec-deck,
+  .kac-exec-deck *,
   .kac-service-banner,
   .kac-service-banner * {
     background: #ffffff !important;
     color: #000000 !important;
+    box-shadow: none !important;
   }
 
+  .kac-exec-deck,
   .kac-service-banner {
     border: 1.5px solid #000000 !important;
     border-radius: 0 !important;
@@ -1663,8 +1686,9 @@ a {
     appearance: none !important;
   }
 
-  input::-webkit-inner-spin-button {
-    display: none;
+  input::-webkit-inner-spin-button,
+  input::-webkit-calendar-picker-indicator {
+    display: none !important;
   }
 
   ::placeholder {

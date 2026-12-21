@@ -2,8 +2,8 @@ import React from "react";
 import { requirePageSession } from "@/lib/auth";
 import {
   formatDateDisplay,
-  isValidIsoDate,
   lastFullMonthRange,
+  resolveDateRangeParams,
   todayInDhaka,
 } from "@/lib/dates";
 import { getDb } from "@/lib/db";
@@ -29,12 +29,7 @@ export default async function MonthlyStatementPage({
   const defaultRange = lastFullMonthRange(today);
   const saved = await getReportRangePref(db, "monthly_statement", defaultRange);
 
-  const startDate =
-    isValidIsoDate(params.start) && (!params.end || params.start <= params.end)
-      ? params.start
-      : saved.startDate;
-  const endDate =
-    isValidIsoDate(params.end) && params.end >= startDate ? params.end : saved.endDate;
+  const { startDate, endDate } = resolveDateRangeParams(params, saved);
 
   const stmt = await getMonthlyStatement(db, { startDate, endDate, today });
   const monthlyProfitDec = toDecimal(stmt.monthlyProfit);
