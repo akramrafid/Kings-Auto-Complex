@@ -2,12 +2,13 @@ import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { getDb } from "@/lib/db";
+import { getDb, runTransaction } from "@/lib/db";
 
 export const SESSION_COOKIE_NAME = "kac_session";
 const SESSION_TTL_DAYS = 30;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
-const RATE_LIMIT_MAX_ATTEMPTS = 8;
+const RATE_LIMIT_PER_USER = 8;
+const RATE_LIMIT_TOTAL = 40; // across all usernames, so trying many names doesn't get round the per-user limit
 
 const loginAttempts = new Map<string, number[]>();
 
@@ -41,58 +42,53 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(derived, expected);
 }
 
+// Tokens are 256-bit random values, so a plain hash at rest is enough.
 function hashSessionToken(token: string): string {
-  const secret = process.env.SESSION_SECRET?.trim() || "kings-auto-local-fallback-key";
-  return crypto.createHmac("sha256", secret).update(token).digest("hex");
+  return crypto.createHash("sha256").update(token).digest("hex");
 }
 
-export function checkLoginRateLimit(key: string): { allowed: boolean; retryAfterSeconds: number } {
-  const now = Date.now();
-  const windowStart = now - RATE_LIMIT_WINDOW_MS;
-  const recent = (loginAttempts.get(key) ?? []).filter((ts) => ts > windowStart);
-  loginAttempts.set(key, recent);
+function recentAttempts(key: string, now: number): number[] {
+  return (loginAttempts.get(key) ?? []).filter((ts) => ts > now - RATE_LIMIT_WINDOW_MS);
+}
 
-  if (recent.length >= RATE_LIMIT_MAX_ATTEMPTS) {
-    const oldest = recent[0] ?? now;
-    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
-    return { allowed: false, retryAfterSeconds };
+export function checkLoginRateLimit(username: string): { allowed: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  const limits: Array<[string, number]> = [
+    [`user:${username}`, RATE_LIMIT_PER_USER],
+    ["all", RATE_LIMIT_TOTAL],
+  ];
+  for (const [key, max] of limits) {
+    const recent = recentAttempts(key, now);
+    if (recent.length >= max) {
+      const oldest = recent[0] ?? now;
+      const retryAfterSeconds = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
+      return { allowed: false, retryAfterSeconds };
+    }
   }
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-export function recordFailedLogin(key: string): void {
+export function recordFailedLogin(username: string): void {
   const now = Date.now();
-  const windowStart = now - RATE_LIMIT_WINDOW_MS;
-  const recent = (loginAttempts.get(key) ?? []).filter((ts) => ts > windowStart);
-  recent.push(now);
-  loginAttempts.set(key, recent);
-}
-
-export function clearLoginRateLimit(key: string): void {
-  loginAttempts.delete(key);
-}
-
-export function upsertOwnerUser(
-  db: DatabaseSync,
-  username: string,
-  password: string,
-  displayName = "Shop Owner"
-): void {
-  const cleanUsername = username.trim().toLowerCase();
-  const passwordHash = hashPassword(password);
-  const existing = db
-    .prepare("SELECT id FROM app_user WHERE username = ?")
-    .get(cleanUsername) as { id: number } | undefined;
-
-  if (existing) {
-    db.prepare(
-      "UPDATE app_user SET password_hash = ?, display_name = ?, updated_at = datetime('now') WHERE id = ?"
-    ).run(passwordHash, displayName.trim() || "Shop Owner", existing.id);
-  } else {
-    db.prepare(
-      "INSERT INTO app_user (username, password_hash, display_name) VALUES (?, ?, ?)"
-    ).run(cleanUsername, passwordHash, displayName.trim() || "Shop Owner");
+  for (const key of [...loginAttempts.keys()]) {
+    if (recentAttempts(key, now).length === 0) loginAttempts.delete(key);
   }
+  for (const key of [`user:${username}`, "all"]) {
+    loginAttempts.set(key, [...recentAttempts(key, now), now]);
+  }
+}
+
+export function clearLoginRateLimit(username: string): void {
+  loginAttempts.delete(`user:${username}`);
+}
+
+/** The login's `next` target, or "/" unless it is a path on this site. */
+export function safeNextPath(next: string | undefined): string {
+  if (!next || /[\\\x00-\x1f]/.test(next)) return "/";
+  const url = URL.parse(next, "http://internal.invalid");
+  if (!url || url.origin !== "http://internal.invalid") return "/";
+  if (url.pathname.startsWith("//") || url.pathname === "/login") return "/";
+  return url.pathname + url.search;
 }
 
 export function authenticateCredentials(
@@ -183,9 +179,12 @@ export function changeUserPassword(
     return { ok: false, error: "New password must be at least 6 characters long." };
   }
   const newHash = hashPassword(newPassword);
-  db.prepare(
-    "UPDATE app_user SET password_hash = ?, updated_at = datetime('now') WHERE id = ?"
-  ).run(newHash, userId);
+  runTransaction(db, () => {
+    db.prepare(
+      "UPDATE app_user SET password_hash = ?, updated_at = datetime('now') WHERE id = ?"
+    ).run(newHash, userId);
+    db.prepare("DELETE FROM app_session WHERE user_id = ?").run(userId); // sign out every browser
+  });
   return { ok: true };
 }
 

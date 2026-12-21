@@ -28,7 +28,7 @@ export function listStocks(
   options?: { search?: string; showOrphans?: boolean }
 ): { items: StockRecord[]; orphanCount: number } {
   const search = options?.search?.trim() ?? "";
-  const showOrphans = options?.showOrphans ?? true;
+  const showOrphans = options?.showOrphans ?? false; // rows left over from before items existed
 
   const orphanRow = db
     .prepare("SELECT COUNT(*) AS c FROM main_stock WHERE item_id IS NULL")

@@ -5,6 +5,7 @@ import { requirePageSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { listSalaries } from "@/server/salary";
 import { PageHeader } from "@/components/ui/page-header";
+import { Pagination } from "@/components/ui/pagination";
 import { SalaryListClient } from "./salary-list-client";
 
 export const metadata = { title: "Salary Payments" };
@@ -12,13 +13,13 @@ export const metadata = { title: "Salary Payments" };
 export default async function SalaryListPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; page?: string }>;
 }) {
   await requirePageSession();
   const params = await searchParams;
   const query = params.q?.trim() ?? "";
   const db = getDb();
-  const items = listSalaries(db, { query });
+  const { items, page, totalPages, totalCount } = listSalaries(db, { query, page: Number(params.page) || 1 });
 
   return (
     <div className="space-y-4">
@@ -63,6 +64,7 @@ export default async function SalaryListPage({
       </form>
 
       <SalaryListClient items={items} />
+      <Pagination page={page} totalPages={totalPages} totalCount={totalCount} />
     </div>
   );
 }

@@ -15,11 +15,13 @@ The Next.js build in `web/` was started by another coding agent at 01:27 on 2026
 | 5 | Selling stock lowers it, and stock can't go below 0. | `server/stock` |
 | 6 | Salary "paid" is judged on the salary period being paid; editing a payment doesn't count its old amount. | `server/salary` |
 | 7 | "Receive" accepts an amount above 0 and no more than what's owed. | `server/dues` (`collectDuePayment`) |
-| 8 | Month-to-month rows are calendar months ("Jan–Feb" = 1–31 Jan), so no day is counted twice. | `server/reports` |
+| 8 | Month-to-month rows are the 12 calendar months (the old "Jan–Feb" ran to 1 Feb), so no day is counted twice. | `server/reports` |
 | 9 | "Edit sale" is dropped; it never worked. | — |
 | 10 | The 20 stock rows with no item are hidden. | `server/stock` |
 | 11 | The job card's Reference By and Diagnosis By stay as blank printed columns, for handwriting. | job card print |
 | 12 | No interim patch to the old app: `kingsauto.bat` only listens on the shop PC itself. | — |
+| 14 | "Today Profit" on the statement always shows today's profit. The old page showed 0.00 unless the range included today. | `server/reports` |
+| 15 | A remembered date range is forgotten after 14 days, as the old app's sessions did. | `server/prefs.ts` |
 | 13 | Keep the repo private. Before any push, rewrite its history to drop the earlier anonymized copies. | — |
 
 ## G2: design direction

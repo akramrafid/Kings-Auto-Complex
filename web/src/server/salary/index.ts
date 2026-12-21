@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { PAGE_SIZE } from "@/lib/constants";
 import { subMoney, toDecimal, toMoneyNumber, toMoneyString } from "@/lib/money";
 
 export interface SalaryRecord {
@@ -182,10 +183,17 @@ export function updateSalaryPayment(
 
 export function listSalaries(
   db: DatabaseSync,
-  options?: { query?: string; limit?: number }
-): SalaryRecord[] {
+  options?: { query?: string; page?: number }
+): { items: SalaryRecord[]; page: number; totalPages: number; totalCount: number } {
   const q = options?.query?.trim() ?? "";
-  const limit = options?.limit ?? 500;
+  const { c: totalCount } = db
+    .prepare(
+      `SELECT COUNT(*) AS c FROM main_salary sal JOIN main_stuff st ON st.stuff_id = sal.stuff_id
+       WHERE (? = '' OR COALESCE(st.stuff_name, '') LIKE '%' || ? || '%')`
+    )
+    .get(q, q) as { c: number };
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+  const page = Math.min(Math.max(1, Math.floor(options?.page ?? 1)), totalPages);
   const rows = db
     .prepare(
       `SELECT
@@ -199,9 +207,9 @@ export function listSalaries(
        JOIN main_stuff st ON st.stuff_id = sal.stuff_id
        WHERE (? = '' OR COALESCE(st.stuff_name, '') LIKE '%' || ? || '%')
        ORDER BY sal.salary_date DESC, sal.salary_id DESC
-       LIMIT ?`
+       LIMIT ? OFFSET ?`
     )
-    .all(q, q, limit) as Array<{
+    .all(q, q, PAGE_SIZE, (page - 1) * PAGE_SIZE) as Array<{
     salary_id: number;
     salary_date: string;
     stuff_id: number;
@@ -210,7 +218,7 @@ export function listSalaries(
     paid_status: number;
   }>;
 
-  return rows.map((r) => ({
+  const items = rows.map((r) => ({
     salaryId: r.salary_id,
     salaryDate: r.salary_date,
     staffId: r.stuff_id,
@@ -218,6 +226,7 @@ export function listSalaries(
     amount: toMoneyString(r.total),
     paidStatus: Boolean(r.paid_status),
   }));
+  return { items, page, totalPages, totalCount };
 }
 
 export function getSalaryById(db: DatabaseSync, salaryId: number): SalaryRecord | null {

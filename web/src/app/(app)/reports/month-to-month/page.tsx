@@ -19,7 +19,7 @@ export default async function MonthToMonthPage() {
     <div className="print-sheet">
       <PageHeader
         title="Month-to-Month Profit Statement"
-        subtitle="12 customizable periods (Jan–Feb through Dec–Jan). Each period remembers its own saved date range."
+        subtitle="Each calendar month of this year. Set a different range for any month; it is remembered for two weeks."
       />
       <div className="hidden print:block mb-4">
         <PrintLetterhead documentTitle="Month-to-Month Profit Statement" />

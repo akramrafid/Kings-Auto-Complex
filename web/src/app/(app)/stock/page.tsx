@@ -17,7 +17,7 @@ export default async function StockListPage({
   await requirePageSession();
   const params = await searchParams;
   const search = params.search?.trim() ?? "";
-  const showOrphans = params.legacy !== "hide";
+  const showOrphans = params.legacy === "show";
 
   const db = getDb();
   const { items, orphanCount } = listStocks(db, { search, showOrphans });
@@ -43,7 +43,7 @@ export default async function StockListPage({
 
       <div className="kac-sheet p-3.5 flex flex-wrap items-center justify-between gap-3">
         <form method="GET" action="/stock" className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
-          {!showOrphans ? <input type="hidden" name="legacy" value="hide" /> : null}
+          {showOrphans ? <input type="hidden" name="legacy" value="show" /> : null}
           <label htmlFor="stock-search" className="sr-only">
             Search stock by item name or quantity
           </label>
@@ -70,8 +70,8 @@ export default async function StockListPage({
           <Link
             href={
               showOrphans
-                ? `/stock?legacy=hide${search ? `&search=${encodeURIComponent(search)}` : ""}`
-                : `/stock${search ? `?search=${encodeURIComponent(search)}` : ""}`
+                ? `/stock${search ? `?search=${encodeURIComponent(search)}` : ""}`
+                : `/stock?legacy=show${search ? `&search=${encodeURIComponent(search)}` : ""}`
             }
             className="kac-btn kac-btn-secondary kac-btn-sm text-xs"
           >

@@ -90,6 +90,9 @@ async function main() {
     db.prepare(
       "UPDATE app_user SET password_hash = ?, display_name = ?, updated_at = datetime('now') WHERE id = ?"
     ).run(hash, displayName, existing.id);
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_session'").get()) {
+      db.prepare("DELETE FROM app_session WHERE user_id = ?").run(existing.id); // sign out every browser
+    }
     console.log(`Updated owner account "${cleanUser}" in ${dbPath}`);
   } else {
     db.prepare(

@@ -287,7 +287,7 @@ export function listSalesToday(db: DatabaseSync, today: string, page = 1): Pagin
        LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
        LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
        WHERE s.sale_date = ?
-       ORDER BY s.memo_id DESC, s.sale_id DESC
+       ORDER BY s.memo_id DESC, s.sale_id ASC
        LIMIT ? OFFSET ?`
     )
     .all(today, PAGE_SIZE, offset) as Parameters<typeof mapSaleRows>[0];
@@ -334,7 +334,7 @@ export function listSalesRange(
        LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
        LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
        WHERE s.sale_date BETWEEN ? AND ?
-       ORDER BY s.memo_id DESC, s.sale_id DESC
+       ORDER BY s.memo_id DESC, s.sale_id ASC
        ${limitClause}`
     )
     .all(...params) as Parameters<typeof mapSaleRows>[0];
@@ -381,7 +381,7 @@ export function listSalesAll(
        LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
        WHERE (? = '' OR COALESCE(s.customer_name, '') LIKE '%' || ? || '%')
          AND (? = '' OR COALESCE(s.car_reg, '') LIKE '%' || ? || '%')
-       ORDER BY s.memo_id DESC, s.sale_id DESC
+       ORDER BY s.memo_id DESC, s.sale_id ASC
        LIMIT ? OFFSET ?`
     )
     .all(mobile, mobile, reg, reg, PAGE_SIZE, offset) as Parameters<typeof mapSaleRows>[0];

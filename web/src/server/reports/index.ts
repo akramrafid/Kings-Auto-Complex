@@ -1,8 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import Decimal from "decimal.js";
-import { MONTH_TO_MONTH_PAIRS } from "@/lib/constants";
 import {
   currentMonthToDateRange,
+  endOfMonth,
+  formatMonthName,
   getLast12MonthWindows,
   parseIsoParts,
   toIsoDate,
@@ -334,24 +335,21 @@ export function getMonthToMonthStatement(db: DatabaseSync, today: string): Month
   const { year } = parseIsoParts(today);
   let grandProfit = new Decimal(0);
 
-  const rows: MonthToMonthRow[] = MONTH_TO_MONTH_PAIRS.map((pair) => {
-    const defaultStart = toIsoDate(year, pair.startMonth, 1);
-    const defaultEnd =
-      pair.startMonth === 12
-        ? toIsoDate(year + 1, 1, 1)
-        : toIsoDate(year, pair.endMonth, 1);
-
-    const saved = getReportRangePref(db, `m2m_${pair.key}`, {
-      startDate: defaultStart,
-      endDate: defaultEnd,
+  // Whole calendar months: the old report ran "Jan-Feb" to 1 Feb inclusive, counting that day twice.
+  const rows: MonthToMonthRow[] = Array.from({ length: 12 }, (_, i) => {
+    const month = i + 1;
+    const startDate = toIsoDate(year, month, 1);
+    const saved = getReportRangePref(db, `m2m_${month}`, {
+      startDate,
+      endDate: endOfMonth(year, month),
     });
 
     const fin = calculatePeriodFinancials(db, saved.startDate, saved.endDate);
     grandProfit = grandProfit.plus(fin.profit);
 
     return {
-      key: pair.key,
-      name: pair.name,
+      key: String(month),
+      name: formatMonthName(startDate),
       startDate: saved.startDate,
       endDate: saved.endDate,
       sales: toMoneyString(fin.sales),

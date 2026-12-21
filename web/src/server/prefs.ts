@@ -12,7 +12,10 @@ export function getReportRangePref(
   fallback: DateRange
 ): DateRange {
   const row = db
-    .prepare("SELECT start_date, end_date FROM app_report_prefs WHERE pref_key = ?")
+    .prepare(
+      `SELECT start_date, end_date FROM app_report_prefs
+       WHERE pref_key = ? AND updated_at > datetime('now', '-14 days')` // forgotten after two weeks, like the old app
+    )
     .get(prefKey) as { start_date: string; end_date: string } | undefined;
 
   if (

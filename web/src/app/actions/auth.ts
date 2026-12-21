@@ -1,7 +1,6 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { headers } from "next/headers";
 import { z } from "zod";
 import {
   authenticateCredentials,
@@ -12,6 +11,7 @@ import {
   createSessionRecord,
   recordFailedLogin,
   requireActionSession,
+  safeNextPath,
   setSessionCookie,
 } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -40,10 +40,8 @@ export async function loginAction(
     return { error: parsed.error.issues[0]?.message ?? "Enter your username and password." };
   }
 
-  const hdrs = await headers();
-  const ip = hdrs.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  const rateKey = `${ip}:${parsed.data.username.toLowerCase()}`;
-  const rate = checkLoginRateLimit(rateKey);
+  const username = parsed.data.username.toLowerCase();
+  const rate = checkLoginRateLimit(username);
   if (!rate.allowed) {
     const mins = Math.ceil(rate.retryAfterSeconds / 60);
     return {
@@ -54,20 +52,15 @@ export async function loginAction(
   const db = getDb();
   const user = authenticateCredentials(db, parsed.data.username, parsed.data.password);
   if (!user) {
-    recordFailedLogin(rateKey);
+    recordFailedLogin(username);
     return { error: "Invalid username or password. Check your credentials and try again." };
   }
 
-  clearLoginRateLimit(rateKey);
+  clearLoginRateLimit(username);
   const { token, expiresAt } = createSessionRecord(db, user.id);
   await setSessionCookie(token, expiresAt);
 
-  const nextPath = parsed.data.next?.trim();
-  const safeNext =
-    nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//") && nextPath !== "/login"
-      ? nextPath
-      : "/";
-  redirect(safeNext);
+  redirect(safeNextPath(parsed.data.next));
 }
 
 export async function logoutAction(): Promise<void> {
@@ -117,5 +110,7 @@ export async function changePasswordAction(
     return { ok: false, message: result.error };
   }
 
-  return { ok: true, message: "Password updated successfully." };
+  const { token, expiresAt } = createSessionRecord(db, session.id); // every session ended; keep this browser in
+  await setSessionCookie(token, expiresAt);
+  return { ok: true, message: "Password updated. Every other browser has been signed out." };
 }

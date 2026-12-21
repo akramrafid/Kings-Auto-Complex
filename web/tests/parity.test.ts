@@ -26,7 +26,7 @@ import {
   getSalaryPeriodSummary,
   updateSalaryPayment,
 } from "@/server/salary";
-import { getMonthlyStatement, getMonthToMonthStatement } from "@/server/reports";
+import { getMonthlyStatement } from "@/server/reports";
 import { createJobcard, getJobcardDetail } from "@/server/jobcards";
 
 const ANON_DB_PATH = path.resolve(process.cwd(), "..", "golden", "anon", "db.anon.sqlite3");
@@ -119,13 +119,7 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     }
   });
 
-  it("matches golden-master month-to-month grand profit and sales reports", () => {
-    const m2mGolden = readGoldenContext("month_to_month.json");
-    const m2m = getMonthToMonthStatement(db, "2026-12-17");
-    expect(toDecimal(m2m.grandProfit).toFixed(2)).toBe(
-      toDecimal(m2mGolden.grand_profit as string | number).toFixed(2)
-    );
-
+  it("matches golden-master sales reports", () => {
     const salesTodayGolden = readGoldenContext("sales_today.json");
     const salesToday = listSalesToday(db, "2026-12-17", 1);
     const goldenPage = salesTodayGolden.sales as { count: number; rows: unknown[] };
