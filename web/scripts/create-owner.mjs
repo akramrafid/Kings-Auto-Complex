@@ -1,25 +1,9 @@
 #!/usr/bin/env node
 import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import readline from "node:readline/promises";
+import { databasePath } from "./env.mjs";
 import { stdin as input, stdout as output } from "node:process";
-
-function loadEnvLocal(webDir) {
-  const envPath = path.join(webDir, ".env.local");
-  if (!fs.existsSync(envPath)) return;
-  const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq === -1) continue;
-    const key = trimmed.slice(0, eq).trim();
-    const val = trimmed.slice(eq + 1).trim();
-    if (!process.env[key]) process.env[key] = val;
-  }
-}
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -28,16 +12,7 @@ function hashPassword(password) {
 }
 
 async function main() {
-  const webDir = path.resolve(import.meta.dirname, "..");
-  loadEnvLocal(webDir);
-
-  const dbRel = process.env.DATABASE_PATH || "../data/db.work.sqlite3";
-  const dbPath = path.isAbsolute(dbRel) ? dbRel : path.resolve(webDir, dbRel);
-
-  if (!fs.existsSync(dbPath)) {
-    console.error(`Database file not found: ${dbPath}`);
-    process.exit(1);
-  }
+  const dbPath = databasePath();
 
   const args = process.argv.slice(2);
   let username = "";

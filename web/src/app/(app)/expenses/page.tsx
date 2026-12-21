@@ -27,6 +27,7 @@ export default async function ExpensesPage({
 }: {
   searchParams: Promise<{
     tab?: string;
+    all?: string;
     page?: string;
     start?: string;
     end?: string;
@@ -112,7 +113,7 @@ export default async function ExpensesPage({
             : saved.startDate;
         const endDate =
           isValidIsoDate(params.end) && params.end >= startDate ? params.end : saved.endDate;
-        const data = listExpensesRange(db, { startDate, endDate, page });
+        const data = listExpensesRange(db, { startDate, endDate, page, allRows: params.all === "1" });
         return (
           <div className="space-y-4 print-sheet">
             <DateRangeBar
@@ -142,7 +143,9 @@ export default async function ExpensesPage({
                 </div>
               </div>
               <ExpensesTableClient items={data.items} />
-              <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+              {params.all === "1" ? null : (
+                <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+              )}
             </div>
           </div>
         );

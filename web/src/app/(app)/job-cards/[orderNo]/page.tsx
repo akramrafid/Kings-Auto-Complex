@@ -132,8 +132,8 @@ export default async function JobcardDetailPage({
                   <tr key={i}>
                     <td className="text-center font-mono text-xs">{d.slNo}</td>
                     <td>{d.diagnosisDetail || "—"}</td>
-                    <td>{d.refBy || "—"}</td>
-                    <td>{d.diagnosedBy || "—"}</td>
+                    <td>{d.refBy || <span className="no-print">—</span>}</td>
+                    <td>{d.diagnosedBy || <span className="no-print">—</span>}</td>
                   </tr>
                 ))
               )}
@@ -193,9 +193,9 @@ export default async function JobcardDetailPage({
                     <td className="text-right num border-r" style={{ borderColor: "var(--border-subtle)" }}>
                       {m.materialPrice || "—"}
                     </td>
-                    <td>{m.reqDescription || "—"}</td>
-                    <td className="num">{m.reqQty || "—"}</td>
-                    <td>{m.reqSign || "—"}</td>
+                    <td>{m.reqDescription || <span className="no-print">—</span>}</td>
+                    <td className="num">{m.reqQty || <span className="no-print">—</span>}</td>
+                    <td>{m.reqSign || <span className="no-print">—</span>}</td>
                   </tr>
                 ))
               )}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { Calendar, Printer } from "lucide-react";
 import { resolveDatePreset, type DatePreset } from "@/lib/dates";
@@ -33,6 +33,21 @@ export function DateRangeBar({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  // Print needs every row, not one page: load them all (?all=1), then open the print dialog.
+  const showingAll = searchParams.get("all") === "1";
+  const printWhenLoaded = useRef(false); // so Back or a reload doesn't reopen the dialog
+  useEffect(() => {
+    if (showingAll && printWhenLoaded.current) window.print();
+    printWhenLoaded.current = false;
+  }, [showingAll]);
+  const print = () => {
+    if (showingAll) return window.print();
+    printWhenLoaded.current = true;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("all", "1");
+    params.delete("page");
+    router.push(`${pathname}?${params.toString()}`);
+  };
   const [start, setStart] = useState(startDate);
   const [end, setEnd] = useState(endDate);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +73,7 @@ export function DateRangeBar({
       const params = new URLSearchParams(searchParams.toString());
       params.set("start", nextStart);
       params.set("end", nextEnd);
+      params.delete("all");
       params.delete("page");
       if (extraParams) {
         for (const [k, v] of Object.entries(extraParams)) {
@@ -140,7 +156,7 @@ export function DateRangeBar({
           {showPrint ? (
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={print}
               className="kac-btn kac-btn-dark kac-btn-sm h-8 text-xs"
             >
               <Printer className="h-3.5 w-3.5" />

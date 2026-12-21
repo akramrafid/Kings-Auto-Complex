@@ -25,10 +25,12 @@ The parity oracle for the Next.js rebuild. Every number here was produced by the
 Run from the repo root, with the old app's venv (`.venv`, Python 3.12, Django 5.0.3):
 
 ```
-python tools/golden/anonymize.py data/db.work.sqlite3 golden/anon/db.anon.sqlite3
+python tools/golden/anonymize.py backups/db-20261220-1634.sqlite3 golden/anon/db.anon.sqlite3
 .venv/Scripts/python.exe tools/golden/capture.py golden/anon/db.anon.sqlite3 golden/anon
-.venv/Scripts/python.exe tools/golden/capture.py data/db.work.sqlite3 golden/real
+.venv/Scripts/python.exe tools/golden/capture.py backups/db-20261220-1634.sqlite3 golden/real
 ```
+
+- **Use a database the new app hasn't opened.** The anonymizer refuses tables it doesn't know, and the new app adds `app_*` tables.
 
 - **The capture is deterministic:** two runs give byte-identical files.
 - **Re-anonymizing changes every fake value** (the key is random each run), so regenerate the captures straight after it.

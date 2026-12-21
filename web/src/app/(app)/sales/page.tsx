@@ -39,6 +39,7 @@ export default async function SalesPage({
   searchParams,
 }: {
   searchParams: Promise<{
+    all?: string;
     tab?: string;
     page?: string;
     start?: string;
@@ -134,6 +135,7 @@ export default async function SalesPage({
           startDate: range.startDate,
           endDate: range.endDate,
           page,
+          allRows: params.all === "1",
         });
         return (
           <div className="space-y-4 print-sheet">
@@ -164,7 +166,9 @@ export default async function SalesPage({
                 </div>
               </div>
               <SalesLedgerTable items={data.items} mode="range" />
-              <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+              {params.all === "1" ? null : (
+                <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+              )}
             </div>
           </div>
         );
