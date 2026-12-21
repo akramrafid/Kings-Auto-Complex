@@ -5,7 +5,12 @@ import path from "node:path";
 
 const database = process.env.DATABASE_PATH;
 fs.mkdirSync(path.dirname(database), { recursive: true });
-fs.copyFileSync("../golden/anon/db.anon.sqlite3", database);
+const data = "../golden/anon/db.anon.sqlite3";
+if (!fs.existsSync(data)) {
+  console.error("The test data isn't in Git, because its amounts are the shop's own. Copy the golden folder from the development PC (see golden/README.md).");
+  process.exit(1);
+}
+fs.copyFileSync(data, database);
 
 for (const username of ["e2e", "e2e-password"]) {
   const answers = ["e2e-only-password", "Test Owner"];

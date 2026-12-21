@@ -47,7 +47,7 @@ Online backups hold the shop's data but no logins. Online, your login keeps work
 - **Online:** Vercel builds each push to `main` by itself.
 
 ## Development
-Needs Node.js 24. Always work on a copy, never the shop's file:
+Needs Node.js 24. The tests also need the `golden` folder, which isn't in Git because its amounts are the shop's own: copy it from the development PC. Always work on a copy, never the shop's file:
 
 ```
 cd web

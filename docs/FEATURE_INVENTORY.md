@@ -4,7 +4,7 @@ The parity baseline for the Next.js rebuild (`REDESIGN_PROMPT.md` §3). Tick an 
 
 Sources:
 - `kingsapp/main/views.py` and the 42 templates.
-- `golden/anon/`: the numbers each page shows and the rows each form changes, with "today" frozen at 2026-12-17.
+- `golden/anon/`: the numbers each page shows and the rows each form changes, with "today" frozen at 2026-12-17. Not in Git, because the amounts are real.
 - `docs/screenshots/before/`: every page at 1366×768 and 390×844, plus A4 PDFs of the printable pages. Not in git.
 
 Marks:
@@ -157,13 +157,11 @@ Marks:
 ## 15. Printable pages
 A4 PDFs of the old print layouts are in `docs/screenshots/before/print/`: the estimate, a new job card, the monthly statement, month-to-month, sales by date range, and expenses by date range.
 
-## Appendix A. Data facts (real database, as of 2026-12-17)
-- many sales (Apr 2024 to Dec 2026) in many memos; many expenses; many salary payments; 38 staff; 26 services.
-- 17 dues, of which 3 are outstanding (some amount in total).
-- 20 stock rows with no item. No job cards, cars or items.
+## Appendix A. Data facts
 - Money is stored in whole Taka, and dates as `YYYY-MM-DD` text.
-- Mobile is just "01" (not entered) on nearly all of many sales.
-- Payment status: mostly cash.
+- Mobile is just "01" (not entered) on almost every old sale.
+- 20 stock rows have no item. The old app held no job cards, cars or items.
+- Row counts are in `golden/anon/manifest.json` on the development PC. The shop's figures aren't kept in Git.
 
 ## Appendix B. Routes (generated from the old app)
 "Login check: **no**" means anyone who can reach the PC can open the page.

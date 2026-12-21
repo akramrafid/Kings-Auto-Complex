@@ -47,7 +47,7 @@ A bespoke, single-shop automotive service operations cockpit built around Bangla
 
 ## Evidence on Hand
 
-- Real database copy (`data/db.work.sqlite3`, git-ignored) and anonymized test fixture (`golden/anon/db.anon.sqlite3`) with many sales across many memos (Apr 2024–Dec 2026), many expenses, many salary payments, 38 staff records, 26 services, 20 stock rows, and 17 dues.
+- A copy of the real database and an anonymized test copy (`golden/anon/`). Neither is in Git: the test copy's names are fakes, but its amounts are the shop's own.
 - 47 read-side and 11 write-side golden-master JSON fixtures in `golden/anon/`.
 - Legacy app screenshots in `docs/screenshots/before/`.
 - Note: Real shop data contains private customer phone numbers and staff NIDs; never commit `.sqlite3`, `.env`, backups, or real-data screenshots.

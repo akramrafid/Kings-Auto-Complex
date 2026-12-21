@@ -84,7 +84,7 @@ describe.runIf(process.env.TEST_CLOUD)("the shop's data online", () => {
     expect(again.output).toContain("Nothing was changed");
 
     const backup = await script("scripts/backup.mjs", dir);
-    expect(backup.output).toContain(`It holds many memos; the latest sale is dated ${TODAY}.`);
+    expect(backup.output).toContain(`the latest sale is dated ${TODAY}.`);
     const file = path.join(dir, fs.readdirSync(dir).find((name) => name.startsWith("online-"))!);
     expect(shopData(file)).toEqual(shopData(online));
     expect(tableNames(file).filter((name) => /user|session|attempt/.test(name))).toEqual(["django_session"]); // no logins, only the old app's empty table
@@ -120,10 +120,11 @@ describe.runIf(process.env.TEST_CLOUD)("the shop's data online", () => {
     await createSaleMemo(db, { saleDate: TODAY, rows: Array.from({ length: 21 }, () => line) });
     expect(turso.trips() - before).toBeLessThanOrEqual(6); // Turso stops a transaction after 5 seconds
 
+    const next = await getNextMemoId(db);
     const saved = await Promise.all([1, 2, 3].map(() => createSaleMemo(db, { saleDate: TODAY, rows: [line, line] })));
-    expect(saved.map((memo) => memo.memoId).sort()).toEqual([1432, 1433, 1434]);
+    expect(saved.map((memo) => memo.memoId).sort()).toEqual([next, next + 1, next + 2]);
     await expect(createSaleMemo(db, { saleDate: TODAY, rows: [line, { ...line, staffId: null as never }] })).rejects.toThrow(); // undone as a whole
-    expect(await getNextMemoId(db)).toBe(1435);
+    expect(await getNextMemoId(db)).toBe(next + 3);
     await db.close();
   });
 });

@@ -1,14 +1,14 @@
 # Golden master: what the old app computes
 
-The parity oracle for the Next.js rebuild. Every number here was produced by the old Django app's own views, with "today" frozen at **2026-12-17**.
+The parity oracle for the Next.js rebuild. **None of the data is in Git:** the names in it are fakes, but every amount and date is the shop's own. To run the tests on another PC, copy the `golden` folder there from the development PC. Every number here was produced by the old Django app's own views, with "today" frozen at **2026-12-17**.
 
 | Path | What it is | In git |
 |---|---|---|
-| `anon/db.anon.sqlite3` | The shop database with personal data replaced by verified fakes. Amounts, dates and relations are unchanged. | yes |
-| `anon/read/*.json` | What each report shows, from the page's own context: request, HTTP status and values. | yes |
-| `anon/read/defects.json` | How the known defects fail (`docs/KNOWN_ISSUES.md`). | yes |
-| `anon/write/*.json` | Each form scenario, run on a fresh copy: the steps, then every row added, changed or removed at each checkpoint. | yes |
-| `anon/manifest.json` | "Today", the source's sha256, Django version, row counts. | yes |
+| `anon/db.anon.sqlite3` | The shop database with personal data replaced by verified fakes. Amounts, dates and relations are unchanged. | no |
+| `anon/read/*.json` | What each report shows, from the page's own context: request, HTTP status and values. | no |
+| `anon/read/defects.json` | How the known defects fail (`docs/KNOWN_ISSUES.md`). | no |
+| `anon/write/*.json` | Each form scenario, run on a fresh copy: the steps, then every row added, changed or removed at each checkpoint. | no |
+| `anon/manifest.json` | "Today", the source's sha256, Django version, row counts. | no |
 | `real/` | The same capture run on a copy of the real database, for the final parity check. | **never** |
 
 ## Comparing in the new app's tests

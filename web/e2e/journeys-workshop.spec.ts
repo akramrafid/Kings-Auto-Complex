@@ -140,8 +140,11 @@ test("a date range prints every row and is remembered for next time", async ({ p
   await page.getByRole("button", { name: "Apply Range" }).click();
   await expect(page).toHaveURL(/start=2026-11-01/);
   await expect(main(page).locator("tbody tr")).toHaveCount(20);
+  const paging = await main(page).getByText(/ records · Page 1 of /).innerText(); // "1,234 records · Page 1 of 62"
+  const all = Number(paging.split(" ")[0]?.replaceAll(",", ""));
+  expect(all).toBeGreaterThan(100);
   await page.getByRole("button", { name: "Print A4", exact: true }).click();
-  await expect(main(page).locator("tbody tr")).toHaveCount(100);
+  await expect(main(page).locator("tbody tr")).toHaveCount(all);
   await expect.poll(prints).toBe(1);
   expect(await printedPages(page)).toBeGreaterThan(5);
 

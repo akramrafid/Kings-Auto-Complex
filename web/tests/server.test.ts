@@ -54,16 +54,17 @@ describe("dashboard", () => {
   });
 
   it("agrees with the statement for today and this month, and with the dues list", async () => {
+    const before = await getDashboardData(db, TODAY);
     await memo();
-    await memo({ amountPaid: 0, paymentStatus: "unpaid", carName: "Toyota Axio" });
+    const { memoId } = await memo({ amountPaid: 0, paymentStatus: "unpaid", carName: "Toyota Axio" });
     const d = await getDashboardData(db, TODAY);
     const day = await getMonthlyStatement(db, { startDate: TODAY, endDate: TODAY, today: TODAY });
     const month = await getMonthlyStatement(db, { startDate: "2026-12-01", endDate: TODAY, today: TODAY });
     expect([d.todaySales, d.todayExpenses, d.todayProfit]).toEqual([day.grandSaleTotal, day.grandCostTotal, day.monthlyProfit]);
     expect([d.monthSales, d.monthExpenses, d.monthProfit]).toEqual([month.grandSaleTotal, month.grandCostTotal, month.monthlyProfit]);
-    const before = toDecimal("1000"); // the three old dues (docs/FEATURE_INVENTORY.md, appendix A)
-    expect([d.outstandingDuesCount, d.outstandingDuesTotal]).toEqual([4, before.plus(500).toFixed(2)]);
-    expect(d.latestMemos[0]).toMatchObject({ memoId: 1432, carName: "Toyota Axio", statuses: ["unpaid"] });
+    expect(d.outstandingDuesCount).toBe(before.outstandingDuesCount + 1);
+    expect(d.outstandingDuesTotal).toBe(toDecimal(before.outstandingDuesTotal).plus(500).toFixed(2));
+    expect(d.latestMemos[0]).toMatchObject({ memoId, carName: "Toyota Axio", statuses: ["unpaid"] });
     expect(d.latestMemos).toHaveLength(8);
   });
 
@@ -97,9 +98,9 @@ describe("dashboard", () => {
 });
 
 it("finds memos, staff, services and items from one search box", async () => {
-  await memo();
+  const { memoId } = await memo();
   await createItem(db, { itemName: "Washer fluid", itemCost: 100, itemCharge: 150 });
-  expect((await globalSearch(db, "1431")).memos[0]).toMatchObject({ memoId: 1431, totalPaid: "500.00" });
+  expect((await globalSearch(db, String(memoId))).memos[0]).toMatchObject({ memoId, totalPaid: "500.00" });
   expect((await globalSearch(db, "11-0001")).memos[0]?.carReg).toBe("Metro-Ga 11-0001");
   expect((await globalSearch(db, "Sumon")).staff[0]?.staffId).toBe(7);
   const wash = await globalSearch(db, "wash");

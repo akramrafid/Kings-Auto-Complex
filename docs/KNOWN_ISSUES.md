@@ -28,7 +28,7 @@
 2. **Deleting a staff member or a service deletes their history** (`main/models.py:56, 58, 77`; the delete links). Prompt §4 item 4. Owner decides.
    - **What this is:** sales and salary payments point at a staff member and a service.
    - **Problem:** those links are set to "delete along with it", and deleting is a plain link with no "are you sure?".
-     - In the test copy, deleting the staff member with the *least* history removed 29 salary payments (amount removed) and a sale.
+     - In the test copy, deleting the staff member with the *least* history removed dozens of salary payments and a sale.
      - Deleting the least-used service removed its 2 sales.
      - Old statements change without warning.
    - **Fix:** block the delete when history exists and offer "deactivate" instead. Ask before every delete.
