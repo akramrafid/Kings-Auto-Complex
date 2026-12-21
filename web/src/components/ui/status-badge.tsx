@@ -2,12 +2,12 @@ import React from "react";
 import {
   AlertCircle,
   Banknote,
-  Bolt,
   CheckCircle2,
   ClockCircle,
   CreditCard,
   Info,
   MinusCircle,
+  NagadMark,
 } from "@/components/ui/icons";
 
 type BadgeVariant =
@@ -54,8 +54,9 @@ const SPECS: Record<BadgeVariant, BadgeSpec> = {
   },
   nagad: {
     label: "Nagad",
-    jewelBg: "linear-gradient(180deg, #f26522 0%, #cc4406 100%)",
-    icon: <Bolt className={ICON_CLS} />,
+    jewelBg: "#ffffff",
+    jewelBorder: "rgba(242, 101, 34, 0.34)",
+    icon: <NagadMark className="h-3.5 w-3.5" />,
   },
   card: {
     label: "Card",

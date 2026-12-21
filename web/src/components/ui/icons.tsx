@@ -522,3 +522,41 @@ export function MinusCircle(props: IconProps) {
     </SvgIcon>
   );
 }
+
+/** Phosphor: chat-circle-dots-fill */
+export function ChatDots(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path fill="currentColor" d="M128 24a104 104 0 0 0-91.82 152.88l-11.35 34.05a16 16 0 0 0 20.24 20.24l34.05-11.35A104 104 0 1 0 128 24M84 140a12 12 0 1 1 12-12a12 12 0 0 1-12 12m44 0a12 12 0 1 1 12-12a12 12 0 0 1-12 12m44 0a12 12 0 1 1 12-12a12 12 0 0 1-12 12"/>
+    </SvgIcon>
+  );
+}
+
+/** Phosphor: paper-plane-tilt-fill */
+export function PaperPlane(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path fill="currentColor" d="M231.4 44.34v.15l-58.2 191.94a15.88 15.88 0 0 1-14 11.51q-.69.06-1.38.06a15.86 15.86 0 0 1-14.42-9.15l-36.4-74.7a4 4 0 0 1 .77-4.58l57.92-57.92a8 8 0 0 0-11.31-11.31l-57.95 57.92a4 4 0 0 1-4.58.77l-74.77-36.39a16 16 0 0 1 2.49-29.8l191.94-58.2h.15a16 16 0 0 1 19.74 19.7"/>
+    </SvgIcon>
+  );
+}
+
+/** Nagad official orange-and-red emblem mark (zero duplicate SVG ids) */
+export function NagadMark(props: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden={props["aria-label"] ? undefined : true}
+      {...props}
+    >
+      <circle cx="12" cy="12" r="11" fill="#ED1C24" />
+      <path d="M12 1A11 11 0 0 1 22.7 14.6C19.6 10.9 14.3 9.2 7.5 11.4A11 11 0 0 1 12 1Z" fill="#F7941D" />
+      <path
+        d="M7.3 16.4V7.8h2.2l5 5.3V7.8h2.2v8.6h-2.1l-5.1-5.4v5.4H7.3Z"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+}

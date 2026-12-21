@@ -31,6 +31,7 @@ import {
 import { logoutAction } from "@/app/actions/auth";
 import { SHOP_INFO } from "@/lib/constants";
 import { CommandSearch } from "@/components/layout/command-search";
+import { WorkshopAssistant } from "@/components/layout/workshop-assistant";
 
 interface NavItem {
   label: string;
@@ -313,15 +314,18 @@ export function AppShell({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={theme === "dark" ? "Switch to light workspace" : "Switch to dark night-shift mode"}
-            title={theme === "dark" ? "Light workspace" : "Dark night-shift mode"}
-            className="kac-btn kac-btn-secondary kac-btn-sm h-9 w-9 p-0 ml-auto md:ml-1"
-          >
-            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
+          <div className="flex items-center gap-1.5 ml-auto md:ml-1">
+            <WorkshopAssistant />
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light workspace" : "Switch to dark night-shift mode"}
+              title={theme === "dark" ? "Light workspace" : "Dark night-shift mode"}
+              className="kac-btn kac-btn-secondary kac-btn-sm h-9 w-9 p-0"
+            >
+              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
         </header>
 
         {/* Page canvas */}

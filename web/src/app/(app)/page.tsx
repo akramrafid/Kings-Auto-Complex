@@ -2,6 +2,7 @@ import React from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  AlertCircle,
   AlertTriangle,
   HandCoins,
   Receipt,
@@ -9,6 +10,8 @@ import {
   Wallet,
   Banknote,
   BarChart3,
+  CreditCard,
+  NagadMark,
 } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import { formatDateDisplay, todayInDhaka } from "@/lib/dates";
@@ -44,7 +47,7 @@ export default async function DashboardPage() {
   const channelEntries = [
     { key: "cash", label: "Cash", amount: toDecimal(data.todayByStatus.cash), color: "#22c55e" },
     { key: "bkash", label: "bKash", amount: toDecimal(data.todayByStatus.bkash), color: "#e2136e" },
-    { key: "nagad", label: "Nagad", amount: toDecimal(data.todayByStatus.nagad), color: "#f97316" },
+    { key: "nagad", label: "Nagad", amount: toDecimal(data.todayByStatus.nagad), color: "#f26522" },
     { key: "card", label: "Card", amount: toDecimal(data.todayByStatus.card), color: "#3b82f6" },
     { key: "unpaid", label: "Unpaid", amount: toDecimal(data.todayByStatus.unpaid), color: "#ef4444" },
   ];
@@ -128,12 +131,14 @@ export default async function DashboardPage() {
                     className="h-3.5 w-3.5 object-contain shrink-0"
                     aria-hidden="true"
                   />
+                ) : c.key === "nagad" ? (
+                  <NagadMark className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : c.key === "card" ? (
+                  <CreditCard className="h-3.5 w-3.5 shrink-0 text-[#60a5fa]" aria-hidden="true" />
+                ) : c.key === "cash" ? (
+                  <Banknote className="h-3.5 w-3.5 shrink-0 text-[#34d399]" aria-hidden="true" />
                 ) : (
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: c.color }}
-                    aria-hidden="true"
-                  />
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#f87171]" aria-hidden="true" />
                 )}
                 <span className="text-[#C9C7C0]">{c.label}:</span>
                 <strong className="text-white">{formatTaka(c.amount)}</strong>
