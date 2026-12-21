@@ -10,8 +10,8 @@ const RATE_LIMIT_PER_KEY = 8; // see loginAttemptKey
 const RATE_LIMIT_TOTAL = 200; // from everyone together: high enough that a few strangers can't lock the owner out
 const UNKNOWN_USER_HASH = ["scrypt", "0".repeat(32), "0".repeat(128)].join("$");
 
-/** Anyone on the internet can reach the online login page, so a new password there must be longer. */
-const minPasswordLength = (): number => (process.env.VERCEL === "1" ? 12 : 8);
+/** Logins in the online database open the website, which anyone can reach, so they need a longer password. */
+export const minPasswordLength = (): number => (process.env.TURSO_DATABASE_URL?.trim() ? 12 : 8);
 
 export interface SessionUser {
   id: number;

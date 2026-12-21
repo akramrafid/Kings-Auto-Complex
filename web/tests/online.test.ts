@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabaseAt, openTursoDatabase } from "@/lib/db";
 import { setStaffArchived } from "@/server/catalog";
 import { collectDuePayment } from "@/server/dues";
-import { createSaleMemo, getNextMemoId } from "@/server/sales";
+import { createSaleMemo, deleteSale, getNextMemoId } from "@/server/sales";
 import { startStandIn, type StandIn } from "./turso-stand-in";
 
 const TODAY = "2026-12-17";
@@ -76,6 +76,8 @@ describe.runIf(process.env.TEST_CLOUD)("the shop's data online", () => {
     const db = await openTursoDatabase(turso.url);
     expect(await getNextMemoId(db)).toBe(memo.memoId + 1);
     await createSaleMemo(db, { saleDate: TODAY, rows: [line, line] });
+    const mistake = (await createSaleMemo(db, { saleDate: TODAY, rows: [line] })).saleIds[0]!;
+    await deleteSale(db, mistake);
 
     const again = await script("scripts/turso-upload.mjs", "--file", source); // would lose the new memo
     expect(again.code).toBe(1);
@@ -91,8 +93,18 @@ describe.runIf(process.env.TEST_CLOUD)("the shop's data online", () => {
     expect(await script("scripts/turso-upload.mjs", "--file", file, "--force")).toMatchObject({ code: 0 });
     expect(shopData(online)).toEqual(shopData(file));
     expect(await getNextMemoId(db)).toBe(memo.memoId + 2); // the running website carries on
+    expect((await createSaleMemo(db, { saleDate: TODAY, rows: [line] })).saleIds[0]).toBe(mistake + 1); // the deleted sale's number isn't reused
     await db.close();
   }, 60_000);
+
+  it("says what to do when an upload stops halfway", async () => {
+    const upload = script("scripts/turso-upload.mjs", "--file", "../golden/anon/db.anon.sqlite3");
+    while (turso.trips() < 20) await new Promise((resolve) => setTimeout(resolve, 5));
+    await turso.close();
+    const { code, output } = await upload;
+    expect(code).toBe(1);
+    expect(output).toContain("Run the same command again with --force");
+  });
 
   it("says so, and leaves no file, when there is nothing to back up", async () => {
     const result = await script("scripts/backup.mjs", dir);

@@ -141,6 +141,7 @@ export async function startStandIn(file: string, port = 0): Promise<StandIn> {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
       for (const { db } of streams.values()) db.close();
+      streams.clear();
     },
   };
 }

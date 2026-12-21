@@ -1,5 +1,5 @@
 import React from "react";
-import { requirePageSession } from "@/lib/auth";
+import { minPasswordLength, requirePageSession } from "@/lib/auth";
 import { PageHeader } from "@/components/ui/page-header";
 import { ChangePasswordForm } from "./account-form";
 
@@ -18,7 +18,7 @@ export default async function AccountPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-6 kac-sheet p-6">
           <h2 className="text-base font-bold mb-4">Change Password</h2>
-          <ChangePasswordForm />
+          <ChangePasswordForm minLength={minPasswordLength()} />
         </section>
 
         <section className="lg:col-span-6 kac-sheet p-6 space-y-4">

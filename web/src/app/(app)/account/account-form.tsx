@@ -6,7 +6,7 @@ import { changePasswordAction, type PasswordActionState } from "@/app/actions/au
 
 const INITIAL: PasswordActionState = { ok: false, message: null };
 
-export function ChangePasswordForm() {
+export function ChangePasswordForm({ minLength }: { minLength: number }) {
   const [state, action, pending] = useActionState(changePasswordAction, INITIAL);
 
   return (
@@ -53,7 +53,7 @@ export function ChangePasswordForm() {
           name="newPassword"
           type="password"
           autoComplete="new-password"
-          minLength={6}
+          minLength={minLength}
           required
           className="kac-input"
         />
@@ -68,7 +68,7 @@ export function ChangePasswordForm() {
           name="confirmPassword"
           type="password"
           autoComplete="new-password"
-          minLength={6}
+          minLength={minLength}
           required
           className="kac-input"
         />

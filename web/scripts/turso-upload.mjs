@@ -14,6 +14,7 @@ import fs from "node:fs";
 import { resolveFromWeb, SHOP_TABLES, tursoConfig } from "./env.mjs";
 
 const BATCH_SIZE = 200;
+let halfway = false; // the data on Turso is incomplete from the first change until the final check
 
 function quoteIdent(name) {
   return `"${String(name).replace(/"/g, '""')}"`;
@@ -93,6 +94,7 @@ async function main() {
       }
     }
 
+    halfway = true;
     if (force && existingRemoteTables.rows.length > 0) {
       console.log("Removing the shop data that is on Turso now (--force)...");
       await remote.migrate(
@@ -185,10 +187,8 @@ async function main() {
       console.log(`  ${ok ? "OK" : "MISMATCH"}  ${tableName}: ${actual}/${expected}`);
     }
 
-    if (mismatches > 0) {
-      console.error(`\nUpload verification failed with ${mismatches} table count mismatch(es).`);
-      process.exit(1);
-    }
+    if (mismatches > 0) throw new Error(`${mismatches} table(s) don't have the same number of rows.`);
+    halfway = false;
 
     console.log("\nUpload complete and verified.");
     console.log("Next step: run `npm run owner:create` to create your client's login username and password on Turso.");
@@ -200,5 +200,9 @@ async function main() {
 
 main().catch((err) => {
   console.error(err);
+  if (halfway) {
+    console.error("\nThe upload stopped halfway, so the data on Turso is incomplete. The file on this PC is unchanged.");
+    console.error('Run the same command again with --force, until it says "Upload complete and verified".');
+  }
   process.exit(1);
 });

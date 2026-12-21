@@ -19,6 +19,7 @@ async function copyFromTurso(cloud, target) {
   );
   const tables = schema.filter((s) => s.type === "table").map((s) => s.name);
   if (!tables.includes("main_sale")) throw new Error("The Turso database has no shop data yet.");
+  // Rows added or removed. An edit changes one row, so the copy has it either before or after, never half.
   const state = async () => {
     const { rows } = await cloud.execute(tables.map((t) => `SELECT COUNT(*) AS n, MAX(rowid) AS last FROM ${quote(t)}`).join(" UNION ALL "));
     return JSON.stringify(rows.map((r) => [Number(r.n), Number(r.last)]));
@@ -44,6 +45,12 @@ async function copyFromTurso(cloud, target) {
         if (rows.length < PAGE) break;
         last = rows.at(-1)[0];
       }
+    }
+    // Keep the ID counters too, so a deleted sale's number isn't given out again after a restore
+    const { rows: counters } = await cloud.execute("SELECT name, seq FROM sqlite_sequence");
+    for (const { name, seq } of counters.filter((counter) => tables.includes(counter.name))) {
+      const { changes } = db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = ?").run(seq, name);
+      if (!changes) db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").run(name, seq);
     }
     db.exec("COMMIT");
     if ((await state()) !== before) throw new Error("Something was saved while the backup ran. Please run it again.");

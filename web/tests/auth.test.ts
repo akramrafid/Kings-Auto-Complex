@@ -132,7 +132,9 @@ describe("owner sign-in", () => {
   });
 
   it("asks for a longer new password online", async () => {
-    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("TURSO_DATABASE_URL", "");
+    expect(await changeUserPassword(db, ownerId, PASSWORD, "seven77")).toEqual({ ok: false, error: "New password must be at least 8 characters long." });
+    vi.stubEnv("TURSO_DATABASE_URL", "libsql://shop.example");
     expect(await changeUserPassword(db, ownerId, PASSWORD, "elevenchars")).toEqual({ ok: false, error: "New password must be at least 12 characters long." });
     expect(await changeUserPassword(db, ownerId, PASSWORD, "twelve-chars")).toEqual({ ok: true });
   });

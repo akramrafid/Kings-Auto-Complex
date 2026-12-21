@@ -28,7 +28,7 @@ If `TURSO_DATABASE_URL` is set, it wins.
    npm run owner:create      # the username and password for signing in, 12 characters or more
    ```
    Read the line "the latest sale is dated …". An old copy uploads just as happily as today's.
-3. **Deploy.** In Vercel, import the repository with `web` as the root directory. Add the same two variables under Environment Variables.
+3. **Deploy.** In Vercel, import the repository with `web` as the root directory. Add the same two variables under Environment Variables, and leave "Automatically expose System Environment Variables" on: that is how the app knows it is online. (If the site only says "Open this app at http://127.0.0.1:3000", that setting is off.)
 4. **Move Vercel next to the database.** Functions run in Washington by default, and every click would cross the world twice. Set Settings → Functions → Function Regions to Mumbai (`bom1`), then redeploy.
 
 Anyone can reach the login page of an online app, so use a long password that isn't used anywhere else. After 8 wrong tries, that visitor has to wait 15 minutes.
@@ -52,7 +52,7 @@ Needs Node.js 24. Always work on a copy, never the shop's file:
 ```
 cd web
 npm run dev                       # http://127.0.0.1:3000
-npm test                          # 200+ tests, each on a local file and over Turso's protocol
+npm test                          # each test runs on a local file and over Turso's protocol
 npm run test:e2e                  # builds, then clicks through the app in Edge on an anonymized copy
 npm run typecheck && npm run lint
 ```
