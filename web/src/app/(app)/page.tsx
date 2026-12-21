@@ -168,14 +168,7 @@ export default async function DashboardPage() {
           <section className="kac-sheet p-5 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
               <div className="flex items-start gap-3">
-                <span
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
-                  style={{
-                    backgroundColor: "var(--gold-soft)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--gold-text)",
-                  }}
-                >
+                <span className="kac-icon-plate" aria-hidden="true">
                   <BarChart3 className="h-4.5 w-4.5" />
                 </span>
                 <div>
@@ -405,21 +398,9 @@ export default async function DashboardPage() {
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3">
                 <span
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
-                  style={{
-                    backgroundColor:
-                      data.outstandingDuesCount > 0
-                        ? "var(--status-unpaid-bg)"
-                        : "var(--status-cash-bg)",
-                    borderColor:
-                      data.outstandingDuesCount > 0
-                        ? "var(--status-unpaid-bd)"
-                        : "var(--status-cash-bd)",
-                    color:
-                      data.outstandingDuesCount > 0
-                        ? "var(--status-unpaid-fg)"
-                        : "var(--status-cash-fg)",
-                  }}
+                  className="kac-icon-plate"
+                  data-tone={data.outstandingDuesCount > 0 ? "danger" : "success"}
+                  aria-hidden="true"
                 >
                   <HandCoins className="h-4.5 w-4.5" />
                 </span>

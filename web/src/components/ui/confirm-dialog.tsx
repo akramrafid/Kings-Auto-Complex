@@ -56,15 +56,11 @@ export function ConfirmDialog({
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3.5">
             <div
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
-              style={{
-                backgroundColor: variant === "danger" ? "var(--danger-soft)" : "var(--gold-soft)",
-                color: variant === "danger" ? "var(--danger-fg)" : "var(--gold-text)",
-                borderColor:
-                  variant === "danger" ? "var(--status-unpaid-bd)" : "var(--border-strong)",
-              }}
+              className="kac-icon-plate kac-icon-plate-lg"
+              data-tone={variant === "danger" ? "danger" : undefined}
+              aria-hidden="true"
             >
-              <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+              <AlertTriangle className="h-4.5 w-4.5" aria-hidden="true" />
             </div>
             <div>
               <h2 id="kac-confirm-title" className="text-base font-semibold tracking-tight">

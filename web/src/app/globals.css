@@ -164,7 +164,7 @@
 
 @theme inline {
   --font-sans: var(--font-hanken), var(--font-bengali), system-ui, -apple-system, sans-serif;
-  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+  --font-mono: var(--font-hanken), var(--font-bengali), system-ui, -apple-system, sans-serif;
 }
 
 * {
@@ -224,7 +224,8 @@ a {
 
 /* Tabular financial numerals */
 .num,
-.font-num {
+.font-num,
+.font-mono {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1, "lnum" 1;
 }
@@ -571,6 +572,56 @@ a {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 1px 2px rgba(0, 0, 0, 0.14);
   }
 
+  /* Machined Section & Feature Emblem Plates (replaces soft pastel icon boxes) */
+  .kac-icon-plate {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    flex-shrink: 0;
+    border-radius: 10px;
+    border: 1px solid #2a2d36;
+    background: linear-gradient(180deg, #23262f 0%, #111317 100%);
+    color: #f4c842;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14),
+      0 4px 10px -3px rgba(17, 18, 20, 0.34);
+  }
+
+  [data-theme="dark"] .kac-icon-plate {
+    border-color: #343743;
+    background: linear-gradient(180deg, #252831 0%, #15171c 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 12px -3px rgba(0, 0, 0, 0.6);
+  }
+
+  .kac-icon-plate[data-tone="danger"] {
+    border-color: #a31515;
+    background: linear-gradient(180deg, #e02828 0%, #ad1414 100%);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      0 4px 10px -3px rgba(173, 20, 20, 0.38);
+  }
+
+  .kac-icon-plate[data-tone="success"] {
+    border-color: #0b6339;
+    background: linear-gradient(180deg, #179c5d 0%, #0d6e40 100%);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26),
+      0 4px 10px -3px rgba(13, 110, 64, 0.36);
+  }
+
+  .kac-icon-plate-sm {
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 7px;
+  }
+
+  .kac-icon-plate-lg {
+    width: 2.625rem;
+    height: 2.625rem;
+    border-radius: 11px;
+  }
+
   /* Data tables */
   .kac-table {
     width: 100%;
@@ -851,102 +902,212 @@ a {
   }
 
   /* =========================================================================
-   * Luxury 3D Metallic Studio Splash Screen (Login Intro)
+   * Cinematic Widescreen Showroom Reveal (Login Opening Title)
    * ========================================================================= */
-  .kac-splash-overlay {
+  .kac-cine-splash {
     position: fixed;
     inset: 0;
     z-index: 60;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: radial-gradient(circle at 50% 42%, #151518 0%, #09090b 65%, #050506 100%);
-    color: #f5f4f0;
     overflow: hidden;
     cursor: pointer;
-    opacity: 1;
-    transition: opacity 480ms cubic-bezier(0.22, 1, 0.36, 1), visibility 480ms ease;
+    user-select: none;
   }
 
-  .kac-splash-overlay.is-exiting {
-    opacity: 0;
+  .kac-cine-splash.is-exiting {
     pointer-events: none;
   }
 
-  .kac-splash-aura {
+  .kac-cine-curtain {
     position: absolute;
-    width: min(620px, 92vw);
-    height: min(400px, 60vh);
-    top: 46%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    pointer-events: none;
-    background: radial-gradient(
-      ellipse at center,
-      rgba(242, 193, 46, 0.19) 0%,
-      rgba(242, 193, 46, 0.07) 36%,
-      rgba(242, 193, 46, 0) 70%
-    );
-    animation: kac-splash-aura-bloom 1200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    left: 0;
+    right: 0;
+    height: 50%;
+    overflow: hidden;
+    background-color: #060608;
+    will-change: transform;
+    transition: transform 760ms cubic-bezier(0.76, 0, 0.24, 1);
   }
 
-  .kac-splash-center {
-    position: relative;
+  .kac-cine-curtain-top {
+    top: 0;
+  }
+
+  .kac-cine-curtain-bottom {
+    bottom: 0;
+  }
+
+  .kac-cine-curtain-top::after,
+  .kac-cine-curtain-bottom::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      rgba(240, 190, 40, 0) 0%,
+      rgba(240, 190, 40, 0.35) 50%,
+      rgba(240, 190, 40, 0) 100%
+    );
+    opacity: 0;
+    transition: opacity 180ms ease;
+    pointer-events: none;
+  }
+
+  .kac-cine-curtain-top::after {
+    bottom: 0;
+  }
+
+  .kac-cine-curtain-bottom::after {
+    top: 0;
+  }
+
+  .kac-cine-splash.is-exiting .kac-cine-curtain-top {
+    transform: translateY(-101%);
+  }
+
+  .kac-cine-splash.is-exiting .kac-cine-curtain-bottom {
+    transform: translateY(101%);
+  }
+
+  .kac-cine-splash.is-exiting .kac-cine-curtain-top::after,
+  .kac-cine-splash.is-exiting .kac-cine-curtain-bottom::after {
+    opacity: 1;
+  }
+
+  /* Shallow f/1.4 optical bokeh showroom atmosphere inside the obsidian shutters */
+  .kac-cine-showroom-plate {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 100vh;
+    background-image: linear-gradient(
+        180deg,
+        rgba(6, 6, 8, 0.84) 0%,
+        rgba(6, 6, 8, 0.58) 50%,
+        rgba(6, 6, 8, 0.9) 100%
+      ),
+      radial-gradient(ellipse 72% 58% at 50% 48%, transparent 18%, #050507 82%),
+      url("/images/workshop-stage.jpg");
+    background-size: cover;
+    background-position: center center;
+    filter: blur(8px) brightness(0.42) contrast(1.18) saturate(0.58);
+    animation: kac-cine-dolly 2400ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .kac-cine-curtain-top .kac-cine-showroom-plate {
+    top: 0;
+  }
+
+  .kac-cine-curtain-bottom .kac-cine-showroom-plate {
+    bottom: 0;
+  }
+
+  /* Architectural diagonal overhead showroom key-light sweep */
+  .kac-cine-light-sweep {
+    position: absolute;
+    inset: -25% -40%;
     z-index: 2;
+    pointer-events: none;
+    background: linear-gradient(
+      115deg,
+      transparent 34%,
+      rgba(255, 248, 225, 0.015) 43%,
+      rgba(255, 244, 212, 0.075) 50%,
+      rgba(255, 248, 225, 0.015) 57%,
+      transparent 66%
+    );
+    animation: kac-cine-light-rake 1800ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+    transition: opacity 280ms ease;
+  }
+
+  .kac-cine-splash.is-exiting .kac-cine-light-sweep {
+    opacity: 0;
+  }
+
+  .kac-cine-stage {
+    position: relative;
+    z-index: 3;
     display: flex;
     flex-direction: column;
     align-items: center;
     text-align: center;
     padding: 24px;
-    transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1), opacity 420ms ease;
+    transition: transform 360ms cubic-bezier(0.4, 0, 0.2, 1),
+      opacity 300ms ease,
+      filter 340ms ease;
   }
 
-  .kac-splash-overlay.is-exiting .kac-splash-center {
-    transform: scale(1.055) translateY(-6px);
+  .kac-cine-splash.is-exiting .kac-cine-stage {
+    transform: scale(0.95);
     opacity: 0;
+    filter: blur(5px);
   }
 
-  .kac-splash-3d-stage {
+  /* Razor-thin Zeiss anamorphic horizontal lens flare filament */
+  .kac-cine-flare {
+    position: absolute;
+    top: 42%;
+    left: 50%;
+    width: min(560px, 86vw);
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      rgba(245, 214, 128, 0) 0%,
+      rgba(245, 214, 128, 0.22) 24%,
+      rgba(255, 249, 228, 0.92) 50%,
+      rgba(245, 214, 128, 0.22) 76%,
+      rgba(245, 214, 128, 0) 100%
+    );
+    box-shadow: 0 0 14px 1px rgba(242, 193, 46, 0.32);
+    transform: translate(-50%, -50%) scaleX(0);
+    animation: kac-cine-flare-bloom 1250ms cubic-bezier(0.16, 1, 0.3, 1) 420ms both;
+  }
+
+  .kac-cine-3d-viewport {
     position: relative;
-    width: min(244px, 60vw);
-    aspect-ratio: 640 / 430;
+    width: min(296px, 68vw);
+    aspect-ratio: 640 / 425;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    perspective: 1100px;
+    perspective: 1200px;
   }
 
-  .kac-splash-3d-rig {
+  .kac-cine-3d-rig {
     position: relative;
     width: 100%;
     aspect-ratio: 640 / 396;
     transform-style: preserve-3d;
-    animation: kac-splash-3d-entrance 1350ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    will-change: transform;
+    animation: kac-cine-crest-reveal 1420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    will-change: transform, filter;
   }
 
-  .kac-splash-3d-slice {
+  .kac-cine-3d-slice {
     position: absolute;
     inset: 0;
     background-image: url("/images/logo-emblem.png");
     background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
-    filter: brightness(0.36) sepia(0.35) saturate(1.4) contrast(1.25);
+    filter: brightness(0.28) sepia(0.32) saturate(1.25) contrast(1.3);
     pointer-events: none;
   }
 
-  .kac-splash-3d-face {
+  .kac-cine-3d-face {
     position: relative;
     width: 100%;
     height: 100%;
     transform: translateZ(4px);
-    filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.85))
-      drop-shadow(0 0 26px rgba(242, 193, 46, 0.14));
+    filter: drop-shadow(0 24px 44px rgba(0, 0, 0, 0.92));
   }
 
-  .kac-splash-3d-sheen {
+  .kac-cine-3d-sheen {
     position: absolute;
     inset: 0;
     pointer-events: none;
@@ -961,83 +1122,42 @@ a {
     overflow: hidden;
   }
 
-  .kac-splash-3d-sheen::after {
+  .kac-cine-3d-sheen::after {
     content: "";
     position: absolute;
-    inset: -35% -65%;
+    inset: -38% -70%;
     background: linear-gradient(
-      112deg,
-      transparent 36%,
-      rgba(255, 255, 255, 0) 43%,
-      rgba(255, 249, 224, 0.88) 50%,
-      rgba(255, 255, 255, 0) 57%,
-      transparent 64%
+      110deg,
+      transparent 40%,
+      rgba(255, 255, 255, 0) 45%,
+      rgba(255, 252, 236, 0.94) 50%,
+      rgba(255, 255, 255, 0) 55%,
+      transparent 60%
     );
-    transform: translateX(-120%);
-    animation: kac-splash-sheen-flash 1050ms cubic-bezier(0.22, 1, 0.36, 1) 460ms both;
+    transform: translateX(-125%);
+    animation: kac-cine-blade-flash 980ms cubic-bezier(0.22, 1, 0.36, 1) 520ms both;
   }
 
-  .kac-splash-3d-shadow {
-    width: 68%;
-    height: 14px;
-    margin-top: 10px;
+  .kac-cine-3d-shadow {
+    width: 64%;
+    height: 12px;
+    margin-top: 8px;
     border-radius: 9999px;
-    background: radial-gradient(
-      ellipse at center,
-      rgba(0, 0, 0, 0.85) 0%,
-      rgba(242, 193, 46, 0.14) 44%,
-      rgba(0, 0, 0, 0) 74%
-    );
-    animation: kac-splash-shadow-settle 1200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0) 74%);
+    animation: kac-cine-shadow-ground 1350ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
-  .kac-splash-rule {
-    width: 172px;
-    height: 1px;
-    margin-top: 20px;
-    background: linear-gradient(
-      90deg,
-      rgba(240, 190, 40, 0) 0%,
-      rgba(240, 190, 40, 0.85) 50%,
-      rgba(240, 190, 40, 0) 100%
-    );
-    transform-origin: center;
-    animation: kac-splash-rule-draw 720ms cubic-bezier(0.16, 1, 0.3, 1) 360ms both;
-  }
-
-  .kac-splash-wordmark-clip {
-    margin-top: 16px;
+  .kac-cine-sig-mask {
+    margin-top: 18px;
     overflow: hidden;
+    padding: 2px 4px;
   }
 
-  .kac-splash-wordmark {
-    animation: kac-splash-wordmark-rise 680ms cubic-bezier(0.16, 1, 0.3, 1) 460ms both;
-  }
-
-  .kac-splash-progress-track {
-    width: 148px;
-    height: 2px;
-    margin-top: 22px;
-    border-radius: 9999px;
-    background-color: rgba(255, 255, 255, 0.12);
-    overflow: hidden;
-  }
-
-  .kac-splash-progress-bar {
-    height: 100%;
-    width: 100%;
-    transform-origin: left center;
-    background: linear-gradient(90deg, #b8840d 0%, #f5ca4c 65%, #fff3c4 100%);
-    animation: kac-splash-progress-fill 1480ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
-  }
-
-  .kac-splash-meta {
-    margin-top: 12px;
-    font-family: var(--font-jetbrains), ui-monospace, monospace;
-    font-size: 10px;
-    letter-spacing: 0.22em;
-    color: rgba(212, 210, 202, 0.56);
-    animation: kac-splash-wordmark-rise 680ms cubic-bezier(0.16, 1, 0.3, 1) 600ms both;
+  .kac-cine-sig {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    animation: kac-cine-sig-rise 760ms cubic-bezier(0.16, 1, 0.3, 1) 660ms both;
   }
 }
 
@@ -1097,56 +1217,77 @@ a {
   }
 }
 
-@keyframes kac-splash-3d-entrance {
+@keyframes kac-cine-dolly {
   0% {
-    opacity: 0.15;
-    transform: translateY(18px) translateZ(-90px) rotateX(22deg) rotateY(-46deg) scale(0.78);
-  }
-  58% {
-    opacity: 1;
-    transform: translateY(-4px) translateZ(12px) rotateX(-4deg) rotateY(8deg) scale(1.03);
+    opacity: 0;
+    transform: scale(1.11);
   }
   100% {
     opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes kac-cine-light-rake {
+  0% {
+    opacity: 0;
+    transform: translateX(-34%);
+  }
+  28% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.18;
+    transform: translateX(36%);
+  }
+}
+
+@keyframes kac-cine-crest-reveal {
+  0% {
+    opacity: 0.08;
+    filter: brightness(0.18) contrast(1.4);
+    transform: translateY(14px) translateZ(-76px) rotateX(12deg) rotateY(-28deg) scale(0.86);
+  }
+  52% {
+    opacity: 1;
+    filter: brightness(1.08) contrast(1.04);
+    transform: translateY(-2px) translateZ(8px) rotateX(-1.5deg) rotateY(4deg) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    filter: brightness(1) contrast(1);
     transform: translateY(0) translateZ(0) rotateX(0deg) rotateY(0deg) scale(1);
   }
 }
 
-@keyframes kac-splash-sheen-flash {
+@keyframes kac-cine-blade-flash {
   0% {
-    transform: translateX(-120%);
+    transform: translateX(-125%);
   }
   100% {
-    transform: translateX(125%);
+    transform: translateX(130%);
   }
 }
 
-@keyframes kac-splash-aura-bloom {
+@keyframes kac-cine-flare-bloom {
   0% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.65);
+    transform: translate(-50%, -50%) scaleX(0);
+  }
+  38% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scaleX(1);
   }
   100% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+    transform: translate(-50%, -50%) scaleX(0.45);
   }
 }
 
-@keyframes kac-splash-shadow-settle {
-  0% {
-    opacity: 0.1;
-    transform: scaleX(0.5);
-  }
-  100% {
-    opacity: 1;
-    transform: scaleX(1);
-  }
-}
-
-@keyframes kac-splash-rule-draw {
+@keyframes kac-cine-shadow-ground {
   0% {
     opacity: 0;
-    transform: scaleX(0);
+    transform: scaleX(0.45);
   }
   100% {
     opacity: 1;
@@ -1154,10 +1295,10 @@ a {
   }
 }
 
-@keyframes kac-splash-wordmark-rise {
+@keyframes kac-cine-sig-rise {
   0% {
     opacity: 0;
-    transform: translateY(14px);
+    transform: translateY(16px);
   }
   100% {
     opacity: 1;
@@ -1165,18 +1306,9 @@ a {
   }
 }
 
-@keyframes kac-splash-progress-fill {
-  0% {
-    transform: scaleX(0);
-  }
-  100% {
-    transform: scaleX(1);
-  }
-}
-
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
-  .kac-splash-overlay {
+  .kac-cine-splash {
     display: none !important;
   }
   *,

@@ -13,12 +13,9 @@ export default function AppError({
   return (
     <div className="kac-sheet p-8 max-w-lg mx-auto my-12 text-center">
       <div
-        className="mx-auto flex h-11 w-11 items-center justify-center rounded-full border mb-4"
-        style={{
-          backgroundColor: "var(--danger-soft)",
-          color: "var(--danger-fg)",
-          borderColor: "var(--status-unpaid-bd)",
-        }}
+        className="kac-icon-plate kac-icon-plate-lg mx-auto mb-4"
+        data-tone="danger"
+        aria-hidden="true"
       >
         <AlertCircle className="h-5 w-5" />
       </div>

@@ -193,14 +193,7 @@ export function CommandSearch() {
                     className="flex items-center justify-between gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-left text-sm transition-colors cursor-pointer hover:bg-[var(--bg-subtle)] hover:border-[var(--border-subtle)]"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border"
-                        style={{
-                          backgroundColor: "var(--bg-subtle)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--gold-text)",
-                        }}
-                      >
+                      <span className="kac-icon-plate kac-icon-plate-sm" aria-hidden="true">
                         {item.icon}
                       </span>
                       <span className="font-medium truncate">{item.label}</span>

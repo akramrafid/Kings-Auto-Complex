@@ -88,14 +88,7 @@ function ReportSectionCard({ sec }: { sec: (typeof REPORT_SECTIONS)[number] }) {
         className="px-5 py-4 border-b flex items-start gap-3"
         style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-subtle)" }}
       >
-        <span
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
-          style={{
-            backgroundColor: "var(--gold-soft)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--gold-text)",
-          }}
-        >
+        <span className="kac-icon-plate" aria-hidden="true">
           {sec.icon}
         </span>
         <div className="min-w-0">
