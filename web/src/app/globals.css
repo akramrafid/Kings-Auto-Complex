@@ -1,0 +1,510 @@
+@import "tailwindcss";
+
+/*
+ * Kings Auto Complex — Precision Automotive Atelier Specification Folio
+ * Light workspace primary for 1366x768 shop counter shifts;
+ * Carbon Night-Shift dark mode; crisp black-on-white A4 print.
+ */
+
+:root {
+  /* Surfaces */
+  --bg-canvas: #f5f4f0;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eceae2;
+  --bg-well: #e6e3d9;
+  --bg-hover: #f0eee7;
+
+  /* Rail & Reversed Plate */
+  --rail-bg: #111214;
+  --rail-surface: #1a1c20;
+  --rail-hover: #24272d;
+  --rail-border: #2a2d34;
+  --rail-fg: #f4f3ef;
+  --rail-muted: #9e9b93;
+
+  /* Ink */
+  --fg-primary: #141619;
+  --fg-secondary: #43474f;
+  --fg-muted: #5d626c;
+
+  /* Borders & Hairlines */
+  --border-subtle: #dedbd1;
+  --border-strong: #c5c1b4;
+
+  /* Brand Gold */
+  --gold-fill: #f0be28;
+  --gold-fill-hover: #e2af19;
+  --gold-ink: #111214;
+  --gold-text: #7c5600;
+  --gold-soft: #fcf4d9;
+
+  /* Semantic Status (high contrast on light surface) */
+  --status-cash-bg: #e7f5ee;
+  --status-cash-fg: #0f5c38;
+  --status-cash-bd: #b5e0c9;
+
+  --status-bkash-bg: #fce9f2;
+  --status-bkash-fg: #9c1654;
+  --status-bkash-bd: #f2bdd7;
+
+  --status-nagad-bg: #fff1e5;
+  --status-nagad-fg: #a43f00;
+  --status-nagad-bd: #f5cca8;
+
+  --status-card-bg: #e8f0fc;
+  --status-card-fg: #184994;
+  --status-card-bd: #bcd2f5;
+
+  --status-unpaid-bg: #fdecec;
+  --status-unpaid-fg: #9f1818;
+  --status-unpaid-bd: #f3bdbd;
+
+  /* Functional */
+  --danger-bg: #b91c1c;
+  --danger-hover: #991b1b;
+  --danger-soft: #fdecec;
+  --danger-fg: #991b1b;
+  --success-fg: #0f5c38;
+  --success-soft: #e7f5ee;
+
+  /* Elevation & Focus */
+  --shadow-sm: 0 1px 2px rgba(17, 18, 20, 0.05);
+  --shadow-md: 0 8px 24px -6px rgba(17, 18, 20, 0.12), 0 2px 6px rgba(17, 18, 20, 0.05);
+  --focus-ring: #8c6200;
+  --chart-sales-bar: #b6b1a3;
+
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  /* Neutral Obsidian Carbon (derived from #111214, zero cool blue-slate drift) */
+  --bg-canvas: #0d0d0e;
+  --bg-surface: #141416;
+  --bg-subtle: #1b1b1d;
+  --bg-well: #222225;
+  --bg-hover: #202023;
+
+  --rail-bg: #09090a;
+  --rail-surface: #121214;
+  --rail-hover: #1d1d20;
+  --rail-border: #27272a;
+  --rail-fg: #f4f3ef;
+  --rail-muted: #9e9b93;
+
+  --fg-primary: #f2f1ec;
+  --fg-secondary: #c9c7c0;
+  --fg-muted: #9a9890;
+
+  --border-subtle: #28282b;
+  --border-strong: #3e3e42;
+
+  --gold-fill: #f2c12e;
+  --gold-fill-hover: #ffcf42;
+  --gold-ink: #111214;
+  --gold-text: #f5ca4c;
+  --gold-soft: #2c2410;
+
+  --status-cash-bg: #11271c;
+  --status-cash-fg: #7de0ab;
+  --status-cash-bd: #1d4a33;
+
+  --status-bkash-bg: #301322;
+  --status-bkash-fg: #f89bc7;
+  --status-bkash-bd: #57223e;
+
+  --status-nagad-bg: #2f1b0d;
+  --status-nagad-fg: #ffb57c;
+  --status-nagad-bd: #573116;
+
+  --status-card-bg: #132033;
+  --status-card-fg: #8ec0ff;
+  --status-card-bd: #213a5e;
+
+  --status-unpaid-bg: #311414;
+  --status-unpaid-fg: #fca5a5;
+  --status-unpaid-bd: #5a2222;
+
+  --danger-bg: #dc2626;
+  --danger-hover: #ef4444;
+  --danger-soft: #311414;
+  --danger-fg: #fca5a5;
+  --success-fg: #7de0ab;
+  --success-soft: #11271c;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 12px 32px -6px rgba(0, 0, 0, 0.55);
+  --focus-ring: #f2c12e;
+  --chart-sales-bar: #58585f;
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: var(--font-hanken), var(--font-bengali), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-family: var(--font-hanken), var(--font-bengali), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Browser surface theming */
+::selection {
+  background-color: var(--gold-fill);
+  color: var(--gold-ink);
+}
+
+input,
+textarea,
+select {
+  caret-color: var(--gold-text);
+}
+
+a {
+  text-underline-offset: 3px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-subtle);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-muted);
+}
+
+/* Tabular financial numerals */
+.num,
+.font-num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+}
+
+/* Reusable operational form controls, buttons, sheets & tables inside @layer components so Tailwind utilities always win */
+@layer components {
+  .kac-input,
+  .kac-select,
+  .kac-textarea {
+    width: 100%;
+    background-color: var(--bg-surface);
+    color: var(--fg-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 0.5rem 0.7rem;
+    font-size: 0.875rem;
+    line-height: 1.35;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+  }
+
+  .kac-input::placeholder,
+  .kac-textarea::placeholder {
+    color: var(--fg-muted);
+    opacity: 0.85;
+  }
+
+  .kac-input:hover,
+  .kac-select:hover,
+  .kac-textarea:hover {
+    border-color: var(--fg-muted);
+  }
+
+  .kac-input:focus,
+  .kac-select:focus,
+  .kac-textarea:focus {
+    outline: none;
+    border-color: var(--focus-ring);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 22%, transparent);
+  }
+
+  .kac-input[aria-invalid="true"],
+  .kac-select[aria-invalid="true"] {
+    border-color: var(--danger-bg);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger-bg) 18%, transparent);
+  }
+
+  .kac-input-compact,
+  .kac-select-compact {
+    padding: 0.375rem 0.5rem;
+    font-size: 0.8125rem;
+    height: 2.25rem;
+  }
+
+  /* Atelier hairline specification sheet (architectural 2px precision) */
+  .kac-sheet {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 2px;
+  }
+
+  .kac-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    border-radius: 3px;
+    font-weight: 600;
+    font-size: 0.875rem;
+    line-height: 1;
+    padding: 0.58rem 0.95rem;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+    white-space: nowrap;
+  }
+
+  .kac-btn:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  .kac-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .kac-btn-primary {
+    background-color: var(--gold-fill);
+    color: var(--gold-ink);
+    border-color: color-mix(in srgb, var(--gold-fill) 80%, #000);
+  }
+
+  .kac-btn-primary:hover:not(:disabled) {
+    background-color: var(--gold-fill-hover);
+  }
+
+  .kac-btn-dark {
+    background-color: var(--rail-bg);
+    color: var(--rail-fg);
+    border-color: var(--rail-border);
+  }
+
+  .kac-btn-dark:hover:not(:disabled) {
+    background-color: var(--rail-hover);
+  }
+
+  .kac-btn-secondary {
+    background-color: var(--bg-surface);
+    color: var(--fg-primary);
+    border-color: var(--border-strong);
+  }
+
+  .kac-btn-secondary:hover:not(:disabled) {
+    background-color: var(--bg-subtle);
+  }
+
+  .kac-btn-ghost {
+    background-color: transparent;
+    color: var(--fg-secondary);
+  }
+
+  .kac-btn-ghost:hover:not(:disabled) {
+    background-color: var(--bg-subtle);
+    color: var(--fg-primary);
+  }
+
+  .kac-btn-danger {
+    background-color: var(--danger-soft);
+    color: var(--danger-fg);
+    border-color: color-mix(in srgb, var(--danger-bg) 35%, transparent);
+  }
+
+  .kac-btn-danger:hover:not(:disabled) {
+    background-color: var(--danger-bg);
+    color: #ffffff;
+  }
+
+  .kac-btn-sm {
+    padding: 0.42rem 0.72rem;
+    font-size: 0.8125rem;
+  }
+
+  /* Atelier hairline specification sheet */
+  .kac-input,
+  .kac-select,
+  .kac-textarea {
+    border-radius: 3px;
+  }
+
+  /* Data tables */
+  .kac-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+  }
+
+  .kac-table thead th {
+    text-align: left;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--fg-muted);
+    background-color: var(--bg-subtle);
+    padding: 0.65rem 0.85rem;
+    border-bottom: 1px solid var(--border-strong);
+    white-space: nowrap;
+  }
+
+  .kac-table tbody td {
+    padding: 0.65rem 0.85rem;
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--fg-primary);
+    vertical-align: middle;
+  }
+
+  .kac-table tbody tr:hover td {
+    background-color: var(--bg-hover);
+  }
+
+  .kac-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  .kac-table tfoot td {
+    padding: 0.75rem 0.85rem;
+    background-color: var(--bg-subtle);
+    border-top: 1px solid var(--border-strong);
+    font-weight: 700;
+  }
+
+  /* Dense counter entry table (fits 1366x768 without horizontal scroll) */
+  .kac-table-dense thead th {
+    padding: 0.55rem 0.35rem;
+    font-size: 0.65rem;
+  }
+
+  .kac-table-dense tbody td {
+    padding: 0.45rem 0.3rem;
+  }
+
+  /* Native dialog backdrop */
+  dialog.kac-dialog {
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background-color: var(--bg-surface);
+    color: var(--fg-primary);
+    box-shadow: var(--shadow-md);
+    max-width: 28rem;
+    width: calc(100% - 2rem);
+    margin: auto;
+  }
+
+  dialog.kac-dialog::backdrop {
+    background: rgba(10, 11, 14, 0.56);
+    backdrop-filter: blur(2px);
+  }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* A4 Portrait Dealership Print Rules */
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@media print {
+  html,
+  body,
+  [data-theme="dark"] {
+    background: #ffffff !important;
+    color: #000000 !important;
+    --bg-canvas: #ffffff !important;
+    --bg-surface: #ffffff !important;
+    --bg-subtle: #f4f4f4 !important;
+    --fg-primary: #000000 !important;
+    --fg-secondary: #222222 !important;
+    --fg-muted: #444444 !important;
+    --border-subtle: #333333 !important;
+    --border-strong: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+
+  .kac-sheet {
+    border: 1px solid #000000 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .kac-table thead {
+    display: table-header-group;
+  }
+
+  .kac-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .kac-table th,
+  .kac-table td {
+    border: 1px solid #222222 !important;
+    padding: 4px 6px !important;
+    font-size: 10.5px !important;
+    color: #000000 !important;
+  }
+
+  input,
+  textarea,
+  select {
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+    color: #000000 !important;
+    appearance: none !important;
+  }
+}

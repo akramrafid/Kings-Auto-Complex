@@ -1,34 +1,46 @@
-# Progress: Kings Auto Complex rebuild (REDESIGN_PROMPT.md)
+# Progress: Kings Auto Complex Rebuild (Next.js + TypeScript + /impeccable)
 
-## Phase 0: done. Waiting at G1 for the owner.
+## Status: Full Next.js + TypeScript rebuild complete and verified
 
-1. **Git.** Repo and `.gitignore` (database, backups, `data/`, screenshots and `.env` excluded). Baseline commit `85e64fa`.
-2. **Backup.**
-   - `backups/db-20261220-1634.sqlite3` (integrity ok).
-   - Working copy `data/db.work.sqlite3`.
-   - `DJANGO_DB_PATH` override in the old settings (default unchanged).
-3. **Old app environment.** `.venv` on F: (Python 3.12.6, Django 5.0.3, dateutil, freezegun); `kingsapp/requirements*.txt`; `manage.py check` clean.
-4. **Screenshots** in `docs/screenshots/before/` (git-ignored):
-   - 36 pages at 1366×768 and at 390×844, plus 6 A4 print PDFs.
-   - All taken on the anonymized copy, with "today" frozen at 2026-12-17.
-   - The only console message: an invalid "Amount" value on the job card page.
-5. **`docs/FEATURE_INVENTORY.md`:** 81 checkable items plus the 73-route table, generated from the old app.
-6. **Golden master** (`golden/`, see `golden/README.md`):
-   - Anonymized copy built and verified by `tools/golden/anonymize.py`.
-   - 47 report captures and 11 form scenarios from `tools/golden/capture.py`; two runs are byte-identical.
-   - The `python-reviewer` findings were applied: verify-then-replace, stricter name and phone checks, the color column, a schema allow-list, a fresh browser per capture, and the job card serialized before its delete.
-7. **`docs/KNOWN_ISSUES.md`:** 19 audited findings (`ponytail-audit` merged with prompt §4).
+### Completed
+1. **Root `package.json` & Offline Launcher (`kingsauto.bat`):**
+   - Created root `F:\Kings Auto Complex\package.json` forwarding `dev`, `build`, `start`, `lint`, `typecheck`, `test`, and `owner:create` directly to `web/` so `npm run dev` works permanently from `F:\Kings Auto Complex`.
+   - Configured `.npmrc` and `web/.npmrc` to keep npm cache on `F:\Kings Auto Complex\.cache\npm` (protecting the low-space `C:` drive).
+   - Created root `kingsauto.bat` (keeping `kingsapp/kingsauto.bat` intact as rollback).
+2. **Design System (`/impeccable` — Operate Mode, Code-first, Seed Key `488ac227`):**
+   - Wrote `PRODUCT.md`, `.impeccable/config.json`, `.impeccable/surfaces/web-src-app-layout-tsx.md`, `DESIGN.md`, and `.impeccable/design.json`.
+   - Implemented the **Precision Automotive Atelier Specification Folio** across light workspace, neutral obsidian Carbon Night-Shift dark mode, and black-on-white A4 portrait print.
+   - Mechanical design detector (`detect.mjs --json web/src`): `[]` (0 findings).
+   - Independent Finish Reviewer completed initial audit (`disposition: fix`, 8 material findings), followed by full fix batch + 2 Verdict Pass rounds -> **`disposition: ship`** (all scored fixes and regressions resolved).
+3. **Database Compatibility & Owner-Approved Fixes (`web/src/lib/db.ts`, `web/src/server/*`):**
+   - Zero changes to any legacy Django `main_*` table or column; runs on `data/db.work.sqlite3` via `DATABASE_PATH` in `web/.env.local` (live `kingsapp/db.sqlite3` untouched until cutover).
+   - Additive `app_*` tables (`app_user`, `app_session`, `app_archived_entity`, `app_due_payment`, `app_sale_meta`, `app_report_prefs`).
+   - Exact `Decimal.js` money math (`formatTaka` with `৳` and lakh grouping) and `Asia/Dhaka` date helpers (`todayInDhaka`, `YYYY-MM-DD`).
+   - All confirmed bug fixes implemented and covered by Vitest tests:
+     - Per-browser scrypt + HttpOnly cookie auth, rate-limited login, POST logout, Account password page, `proxy.ts` + action/route session guards.
+     - Memo save never overwrites older customer dues; stores discount metadata and tracks partial-payment dues accurately.
+     - Due collections validate `> 0` and `<= remaining`, and record per-payment dates for accurate monthly statements.
+     - Staff and Service deletion blocked when historical records exist, with safe Deactivate/Restore.
+     - Stock Sell persists decrements and blocks negative stock; Stock search works cleanly without crashing.
+     - Salary paid status evaluates against the selected 15th–14th payroll period, and Edit excludes the payment's previous amount.
+     - Monthly Statement prevents infinite redirect loops and isolates per-report remembered date ranges.
+     - Confirmation dialog (`<dialog>`) before every destructive delete.
+4. **Full Feature Coverage (36 App Router Routes + 73 Legacy Django Permanent Redirects):**
+   - Executive Dashboard (`/`) with reversed settlement register, 12-month SVG profit chart, recent sale memos, MTD reconciliation, outstanding dues, job cards, and zero-stock alerts.
+   - Counter: Sale Memo POS (`/sales/new` with keyboard shortcuts, returning-customer mobile lookup, 17 color presets + custom, `01` prefix enforcement), Sales Ledger (`/sales` with Today / Date Range print / By Service / All search), Workshop Job Cards (`/job-cards`, `/job-cards/new`, `/job-cards/[orderNo]`), Browser-only A4 Estimate / Quotation (`/estimates/new`).
+   - Money: Customer Dues (`/dues`), Expenses (`/expenses`, `/expenses/new`, `/expenses/[id]/edit`), Salary & Payroll (`/salary`, `/salary/pay`, `/salary/[id]/edit`, `/salary/staff`, `/salary/staff/[id]`).
+   - Inventory & Setup: Stock Register (`/stock`), Buy/Sell Stock (`/stock/move`), Parts/Items (`/items`), Services (`/services`), Staff (`/staff`), Cars (`/cars`).
+   - Reports & Account: Reports Hub (`/reports`), Monthly Cash Sale & Profit Statement (`/reports/monthly`), Month-to-Month Statement (`/reports/month-to-month`), Account Security (`/account`).
+   - All 73 legacy Django paths configured as permanent redirects in `web/next.config.ts`.
+5. **Verification Evidence:**
+   - `npm run typecheck` (`tsc --noEmit`): 0 errors
+   - `npm run lint` (`eslint .`): 0 errors, 0 warnings
+   - `npm run test` (`vitest run`): 10/10 tests passed (including 12 months of 2026 golden-master monthly statements & month-to-month `৳ 1,23,456.00` exact parity + all approved bug fixes)
+   - `npm run build` (`next build`): 0 errors, 0 warnings, `output: "standalone"` built cleanly
+   - Live `npm run dev` verified at `http://127.0.0.1:3000` (desktop `1366×768`, dark mode, mobile `390×844`, 0 console errors, 0 horizontal overflow)
 
-## G1: decisions needed from the owner
-See the G1 report in the conversation; the questions are also listed in `docs/KNOWN_ISSUES.md`.
-
-## Next after G1
-Phase 1, design direction: `/impeccable init` for `PRODUCT.md`, the research, then `/design-shotgun` with three directions, then G2.
-
-## Notes
-- `sign.jpg` is the letterhead banner (with the Bangla name), not a signature; the prompt is corrected.
-- The statement's 12-month table is computed but never shown; the prompt is corrected.
-- `kingsauto.bat` binds 127.0.0.1, so the shared-login bug is reachable only from the shop PC as the app is started today.
-- The gstack upgrade (1.106.3 → 1.113.1) was blocked by the permission check and not done; it isn't needed for this work.
-- The gstack one-time "proactive suggestions" question is still pending (the default "core" is kept).
-- The 4 zeroed dues (608, 774, 775, 780) can only be restored from a backup older than Aug 2025, or from the paper memos.
+### Before Live Shop Cutover
+1. Make a fresh backup of `kingsapp/db.sqlite3`.
+2. Update `DATABASE_PATH=../kingsapp/db.sqlite3` in `web/.env.local`.
+3. Run `npm run owner:create` to set the owner's production username and password on the live database.
+4. Start via `kingsauto.bat` or `npm run dev` / `npm run start`.

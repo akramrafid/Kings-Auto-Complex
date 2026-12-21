@@ -1,0 +1,16 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { getSession } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { lookupVehicleByMobile } from "@/server/sales";
+
+export async function GET(request: NextRequest) {
+  const session = await getSession();
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const mobile = request.nextUrl.searchParams.get("mobile") ?? "";
+  const db = getDb();
+  const match = lookupVehicleByMobile(db, mobile);
+  return NextResponse.json({ match });
+}

@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-21T02:29:00+06:00",
+  "title": "Design System: Kings Auto Complex",
+  "extensions": {
+    "colorMeta": {
+      "forged-brass": {
+        "role": "primary",
+        "displayName": "Forged Brass",
+        "canonical": "#f0be28",
+        "tonalRamp": ["#2c2410", "#554212", "#7c5600", "#b28208", "#e2af19", "#f0be28", "#f7d66d", "#fcf4d9"]
+      },
+      "obsidian-rail": {
+        "role": "secondary",
+        "displayName": "Obsidian Carbon",
+        "canonical": "#111214",
+        "tonalRamp": ["#09090a", "#111214", "#1a1c20", "#27272a", "#3e3e42", "#5d626c", "#9e9b93", "#f4f3ef"]
+      },
+      "alabaster-canvas": {
+        "role": "neutral",
+        "displayName": "Workshop Alabaster",
+        "canonical": "#f5f4f0",
+        "tonalRamp": ["#141619", "#43474f", "#5d626c", "#9a9890", "#c5c1b4", "#dedbd1", "#eceae2", "#f5f4f0"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Login cover statement and primary settlement totals." },
+      "headline": { "displayName": "Headline", "purpose": "Page titles across all operational screens." },
+      "title": { "displayName": "Title", "purpose": "Hairline-ruled folio section headers." },
+      "body": { "displayName": "Body", "purpose": "Dense table cells, inputs, and descriptions." },
+      "label": { "displayName": "Label", "purpose": "Uppercase column headers and field labels." },
+      "mono": { "displayName": "Mono", "purpose": "Memo numbers, order IDs, registration plates, phone numbers, and chart ticks." }
+    },
+    "shadows": [
+      { "name": "overlay", "value": "0 8px 24px -6px rgba(17, 18, 20, 0.12), 0 2px 6px rgba(17, 18, 20, 0.05)", "purpose": "Native confirmation dialogs, Ctrl+K search modal, and toasts only." }
+    ],
+    "motion": [
+      { "name": "state-transition", "value": "140ms ease", "purpose": "Input focus, button hover, and active press feedback." }
+    ],
+    "breakpoints": [
+      { "name": "mobile", "value": "390px" },
+      { "name": "tablet", "value": "768px" },
+      { "name": "rail-expand", "value": "1024px" },
+      { "name": "counter-desktop", "value": "1366px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Forged brass fill with obsidian ink for primary counter actions.",
+      "html": "<button class=\"ds-btn-primary\">Confirm &amp; Save</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 7px; background: var(--gold-fill, #f0be28); color: var(--gold-ink, #111214); border: 1px solid #c49818; border-radius: 3px; padding: 9px 15px; font-weight: 600; font-size: 14px; cursor: pointer; transition: background-color 140ms ease, transform 100ms ease; } .ds-btn-primary:hover { background: #e2af19; } .ds-btn-primary:active { transform: translateY(1px); } .ds-btn-primary:focus-visible { outline: 2px solid #8c6200; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Action Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Flat alabaster/white control with 1px steel hairline border.",
+      "html": "<button class=\"ds-btn-secondary\">Today's Sales</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; gap: 7px; background: var(--bg-surface, #ffffff); color: var(--fg-primary, #141619); border: 1px solid var(--border-strong, #c5c1b4); border-radius: 3px; padding: 9px 15px; font-weight: 600; font-size: 14px; cursor: pointer; transition: background-color 140ms ease; } .ds-btn-secondary:hover { background: var(--bg-subtle, #eceae2); } .ds-btn-secondary:focus-visible { outline: 2px solid #8c6200; outline-offset: 2px; }"
+    },
+    {
+      "name": "Counter Text Input",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Crisp 3px-radius input with steel hairline and bronze focus glow.",
+      "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"Vehicle name (e.g. Noah)\" />",
+      "css": ".ds-input { width: 100%; background: var(--bg-surface, #ffffff); color: var(--fg-primary, #141619); border: 1px solid var(--border-strong, #c5c1b4); border-radius: 3px; padding: 8px 11px; font-size: 14px; transition: border-color 140ms ease, box-shadow 140ms ease; } .ds-input:focus { outline: none; border-color: #8c6200; box-shadow: 0 0 0 2px rgba(140, 98, 0, 0.22); }"
+    },
+    {
+      "name": "Payment Status Pill",
+      "kind": "chip",
+      "description": "Single-glance semantic status chip with 6px indicator dot.",
+      "html": "<span class=\"ds-pill-cash\"><span class=\"ds-dot\"></span>Cash</span>",
+      "css": ".ds-pill-cash { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; background: #e7f5ee; color: #0f5c38; border: 1px solid #b5e0c9; } .ds-dot { width: 6px; height: 6px; border-radius: 999px; background: #0f5c38; }"
+    },
+    {
+      "name": "Atelier Specification Folio",
+      "kind": "card",
+      "refersTo": "folio-sheet",
+      "description": "Flat 1px hairline-ruled container with 2px architectural corners.",
+      "html": "<div class=\"ds-folio\"><div class=\"ds-folio-head\">Month-to-Date Reconciliation</div><div class=\"ds-folio-body\">Net MTD Profit: ৳ 1,23,456.00</div></div>",
+      "css": ".ds-folio { background: var(--bg-surface, #ffffff); border: 1px solid var(--border-strong, #c5c1b4); border-radius: 2px; overflow: hidden; } .ds-folio-head { padding: 12px 18px; background: var(--bg-subtle, #eceae2); border-bottom: 1px solid var(--border-subtle, #dedbd1); font-weight: 700; font-size: 15px; } .ds-folio-body { padding: 14px 18px; font-variant-numeric: tabular-nums; font-size: 14px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Precision Automotive Atelier Specification Folio",
+    "overview": "Kings Auto Complex's visual system translates the physical discipline of a flagship automotive dealership's service reception folio—uncoated warm alabaster specification sheets divided by crisp 1px architectural steel hairlines, anchored against a deep obsidian carbon command rail carrying the shop's crown-and-wrench mark and forged brass-gold action plates.",
+    "keyCharacteristics": [
+      "Continuous 1px steel hairline-ruled folio sheets (2px architectural corners) instead of soft-shadowed floating card grids",
+      "Deep obsidian left command rail (224px desktop, slide-over drawer on mobile) paired with a single sticky top utility strip",
+      "Strict tabular Bangladeshi Taka (৳ 1,23,456.00) lakh-grouped numeric alignment across every register and statement",
+      "Single-glance five-channel payment status coding (Cash, bKash, Nagad, Card, Unpaid)",
+      "Zero runtime CDN dependencies: self-hosted Google fonts bundled at build time, local brand rasters, pure SVG charts"
+    ],
+    "rules": [
+      {
+        "name": "The Brass-On-Obsidian Rule",
+        "body": "Bright forged brass (#F0BE28) is reserved exclusively for dark-ink button fills, dark-surface numerals, and active sidebar plates. On light sheets, gold-register text always steps down to Bronze Ink (#7C5600).",
+        "section": "colors"
+      },
+      {
+        "name": "The Neutral Carbon Rule",
+        "body": "Dark mode stays strictly within neutral warm-charcoal obsidian derived from #111214; cool blue-slate dark tones are prohibited.",
+        "section": "colors"
+      },
+      {
+        "name": "The Zero-Kicker Rule",
+        "body": "Headings carry their own weight without decorative eyebrow labels above them.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Taka Rule",
+        "body": "Every monetary amount uses .num tabular numerals formatted by formatTaka() with Bangladeshi lakh grouping.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-Folio Rule",
+        "body": "Data containers never float with decorative drop shadows. Hierarchy comes from 1px architectural hairlines, reversed obsidian plates, and typographic scale.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep all shared primitive rules inside @layer components so Tailwind utility overrides always win predictably.",
+      "Do format every Taka figure through formatTaka() with .num tabular figures and right alignment inside tables.",
+      "Do route every destructive delete through the native <dialog> ConfirmDialog naming the exact record, and deactivate rather than delete Staff or Services with historical records.",
+      "Do theme browser surfaces (::selection, caret-color, :focus-visible, custom scrollbars) and honor prefers-reduced-motion.",
+      "Do use \"Staff\" and \"Expenses\" across all UI labels and statement headers while keeping legacy main_stuff / main_cost SQLite tables intact."
+    ],
+    "donts": [
+      "Don't place kickers or eyebrow labels above headings.",
+      "Don't wrap dashboard sections in disconnected 8px-rounded SaaS cards with drop shadows or duplicate top-bar quick actions inside page headers.",
+      "Don't use bright yellow/gold text (#F0BE28) directly on light alabaster or white backgrounds—always use Bronze Ink (#7C5600) on light surfaces.",
+      "Don't drift dark mode into blue-tinted slate; stay within neutral warm-obsidian carbon derived from #111214.",
+      "Don't load runtime CDN fonts, CSS, or scripts—everything must run 100% offline on the shop PC."
+    ]
+  }
+}

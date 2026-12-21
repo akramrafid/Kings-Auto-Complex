@@ -1,0 +1,174 @@
+"use client";
+
+import React, { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Check, Printer } from "lucide-react";
+import type { MonthToMonthRow } from "@/server/reports";
+import { saveReportRangeAction } from "@/app/actions/reports";
+import { formatTaka, toDecimal } from "@/lib/money";
+import { useToast } from "@/components/ui/toast";
+
+export function MonthToMonthClient({
+  rows,
+  grandProfit,
+}: {
+  rows: MonthToMonthRow[];
+  grandProfit: string;
+}) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [ranges, setRanges] = useState<Record<string, { startDate: string; endDate: string }>>(() =>
+    Object.fromEntries(
+      rows.map((r) => [r.key, { startDate: r.startDate, endDate: r.endDate }])
+    )
+  );
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [, startTransition] = useTransition();
+
+  const handleSave = (row: MonthToMonthRow) => {
+    const r = ranges[row.key];
+    if (!r) return;
+    if (r.startDate > r.endDate) {
+      toast(`${row.name}: End date must be on or after start date.`, "error");
+      return;
+    }
+    setBusyKey(row.key);
+    startTransition(async () => {
+      const res = await saveReportRangeAction({
+        prefKey: `m2m_${row.key}`,
+        startDate: r.startDate,
+        endDate: r.endDate,
+      });
+      setBusyKey(null);
+      if (!res.ok) {
+        toast(res.error, "error");
+        return;
+      }
+      toast(`Saved date range for ${row.name}.`, "success");
+      router.refresh();
+    });
+  };
+
+  const grandDec = toDecimal(grandProfit);
+
+  return (
+    <div className="space-y-4">
+      <div className="no-print flex justify-end">
+        <button
+          type="button"
+          onClick={() => window.print()}
+          className="kac-btn kac-btn-dark kac-btn-sm"
+        >
+          <Printer className="h-4 w-4" />
+          Print A4 Statement
+        </button>
+      </div>
+
+      <div className="kac-sheet overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="kac-table">
+            <thead>
+              <tr>
+                <th className="w-28">Period</th>
+                <th className="w-44">Start Date</th>
+                <th className="w-44">End Date</th>
+                <th className="no-print w-36">Action</th>
+                <th className="text-right">Sales</th>
+                <th className="text-right">Costs + Salary</th>
+                <th className="text-right">Net Profit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const r = ranges[row.key] ?? { startDate: row.startDate, endDate: row.endDate };
+                const profitDec = toDecimal(row.profit);
+                const outflow = toDecimal(row.costs).plus(toDecimal(row.salaries));
+                return (
+                  <tr key={row.key}>
+                    <td className="font-bold">{row.name}</td>
+                    <td>
+                      <label htmlFor={`m2m-s-${row.key}`} className="sr-only">
+                        {row.name} start date
+                      </label>
+                      <input
+                        id={`m2m-s-${row.key}`}
+                        type="date"
+                        value={r.startDate}
+                        onChange={(e) =>
+                          setRanges((prev) => ({
+                            ...prev,
+                            [row.key]: { ...r, startDate: e.target.value },
+                          }))
+                        }
+                        className="kac-input kac-input-compact num"
+                      />
+                    </td>
+                    <td>
+                      <label htmlFor={`m2m-e-${row.key}`} className="sr-only">
+                        {row.name} end date
+                      </label>
+                      <input
+                        id={`m2m-e-${row.key}`}
+                        type="date"
+                        value={r.endDate}
+                        onChange={(e) =>
+                          setRanges((prev) => ({
+                            ...prev,
+                            [row.key]: { ...r, endDate: e.target.value },
+                          }))
+                        }
+                        className="kac-input kac-input-compact num"
+                      />
+                    </td>
+                    <td className="no-print">
+                      <button
+                        type="button"
+                        disabled={busyKey === row.key}
+                        onClick={() => handleSave(row)}
+                        className="kac-btn kac-btn-secondary kac-btn-sm"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {busyKey === row.key ? "Saving..." : "Set Range"}
+                      </button>
+                    </td>
+                    <td className="text-right num text-xs">{formatTaka(row.sales)}</td>
+                    <td className="text-right num text-xs" style={{ color: "var(--fg-secondary)" }}>
+                      {formatTaka(outflow)}
+                    </td>
+                    <td
+                      className="text-right num font-bold"
+                      style={{
+                        color: profitDec.lt(0)
+                          ? "var(--status-unpaid-fg)"
+                          : "var(--status-cash-fg)",
+                      }}
+                    >
+                      {formatTaka(row.profit)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={6} className="text-right text-base">
+                  Grand Profit
+                </td>
+                <td
+                  className="text-right num text-base"
+                  style={{
+                    color: grandDec.lt(0)
+                      ? "var(--status-unpaid-fg)"
+                      : "var(--status-cash-fg)",
+                  }}
+                >
+                  {formatTaka(grandProfit)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

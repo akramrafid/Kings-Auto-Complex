@@ -1,0 +1,16 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { getSession } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { globalSearch } from "@/server/reports";
+
+export async function GET(request: NextRequest) {
+  const session = await getSession();
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const q = request.nextUrl.searchParams.get("q") ?? "";
+  const db = getDb();
+  const results = globalSearch(db, q);
+  return NextResponse.json(results);
+}

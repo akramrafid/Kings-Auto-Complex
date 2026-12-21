@@ -1,0 +1,318 @@
+import React from "react";
+import Link from "next/link";
+import { Plus, Search } from "lucide-react";
+import { requirePageSession } from "@/lib/auth";
+import {
+  currentMonthToDateRange,
+  formatDateDisplay,
+  formatMonthName,
+  isValidIsoDate,
+  todayInDhaka,
+} from "@/lib/dates";
+import { getDb } from "@/lib/db";
+import { formatTaka } from "@/lib/money";
+import { getReportRangePref } from "@/server/prefs";
+import {
+  listSalesAll,
+  listSalesByService,
+  listSalesRange,
+  listSalesToday,
+} from "@/server/sales";
+import { PageHeader } from "@/components/ui/page-header";
+import { DateRangeBar } from "@/components/ui/date-range-bar";
+import { Pagination } from "@/components/ui/pagination";
+import { PrintLetterhead } from "@/components/ui/print-letterhead";
+import { SalesLedgerTable } from "./sales-table-client";
+
+export const metadata = { title: "Sales Ledger" };
+
+type SalesTab = "today" | "range" | "by-service" | "all";
+
+const TABS: Array<{ id: SalesTab; label: string }> = [
+  { id: "today", label: "Today" },
+  { id: "range", label: "Date Range" },
+  { id: "by-service", label: "By Service" },
+  { id: "all", label: "All Sales" },
+];
+
+export default async function SalesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    tab?: string;
+    page?: string;
+    start?: string;
+    end?: string;
+    mobile?: string;
+    registration?: string;
+  }>;
+}) {
+  await requirePageSession();
+  const params = await searchParams;
+  const tab: SalesTab =
+    params.tab === "range" || params.tab === "by-service" || params.tab === "all"
+      ? params.tab
+      : "today";
+  const page = Number(params.page) || 1;
+  const db = getDb();
+  const today = todayInDhaka();
+  const defaultRange = currentMonthToDateRange(today);
+
+  const resolveRange = (prefKey: string) => {
+    const saved = getReportRangePref(db, prefKey, defaultRange);
+    const startDate =
+      isValidIsoDate(params.start) && (!params.end || params.start <= params.end)
+        ? params.start
+        : saved.startDate;
+    const endDate =
+      isValidIsoDate(params.end) && params.end >= startDate ? params.end : saved.endDate;
+    return { startDate, endDate };
+  };
+
+  return (
+    <div>
+      <PageHeader
+        title="Sales Ledger"
+        subtitle="Daily counter collections, date-range print statements, service breakdown, and searchable history."
+        actions={
+          <Link href="/sales/new" className="kac-btn kac-btn-primary kac-btn-sm">
+            <Plus className="h-4 w-4" />
+            New Sale Memo
+          </Link>
+        }
+      />
+
+      {/* Mode tabs */}
+      <div
+        className="no-print flex flex-wrap gap-1 border-b mb-5"
+        style={{ borderColor: "var(--border-subtle)" }}
+        role="tablist"
+      >
+        {TABS.map((t) => {
+          const active = t.id === tab;
+          return (
+            <Link
+              key={t.id}
+              href={`/sales?tab=${t.id}`}
+              role="tab"
+              aria-selected={active}
+              className="px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors -mb-px"
+              style={{
+                borderColor: active ? "var(--gold-fill)" : "transparent",
+                color: active ? "var(--fg-primary)" : "var(--fg-muted)",
+              }}
+            >
+              {t.label}
+            </Link>
+          );
+        })}
+      </div>
+
+      {tab === "today" ? (() => {
+        const data = listSalesToday(db, today, page);
+        return (
+          <div className="space-y-4">
+            <div className="kac-sheet px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-semibold">
+                Counter Sales · {formatDateDisplay(today)}
+              </div>
+              <div className="num text-base font-bold" style={{ color: "var(--gold-text)" }}>
+                Today Total: {formatTaka(data.totalAmount)}
+              </div>
+            </div>
+            <div className="kac-sheet overflow-hidden">
+              <SalesLedgerTable items={data.items} mode="full" />
+              <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+            </div>
+          </div>
+        );
+      })() : null}
+
+      {tab === "range" ? (() => {
+        const range = resolveRange("sales_range");
+        const data = listSalesRange(db, {
+          startDate: range.startDate,
+          endDate: range.endDate,
+          page,
+        });
+        return (
+          <div className="space-y-4 print-sheet">
+            <DateRangeBar
+              startDate={range.startDate}
+              endDate={range.endDate}
+              today={today}
+              prefKey="sales_range"
+              showPrint
+              extraParams={{ tab: "range" }}
+            />
+            <div className="hidden print:block">
+              <PrintLetterhead
+                documentTitle="Sales Report"
+                subtitle={`${formatDateDisplay(range.startDate)} — ${formatDateDisplay(range.endDate)}`}
+              />
+            </div>
+            <div className="kac-sheet overflow-hidden">
+              <div
+                className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div className="text-sm font-semibold">
+                  Sales · {formatDateDisplay(range.startDate)} — {formatDateDisplay(range.endDate)}
+                </div>
+                <div className="num text-base font-bold" style={{ color: "var(--gold-text)" }}>
+                  Range Total: {formatTaka(data.totalAmount)}
+                </div>
+              </div>
+              <SalesLedgerTable items={data.items} mode="range" />
+              <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+            </div>
+          </div>
+        );
+      })() : null}
+
+      {tab === "by-service" ? (() => {
+        const range = resolveRange("sales_by_service");
+        const data = listSalesByService(db, range);
+        return (
+          <div className="space-y-4 print-sheet">
+            <DateRangeBar
+              startDate={range.startDate}
+              endDate={range.endDate}
+              today={today}
+              prefKey="sales_by_service"
+              showPrint
+              extraParams={{ tab: "by-service" }}
+            />
+            <div className="hidden print:block">
+              <PrintLetterhead
+                documentTitle={`Sales by Service (${formatMonthName(range.startDate)})`}
+                subtitle={`${formatDateDisplay(range.startDate)} — ${formatDateDisplay(range.endDate)}`}
+              />
+            </div>
+
+            <div
+              className="rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-3"
+              style={{ backgroundColor: "var(--rail-bg)", color: "var(--rail-fg)" }}
+            >
+              <div>
+                <div className="text-sm font-bold">
+                  {formatMonthName(range.startDate)} Service Breakdown
+                </div>
+                <div className="text-xs" style={{ color: "var(--rail-muted)" }}>
+                  {formatDateDisplay(range.startDate)} — {formatDateDisplay(range.endDate)} ·{" "}
+                  {data.groups.length} active service categories
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] uppercase tracking-wider font-bold" style={{ color: "var(--gold-fill)" }}>
+                  Grand Total
+                </div>
+                <div className="num text-2xl font-bold">{formatTaka(data.grandTotal)}</div>
+              </div>
+            </div>
+
+            {data.groups.length === 0 ? (
+              <div className="kac-sheet p-10 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
+                No sales recorded in this date range.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {data.groups.map((grp) => (
+                  <section key={grp.serviceName} className="kac-sheet overflow-hidden">
+                    <div
+                      className="px-4 py-3 border-b flex items-center justify-between gap-2"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-subtle)",
+                      }}
+                    >
+                      <h2 className="text-sm font-bold truncate">{grp.serviceName}</h2>
+                      <span className="num text-sm font-bold" style={{ color: "var(--gold-text)" }}>
+                        {formatTaka(grp.serviceTotal)}
+                      </span>
+                    </div>
+                    <table className="kac-table">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th className="text-right">Daily Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {grp.days.map((d) => (
+                          <tr key={d.saleDate}>
+                            <td className="num text-xs">{formatDateDisplay(d.saleDate)}</td>
+                            <td className="text-right num font-medium">{formatTaka(d.total)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td>Service Total</td>
+                          <td className="text-right num">{formatTaka(grp.serviceTotal)}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })() : null}
+
+      {tab === "all" ? (() => {
+        const mobile = params.mobile?.trim() ?? "";
+        const registration = params.registration?.trim() ?? "";
+        const data = listSalesAll(db, { mobile, registration, page });
+        return (
+          <div className="space-y-4">
+            <form method="GET" action="/sales" className="no-print kac-sheet p-3.5 flex flex-wrap items-end gap-3">
+              <input type="hidden" name="tab" value="all" />
+              <div className="flex-1 min-w-[180px]">
+                <label htmlFor="sales-mobile-search" className="block text-xs font-semibold mb-1" style={{ color: "var(--fg-secondary)" }}>
+                  Search by Mobile Number
+                </label>
+                <input
+                  id="sales-mobile-search"
+                  name="mobile"
+                  type="search"
+                  defaultValue={mobile}
+                  placeholder="e.g. 017..."
+                  className="kac-input kac-input-compact font-mono"
+                />
+              </div>
+              <div className="flex-1 min-w-[180px]">
+                <label htmlFor="sales-reg-search" className="block text-xs font-semibold mb-1" style={{ color: "var(--fg-secondary)" }}>
+                  Search by Registration Number
+                </label>
+                <input
+                  id="sales-reg-search"
+                  name="registration"
+                  type="search"
+                  defaultValue={registration}
+                  placeholder="e.g. Chattogram-Ga..."
+                  className="kac-input kac-input-compact font-mono"
+                />
+              </div>
+              <button type="submit" className="kac-btn kac-btn-primary kac-btn-sm h-9">
+                <Search className="h-3.5 w-3.5" />
+                Search
+              </button>
+              {mobile || registration ? (
+                <Link href="/sales?tab=all" className="kac-btn kac-btn-secondary kac-btn-sm h-9">
+                  Clear
+                </Link>
+              ) : null}
+            </form>
+
+            <div className="kac-sheet overflow-hidden">
+              <SalesLedgerTable items={data.items} mode="full" />
+              <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+            </div>
+          </div>
+        );
+      })() : null}
+    </div>
+  );
+}

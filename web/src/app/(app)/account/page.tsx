@@ -1,0 +1,48 @@
+import React from "react";
+import { requirePageSession } from "@/lib/auth";
+import { PageHeader } from "@/components/ui/page-header";
+import { ChangePasswordForm } from "./account-form";
+
+export const metadata = { title: "Account Security" };
+
+export default async function AccountPage() {
+  const session = await requirePageSession();
+
+  return (
+    <div>
+      <PageHeader
+        title="Account & Security"
+        subtitle={`Signed in as ${session.displayName} (@${session.username}). Replaces legacy Django admin password management.`}
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section className="lg:col-span-6 kac-sheet p-6">
+          <h2 className="text-base font-bold mb-4">Change Password</h2>
+          <ChangePasswordForm />
+        </section>
+
+        <section className="lg:col-span-6 kac-sheet p-6 space-y-4">
+          <h2 className="text-base font-bold">Session &amp; Security Policy</h2>
+          <dl className="divide-y text-sm" style={{ borderColor: "var(--border-subtle)" }}>
+            <div className="py-2.5 flex justify-between gap-4">
+              <dt style={{ color: "var(--fg-muted)" }}>Account Username</dt>
+              <dd className="font-mono font-semibold">@{session.username}</dd>
+            </div>
+            <div className="py-2.5 flex justify-between gap-4">
+              <dt style={{ color: "var(--fg-muted)" }}>Session Isolation</dt>
+              <dd className="font-medium">Per-browser HttpOnly cookie</dd>
+            </div>
+            <div className="py-2.5 flex justify-between gap-4">
+              <dt style={{ color: "var(--fg-muted)" }}>Password Hashing</dt>
+              <dd className="font-mono text-xs">scrypt + 16-byte salt</dd>
+            </div>
+            <div className="py-2.5 flex justify-between gap-4">
+              <dt style={{ color: "var(--fg-muted)" }}>CLI Password Reset</dt>
+              <dd className="font-mono text-xs">npm run owner:create</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </div>
+  );
+}

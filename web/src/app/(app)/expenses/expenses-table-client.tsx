@@ -1,0 +1,117 @@
+"use client";
+
+import React, { useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Pencil, Trash2 } from "lucide-react";
+import type { ExpenseRecord } from "@/server/expenses";
+import { deleteExpenseAction } from "@/app/actions/expenses";
+import { formatDateDisplay } from "@/lib/dates";
+import { formatTaka } from "@/lib/money";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useToast } from "@/components/ui/toast";
+
+export function ExpensesTableClient({ items }: { items: ExpenseRecord[] }) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [target, setTarget] = useState<ExpenseRecord | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  const handleDelete = () => {
+    if (!target) return;
+    const id = target.costId;
+    startTransition(async () => {
+      const res = await deleteExpenseAction(id);
+      setTarget(null);
+      if (!res.ok) {
+        toast(res.error, "error");
+        return;
+      }
+      toast(`Deleted expense #${id}.`, "success");
+      router.refresh();
+    });
+  };
+
+  return (
+    <>
+      <div className="overflow-x-auto">
+        <table className="kac-table">
+          <thead>
+            <tr>
+              <th className="w-24">Cost ID</th>
+              <th className="w-36">Date</th>
+              <th>Description</th>
+              <th className="w-36 text-right">Amount</th>
+              <th className="no-print w-36 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="py-10 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
+                  No expenses recorded for this selection.
+                </td>
+              </tr>
+            ) : (
+              items.map((cost) => (
+                <tr key={cost.costId}>
+                  <td className="font-mono text-xs" style={{ color: "var(--fg-muted)" }}>
+                    #{cost.costId}
+                  </td>
+                  <td className="num text-xs whitespace-nowrap">
+                    {formatDateDisplay(cost.costDate)}
+                  </td>
+                  <td className="font-medium">
+                    {cost.costName || (
+                      <span className="italic text-xs" style={{ color: "var(--fg-muted)" }}>
+                        Unnamed expense
+                      </span>
+                    )}
+                  </td>
+                  <td className="text-right num font-semibold whitespace-nowrap">
+                    {formatTaka(cost.costAmount)}
+                  </td>
+                  <td className="no-print text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      <Link
+                        href={`/expenses/${cost.costId}/edit`}
+                        className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2"
+                        aria-label={`Edit expense ${cost.costId}`}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setTarget(cost)}
+                        className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
+                        aria-label={`Delete expense ${cost.costId}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(target)}
+        title={target ? `Delete Expense #${target.costId}?` : ""}
+        description={
+          target
+            ? `Permanently delete "${target.costName || "Unnamed expense"}" (${formatTaka(
+                target.costAmount
+              )}) dated ${formatDateDisplay(target.costDate)}?`
+            : ""
+        }
+        confirmLabel="Delete Expense"
+        pending={isPending}
+        onConfirm={handleDelete}
+        onCancel={() => setTarget(null)}
+      />
+    </>
+  );
+}
