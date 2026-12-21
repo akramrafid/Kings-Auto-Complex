@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
@@ -10,19 +10,20 @@ import { formatTaka } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function ServicesTableClient({ items }: { items: ServiceRecord[] }) {
   const router = useRouter();
   const { toast } = useToast();
   const [target, setTarget] = useState<ServiceRecord | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleDelete = () => {
     if (!target) return;
     const svc = target;
-    startTransition(async () => {
-      const res = await deleteServiceAction(svc.serviceId);
+    save(async () => {
       setTarget(null);
+      const res = await deleteServiceAction(svc.serviceId);
       if (!res.ok) {
         toast(res.error, "error");
         return;
@@ -33,7 +34,7 @@ export function ServicesTableClient({ items }: { items: ServiceRecord[] }) {
   };
 
   const handleToggleArchive = (svc: ServiceRecord) => {
-    startTransition(async () => {
+    save(async () => {
       await toggleServiceArchiveAction(svc.serviceId, !svc.isArchived);
       toast(
         svc.isArchived

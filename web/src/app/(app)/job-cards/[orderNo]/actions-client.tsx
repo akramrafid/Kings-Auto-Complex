@@ -1,28 +1,27 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import React, { useState } from "react";
 import { Printer, Trash2 } from "lucide-react";
 import { deleteJobcardAction } from "@/app/actions/jobcards";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function JobcardDetailActions({ orderId }: { orderId: number }) {
-  const router = useRouter();
   const { toast } = useToast();
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleDelete = () => {
-    startTransition(async () => {
-      const res = await deleteJobcardAction(orderId);
+    save(async () => {
       setConfirmOpen(false);
+      const res = await deleteJobcardAction(orderId);
       if (!res.ok) {
         toast(res.error, "error");
         return;
       }
       toast(`Deleted Job Card #${orderId}.`, "success");
-      router.push("/job-cards");
+      return "/job-cards";
     });
   };
 

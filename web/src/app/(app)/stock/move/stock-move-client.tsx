@@ -1,8 +1,7 @@
 "use client";
 
-import { useSubmitOnce } from "@/lib/form-guards";
-import React, { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useSave } from "@/lib/form-guards";
+import React, { useEffect, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import type { ItemRecord } from "@/server/catalog";
 import type { ItemStockInfo } from "@/server/stock";
@@ -11,14 +10,12 @@ import { formatTaka, mulMoney } from "@/lib/money";
 import { useToast } from "@/components/ui/toast";
 
 export function StockMoveClient({ items }: { items: ItemRecord[] }) {
-  const router = useRouter();
   const { toast } = useToast();
   const [txType, setTxType] = useState<"buy" | "sell">("buy");
   const [itemId, setItemId] = useState(items[0] ? String(items[0].itemId) : "");
   const [quantity, setQuantity] = useState("1");
   const [stockInfo, setStockInfo] = useState<ItemStockInfo | null>(null);
-  const [isPending, startTransition] = useTransition();
-  const once = useSubmitOnce();
+  const [isPending, save] = useSave();
 
   useEffect(() => {
     if (!itemId) return;
@@ -47,7 +44,7 @@ export function StockMoveClient({ items }: { items: ItemRecord[] }) {
       return;
     }
 
-    startTransition(() => once(async () => {
+    save(async () => {
       const payload = { itemId: Number(itemId), quantity: qtyInt };
       const res =
         txType === "buy" ? await buyStockAction(payload) : await sellStockAction(payload);
@@ -61,8 +58,8 @@ export function StockMoveClient({ items }: { items: ItemRecord[] }) {
           : `Deducted ${qtyInt} unit(s) from stock. Remaining quantity: ${res.newQty}.`,
         "success"
       );
-      router.push("/stock");
-    }));
+      return "/stock";
+    });
   };
 
   if (items.length === 0) {

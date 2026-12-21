@@ -1,8 +1,7 @@
 "use client";
 
-import { useSubmitOnce } from "@/lib/form-guards";
-import React, { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useSave } from "@/lib/form-guards";
+import React, { useEffect, useState } from "react";
 import Decimal from "decimal.js";
 import { Banknote } from "lucide-react";
 import { formatTaka, toDecimal } from "@/lib/money";
@@ -36,7 +35,6 @@ export function SalaryPayFormClient({
   initialSalaryDate: string;
   initialAmount?: string;
 }) {
-  const router = useRouter();
   const { toast } = useToast();
   const [staffId, setStaffId] = useState(String(initialStaffId));
   const [startDate, setStartDate] = useState(initialStartDate);
@@ -45,8 +43,7 @@ export function SalaryPayFormClient({
   const [amount, setAmount] = useState(initialAmount ?? "");
   const [summary, setSummary] = useState<SalaryPeriodSummary | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
-  const [isPending, startTransition] = useTransition();
-  const once = useSubmitOnce();
+  const [isPending, save] = useSave();
   const requestKey =
     staffId && startDate && endDate && startDate <= endDate
       ? `${staffId}|${startDate}|${endDate}|${mode === "edit" ? salaryId ?? "" : ""}`
@@ -87,7 +84,7 @@ export function SalaryPayFormClient({
       toast("Enter a salary amount greater than ৳ 0.00.", "error");
       return;
     }
-    startTransition(() => once(async () => {
+    save(async () => {
       const payload = {
         staffId: Number(staffId),
         salaryDate,
@@ -109,8 +106,8 @@ export function SalaryPayFormClient({
           : `Salary payment of ${formatTaka(payDec)} recorded.`,
         "success"
       );
-      router.push("/salary");
-    }));
+      return "/salary";
+    });
   };
 
   return (

@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Save } from "lucide-react";
 import { updateExpenseAction } from "@/app/actions/expenses";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function EditExpenseClient({
   costId,
@@ -21,11 +22,11 @@ export function EditExpenseClient({
   const { toast } = useToast();
   const [costName, setCostName] = useState(initialName);
   const [costAmount, setCostAmount] = useState(initialAmount);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    startTransition(async () => {
+    save(async () => {
       const res = await updateExpenseAction({
         costId,
         costName,
@@ -36,7 +37,7 @@ export function EditExpenseClient({
         return;
       }
       toast(`Updated expense #${costId}.`, "success");
-      router.push("/expenses?tab=today");
+      return "/expenses?tab=today";
     });
   };
 

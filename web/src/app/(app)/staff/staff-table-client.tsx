@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
@@ -11,19 +11,20 @@ import { formatTaka } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function StaffTableClient({ items }: { items: StaffRecord[] }) {
   const router = useRouter();
   const { toast } = useToast();
   const [target, setTarget] = useState<StaffRecord | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleDelete = () => {
     if (!target) return;
     const st = target;
-    startTransition(async () => {
-      const res = await deleteStaffAction(st.staffId);
+    save(async () => {
       setTarget(null);
+      const res = await deleteStaffAction(st.staffId);
       if (!res.ok) {
         toast(res.error, "error");
         return;
@@ -34,7 +35,7 @@ export function StaffTableClient({ items }: { items: StaffRecord[] }) {
   };
 
   const handleToggleArchive = (st: StaffRecord) => {
-    startTransition(async () => {
+    save(async () => {
       await toggleStaffArchiveAction(st.staffId, !st.isArchived);
       toast(
         st.isArchived

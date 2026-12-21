@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Save } from "lucide-react";
 import { createCarAction, updateCarAction } from "@/app/actions/catalog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function CarFormClient({
   mode,
@@ -21,11 +22,11 @@ export function CarFormClient({
   const { toast } = useToast();
   const [carName, setCarName] = useState(initialName);
   const [carColor, setCarColor] = useState(initialColor);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    startTransition(async () => {
+    save(async () => {
       const payload = { carName, carColor };
       const res =
         mode === "edit" && carId
@@ -36,7 +37,7 @@ export function CarFormClient({
         return;
       }
       toast(mode === "edit" ? `Updated "${carName}".` : `Added "${carName}".`, "success");
-      router.push("/cars");
+      return "/cars";
     });
   };
 

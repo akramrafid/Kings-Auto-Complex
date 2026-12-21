@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Pencil, Trash2 } from "lucide-react";
@@ -11,19 +11,20 @@ import { formatTaka } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function SalaryListClient({ items }: { items: SalaryRecord[] }) {
   const router = useRouter();
   const { toast } = useToast();
   const [target, setTarget] = useState<SalaryRecord | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleDelete = () => {
     if (!target) return;
     const id = target.salaryId;
-    startTransition(async () => {
-      const res = await deleteSalaryAction(id);
+    save(async () => {
       setTarget(null);
+      const res = await deleteSalaryAction(id);
       if (!res.ok) {
         toast(res.error, "error");
         return;

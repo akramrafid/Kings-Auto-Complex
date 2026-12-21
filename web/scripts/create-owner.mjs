@@ -2,6 +2,7 @@
 import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
 import readline from "node:readline/promises";
+import { Writable } from "node:stream";
 import { databasePath } from "./env.mjs";
 import { stdin as input, stdout as output } from "node:process";
 
@@ -25,13 +26,24 @@ async function main() {
   }
 
   if (!username || !password) {
-    const rl = readline.createInterface({ input, output });
+    let hidden = false;
+    const screen = new Writable({
+      write(chunk, _encoding, done) {
+        if (!hidden) output.write(chunk);
+        done();
+      },
+    });
+    const rl = readline.createInterface({ input, output: screen, terminal: input.isTTY });
     try {
       if (!username) {
         username = (await rl.question("Owner username (default: admin): ")).trim() || "admin";
       }
       if (!password) {
-        password = (await rl.question("Owner password (min 8 characters): ")).trim();
+        const answer = rl.question("Owner password (min 8 characters, hidden as you type): ");
+        hidden = true;
+        password = await answer;
+        hidden = false;
+        output.write("\n");
       }
       const nameAnswer = (await rl.question("Display name (default: Shop Owner): ")).trim();
       if (nameAnswer) displayName = nameAnswer;

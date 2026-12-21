@@ -29,7 +29,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     setItems((prev) => [...prev, { id, kind, message }]);
     window.setTimeout(() => {
       setItems((prev) => prev.filter((item) => item.id !== id));
-    }, 4200);
+    }, kind === "error" ? 12_000 : 4200); // errors say what to do next, so they need reading time
   }, []);
 
   return (

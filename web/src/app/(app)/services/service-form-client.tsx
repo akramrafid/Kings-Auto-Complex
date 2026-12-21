@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Save } from "lucide-react";
 import { createServiceAction, updateServiceAction } from "@/app/actions/catalog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function ServiceFormClient({
   mode,
@@ -21,11 +22,11 @@ export function ServiceFormClient({
   const { toast } = useToast();
   const [serviceName, setServiceName] = useState(initialName);
   const [serviceCharge, setServiceCharge] = useState(initialCharge);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    startTransition(async () => {
+    save(async () => {
       const payload = { serviceName, serviceCharge: Number(serviceCharge) };
       const res =
         mode === "edit" && serviceId
@@ -41,7 +42,7 @@ export function ServiceFormClient({
           : `Added service "${serviceName}".`,
         "success"
       );
-      router.push("/services");
+      return "/services";
     });
   };
 

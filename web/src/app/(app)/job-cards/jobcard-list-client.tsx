@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, Trash2 } from "lucide-react";
@@ -10,19 +10,20 @@ import { formatDateDisplay } from "@/lib/dates";
 import { formatTaka } from "@/lib/money";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function JobcardListClient({ items }: { items: JobcardSummary[] }) {
   const router = useRouter();
   const { toast } = useToast();
   const [target, setTarget] = useState<JobcardSummary | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleDelete = () => {
     if (!target) return;
     const orderId = target.orderId;
-    startTransition(async () => {
-      const res = await deleteJobcardAction(orderId);
+    save(async () => {
       setTarget(null);
+      const res = await deleteJobcardAction(orderId);
       if (!res.ok) {
         toast(res.error, "error");
         return;

@@ -1,4 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useTransition } from "react";
+import { useToast } from "@/components/ui/toast";
 
 /**
  * Warns before leaving a page with unsaved entries. `beforeunload` alone misses links inside the
@@ -25,16 +27,34 @@ export function useUnsavedWarning(dirty: boolean): void {
   }, [dirty]);
 }
 
-/** Runs one save at a time, so a fast double-click can't save twice before the button disables. */
-export function useSubmitOnce(): (save: () => Promise<void>) => Promise<void> {
+const NO_ANSWER =
+  "No answer from the app, so this may not be saved. Nothing on this page was lost. In a new tab, check that Kings Auto opens and you're signed in, then try again.";
+
+/**
+ * Runs one save at a time. `action` returns the page to open next, or nothing to stay here. Leaving
+ * keeps the lock, so a late second click can't save twice. If the app can't be reached, the page and
+ * everything typed stay as they were (an uncaught error would replace them with the error screen).
+ * State set before the first `await` shows when the save ends, whether or not it worked: close dialogs there.
+ */
+export function useSave(): [boolean, (action: () => Promise<string | void>) => void] {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [isPending, startTransition] = useTransition();
   const busy = useRef(false);
-  return async (save) => {
+
+  const save = (action: () => Promise<string | void>) => {
     if (busy.current) return;
     busy.current = true;
-    try {
-      await save();
-    } finally {
+    startTransition(async () => {
+      try {
+        const next = await action();
+        if (next) return router.push(next);
+      } catch (err) {
+        console.error(err);
+        toast(NO_ANSWER, "error");
+      }
       busy.current = false;
-    }
+    });
   };
+  return [isPending, save];
 }

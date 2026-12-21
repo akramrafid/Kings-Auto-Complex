@@ -1,0 +1,143 @@
+import { expect, test, type Page } from "@playwright/test";
+import { countPrints, printedPages } from "./helpers";
+
+const main = (page: Page) => page.locator("main");
+
+test("stock goes up when bought, down when sold, and never below zero", async ({ page }) => {
+  await page.goto("/items/new");
+  await page.getByLabel("Item Name").fill("Oil filter");
+  await page.getByLabel(/Unit Buy Cost/).fill("300");
+  await page.getByLabel(/Unit Sale Charge/).fill("450");
+  await page.getByRole("button", { name: "Create Item" }).click();
+  await expect(page).toHaveURL("/items");
+
+  const confirm = main(page).locator("form").getByRole("button").last();
+  const enter = async (kind: "Buy" | "Sell", quantity: string) => {
+    await page.goto("/stock/move");
+    await page.getByRole("button", { name: new RegExp(`^${kind}`) }).click();
+    await page.getByLabel(/Quantity/).fill(quantity);
+  };
+  await enter("Buy", "5");
+  await confirm.dblclick(); // moves once
+  await expect(page).toHaveURL("/stock");
+  await expect(page.getByRole("spinbutton", { name: /quantity/i })).toHaveValue("5");
+  await enter("Sell", "2");
+  await confirm.click();
+  await expect(page).toHaveURL("/stock");
+  await expect(page.getByRole("spinbutton", { name: /quantity/i })).toHaveValue("3");
+  await enter("Sell", "10");
+  await expect(confirm).toBeDisabled();
+});
+
+test("a job card is saved, found, printed on one page and deleted", async ({ page }) => {
+  for (const customer of ["Karim Hossain", "Deleted Later"]) {
+    await page.goto("/job-cards/new");
+    await page.getByLabel("Customer Name").fill(customer);
+    await page.getByLabel("Phone").fill("01700000001");
+    await page.getByLabel("Vehicle Name").fill("Toyota Axio");
+    await page.getByLabel("Request 1").fill("AC not cooling");
+    await page.getByLabel("Labor Charge 1").fill("1500");
+    await page.getByLabel("Labor Charge 1").press("Enter");
+    await page.getByLabel("Request 2").fill("Engine noise");
+    await page.getByLabel("Labor Charge 2").fill("800");
+    await page.getByLabel("Diagnosis 1").fill("Compressor clutch worn");
+    await page.getByLabel("Material description 1").fill("AC gas");
+    await page.getByRole("button", { name: "Save Job Card" }).first().dblclick(); // saves once
+    await expect(page).toHaveURL(/\/job-cards\/\d+$/);
+    await expect(main(page)).toContainText("৳ 2,300.00");
+  }
+  await page.goto("/job-cards/1");
+  await expect(main(page)).toContainText("Karim Hossain");
+  expect(await printedPages(page)).toBe(1);
+
+  await page.goto("/job-cards");
+  await main(page).getByRole("searchbox").fill("Deleted");
+  await main(page).getByRole("searchbox").press("Enter");
+  await expect(main(page).locator("tbody tr")).toHaveCount(1);
+  await main(page).getByRole("button", { name: /^Delete job card/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete Job Card" }).click();
+  await expect(main(page)).not.toContainText("Deleted Later");
+  await page.goto("/job-cards");
+  await expect(main(page).locator("tbody tr")).toHaveCount(1);
+});
+
+test("an estimate adds up, prints on one page and isn't saved", async ({ page }) => {
+  const prints = await countPrints(page);
+  await page.goto("/estimates/new");
+  await page.getByLabel("Name", { exact: true }).fill("Karim Hossain");
+  await page.getByLabel("Line 1 Description").fill("Brake pads");
+  await page.getByLabel("Line 1 Taka").fill("2500");
+  await page.getByRole("button", { name: "Add Line Item" }).click();
+  await page.getByLabel("Line 2 Description").fill("Fitting");
+  await page.getByLabel("Line 2 Taka").fill("500");
+  await expect(main(page)).toContainText("3,000.00");
+  await page.getByRole("button", { name: "Print A4 Estimate" }).click();
+  expect(prints()).toBe(1);
+  expect(await printedPages(page)).toBe(1);
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.reload();
+  await expect(page.getByLabel("Line 1 Description")).toHaveValue("");
+});
+
+test("services, staff and cars can be added and edited; ones with history are kept", async ({ page }) => {
+  await page.goto("/services/new");
+  await page.getByLabel("Service Name").fill("Ceramic coat");
+  await page.getByLabel(/Standard Charge/).fill("9000");
+  await page.getByRole("button", { name: "Create Service" }).click();
+  await expect(page).toHaveURL("/services");
+  await page.getByRole("link", { name: "Edit Ceramic coat" }).click();
+  await page.getByLabel(/Standard Charge/).fill("9500");
+  await main(page).getByRole("button", { name: /Save|Update/ }).click();
+  await expect(main(page).locator("tr", { hasText: "Ceramic coat" })).toContainText("9,500.00");
+  await page.getByRole("button", { name: "Delete Ceramic coat" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete Service" }).click();
+  await expect(main(page)).not.toContainText("Ceramic coat");
+  // A service with sales offers "Deactivate" instead of a delete that would take the sales with it
+  await expect(page.getByRole("button", { name: "Delete Full Wash (Sedan)", exact: true })).toHaveCount(0);
+
+  await page.goto("/staff/new");
+  await page.getByLabel("Staff Name").fill("New Helper");
+  await page.getByLabel(/Monthly Salary/).fill("8000");
+  await page.getByLabel("Address").fill("Agrabad");
+  await page.getByRole("button", { name: "Add Staff Member" }).click();
+  await expect(page).toHaveURL("/staff");
+  await expect(main(page).locator("tr", { hasText: "New Helper" })).toContainText("8,000.00");
+
+  await page.goto("/cars/new");
+  await page.getByLabel("Car Name").fill("Toyota Noah");
+  await page.getByLabel("Car Color").fill("Pearl white");
+  await page.getByRole("button", { name: "Add Car" }).click();
+  await expect(page).toHaveURL("/cars");
+  await expect(main(page)).toContainText("Toyota Noah");
+});
+
+test("leaving a half-typed memo asks first", async ({ page }) => {
+  await page.goto("/sales/new");
+  await page.getByLabel("Row 1 Car Name").fill("Toyota Axio");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("link", { name: "Customer Dues" }).click();
+  await expect(page).toHaveURL("/sales/new");
+  await expect(page.getByLabel("Row 1 Car Name")).toHaveValue("Toyota Axio");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("link", { name: "Customer Dues" }).click();
+  await expect(page).toHaveURL("/dues");
+});
+
+test("a date range prints every row and is remembered for next time", async ({ page }) => {
+  const prints = await countPrints(page);
+  await page.goto("/sales?tab=range");
+  await page.getByLabel("Start Date").fill("2026-11-01");
+  await page.getByLabel("End Date").fill("2026-11-30");
+  await page.getByRole("button", { name: "Apply Range" }).click();
+  await expect(page).toHaveURL(/start=2026-11-01/);
+  await expect(main(page).locator("tbody tr")).toHaveCount(20);
+  await page.getByRole("button", { name: "Print A4", exact: true }).click();
+  await expect(main(page).locator("tbody tr")).toHaveCount(100);
+  await expect.poll(prints).toBe(1);
+  expect(await printedPages(page)).toBeGreaterThan(5);
+
+  await page.goto("/sales?tab=range");
+  await expect(page.getByLabel("Start Date")).toHaveValue("2026-11-01");
+  await page.goto("/expenses?tab=range"); // each report remembers its own
+  await expect(page.getByLabel("Start Date")).not.toHaveValue("2026-11-01");
+});

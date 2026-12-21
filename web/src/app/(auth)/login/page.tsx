@@ -1,7 +1,8 @@
 import React from "react";
 import { redirect } from "next/navigation";
-import { getSession } from "@/lib/auth";
+import { getSession, hasAnyOwnerAccount } from "@/lib/auth";
 import { SHOP_INFO } from "@/lib/constants";
+import { getDb } from "@/lib/db";
 import { LoginForm } from "./login-form";
 
 export const dynamic = "force-dynamic";
@@ -67,7 +68,7 @@ export default async function LoginPage({
           <div className="pb-5 mb-6 border-b" style={{ borderColor: "var(--border-subtle)" }}>
             <h2 className="text-2xl font-bold tracking-tight">Sign in</h2>
             <p className="mt-1 text-sm" style={{ color: "var(--fg-secondary)" }}>
-              Enter your Kings Auto Complex staff credentials.
+              Enter your Kings Auto Complex username and password.
             </p>
           </div>
 
@@ -77,7 +78,8 @@ export default async function LoginPage({
             className="mt-8 pt-4 border-t text-xs leading-relaxed"
             style={{ borderColor: "var(--border-subtle)", color: "var(--fg-muted)" }}
           >
-            Each browser maintains its own encrypted session. Reset credentials locally with{" "}
+            {hasAnyOwnerAccount(getDb()) ? "Forgot the password?" : "No login has been created yet."} In the{" "}
+            <code className="font-mono font-semibold">web</code> folder, run{" "}
             <code className="font-mono font-semibold">npm run owner:create</code>.
           </div>
         </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Pencil, Trash2 } from "lucide-react";
@@ -8,19 +8,20 @@ import type { CarRecord } from "@/server/catalog";
 import { deleteCarAction } from "@/app/actions/catalog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function CarsTableClient({ items }: { items: CarRecord[] }) {
   const router = useRouter();
   const { toast } = useToast();
   const [target, setTarget] = useState<CarRecord | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleDelete = () => {
     if (!target) return;
     const car = target;
-    startTransition(async () => {
-      await deleteCarAction(car.carId);
+    save(async () => {
       setTarget(null);
+      await deleteCarAction(car.carId);
       toast(`Deleted vehicle "${car.carName}".`, "success");
       router.refresh();
     });

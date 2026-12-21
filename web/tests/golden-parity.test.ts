@@ -5,10 +5,8 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { openDatabaseAt } from "@/lib/db";
 import { defaultSalaryPeriod, lastFullMonthRange } from "@/lib/dates";
 import { toDecimal, type MoneyInput } from "@/lib/money";
 import { createSaleMemo, deleteSale, getNextMemoId, listSalesAll, listSalesByService, listSalesRange, listSalesToday, type SaleListItem } from "@/server/sales";
@@ -20,9 +18,9 @@ import { buyStock, listStocks, updateStockQty } from "@/server/stock";
 import { createJobcard, getNextJobcardOrderId, listJobcards } from "@/server/jobcards";
 import { getMonthlyStatement, getMonthToMonthStatement } from "@/server/reports";
 import type { PaymentStatus } from "@/lib/constants";
+import { copyOfAnonDb } from "./anon-db";
 
 const GOLDEN = path.resolve(process.cwd(), process.env.GOLDEN_DIR ?? "../golden/anon");
-const GOLDEN_DB = path.resolve(process.cwd(), process.env.GOLDEN_DB ?? "../golden/anon/db.anon.sqlite3");
 const TODAY = "2026-12-17";
 type Json = Record<string, unknown>;
 
@@ -37,14 +35,6 @@ const text = (v: unknown): string => {
   const s = (v ?? "") as string;
   return s.trim().toLowerCase() === "none" ? "" : s;
 };
-
-function copyOfAnonDb(): { db: DatabaseSync; close: () => void } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kac-golden-"));
-  const file = path.join(dir, "db.sqlite3");
-  fs.copyFileSync(GOLDEN_DB, file);
-  const db = openDatabaseAt(file);
-  return { db, close: () => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
-}
 
 describe("reports show the old app's numbers", () => {
   let db: DatabaseSync;

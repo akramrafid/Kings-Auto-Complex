@@ -94,12 +94,6 @@ export function formatMonthName(iso: string): string {
   return MONTH_LONG[month - 1] ?? "";
 }
 
-export function formatMonthShortYear(iso: string): string {
-  if (!isValidIsoDate(iso)) return "";
-  const { year, month } = parseIsoParts(iso);
-  return `${MONTH_SHORT[month - 1] ?? "Jan"} ${String(year).slice(-2)}`;
-}
-
 export function firstOfMonth(iso: string): string {
   const { year, month } = parseIsoParts(iso);
   return toIsoDate(year, month, 1);

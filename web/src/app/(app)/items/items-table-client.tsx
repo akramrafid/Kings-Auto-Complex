@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Pencil, Trash2 } from "lucide-react";
@@ -9,19 +9,20 @@ import { deleteItemAction } from "@/app/actions/catalog";
 import { formatTaka } from "@/lib/money";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function ItemsTableClient({ items }: { items: ItemRecord[] }) {
   const router = useRouter();
   const { toast } = useToast();
   const [target, setTarget] = useState<ItemRecord | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleDelete = () => {
     if (!target) return;
     const id = target.itemId;
-    startTransition(async () => {
-      await deleteItemAction(id);
+    save(async () => {
       setTarget(null);
+      await deleteItemAction(id);
       toast(`Deleted part "${target.itemName}".`, "success");
       router.refresh();
     });

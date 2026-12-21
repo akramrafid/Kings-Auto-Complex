@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Save, Trash2 } from "lucide-react";
 import type { StockRecord } from "@/server/stock";
@@ -9,6 +9,7 @@ import { formatTaka } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function StockListClient({ items }: { items: StockRecord[] }) {
   const router = useRouter();
@@ -18,7 +19,7 @@ export function StockListClient({ items }: { items: StockRecord[] }) {
   );
   const [busyId, setBusyId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StockRecord | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleSaveQty = (stock: StockRecord) => {
     const val = Number(qtys[stock.stockId] ?? stock.qty);
@@ -27,9 +28,9 @@ export function StockListClient({ items }: { items: StockRecord[] }) {
       return;
     }
     setBusyId(stock.stockId);
-    startTransition(async () => {
-      const res = await updateStockQtyAction({ stockId: stock.stockId, qty: val });
+    save(async () => {
       setBusyId(null);
+      const res = await updateStockQtyAction({ stockId: stock.stockId, qty: val });
       if (!res.ok) {
         toast(res.error, "error");
         return;
@@ -42,9 +43,9 @@ export function StockListClient({ items }: { items: StockRecord[] }) {
   const handleDelete = () => {
     if (!deleteTarget) return;
     const id = deleteTarget.stockId;
-    startTransition(async () => {
-      await deleteStockAction(id);
+    save(async () => {
       setDeleteTarget(null);
+      await deleteStockAction(id);
       toast(`Deleted stock row #${id}.`, "success");
       router.refresh();
     });

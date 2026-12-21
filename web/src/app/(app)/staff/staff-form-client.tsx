@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Save } from "lucide-react";
 import { createStaffAction, updateStaffAction } from "@/app/actions/catalog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function StaffFormClient({
   mode,
@@ -34,11 +35,11 @@ export function StaffFormClient({
   const [dutyDays, setDutyDays] = useState(String(initial?.dutyDays ?? 30));
   const [mobile, setMobile] = useState(initial?.mobile ?? "");
   const [address, setAddress] = useState(initial?.address ?? "");
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    startTransition(async () => {
+    save(async () => {
       const payload = {
         joinDate,
         staffName,
@@ -61,7 +62,7 @@ export function StaffFormClient({
         mode === "edit" ? `Updated staff "${staffName}".` : `Added staff "${staffName}".`,
         "success"
       );
-      router.push("/staff");
+      return "/staff";
     });
   };
 

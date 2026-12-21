@@ -1,8 +1,7 @@
 "use client";
 
-import { useSubmitOnce } from "@/lib/form-guards";
-import React, { useMemo, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useSave } from "@/lib/form-guards";
+import React, { useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
 import { Plus, Trash2, Save, Printer } from "lucide-react";
 import { formatTaka, toDecimal } from "@/lib/money";
@@ -41,11 +40,9 @@ export function JobcardBuilderClient({
   nextOrderId: number;
   today: string;
 }) {
-  const router = useRouter();
   const { toast } = useToast();
   const uidRef = useRef(10);
-  const [isPending, startTransition] = useTransition();
-  const once = useSubmitOnce();
+  const [isPending, save] = useSave();
 
   const [orderId, setOrderId] = useState(String(nextOrderId));
   const [orderDate, setOrderDate] = useState(today);
@@ -122,7 +119,7 @@ export function JobcardBuilderClient({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    startTransition(() => once(async () => {
+    save(async () => {
       const res = await createJobcardAction({
         orderId: Number(orderId) || nextOrderId,
         orderDate,
@@ -166,8 +163,8 @@ export function JobcardBuilderClient({
       }
 
       toast(`Job Card #${res.orderId} saved.`, "success");
-      router.push(`/job-cards/${res.orderId}`);
-    }));
+      return `/job-cards/${res.orderId}`;
+    });
   };
 
   return (

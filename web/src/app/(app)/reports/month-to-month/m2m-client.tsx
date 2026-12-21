@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Printer } from "lucide-react";
 import type { MonthToMonthRow } from "@/server/reports";
 import { saveReportRangeAction } from "@/app/actions/reports";
 import { formatTaka, toDecimal } from "@/lib/money";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function MonthToMonthClient({
   rows,
@@ -23,7 +24,7 @@ export function MonthToMonthClient({
     )
   );
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [, startTransition] = useTransition();
+  const [, save] = useSave();
 
   const handleSave = (row: MonthToMonthRow) => {
     const r = ranges[row.key];
@@ -33,13 +34,13 @@ export function MonthToMonthClient({
       return;
     }
     setBusyKey(row.key);
-    startTransition(async () => {
+    save(async () => {
+      setBusyKey(null);
       const res = await saveReportRangeAction({
         prefKey: `m2m_${row.key}`,
         startDate: r.startDate,
         endDate: r.endDate,
       });
-      setBusyKey(null);
       if (!res.ok) {
         toast(res.error, "error");
         return;

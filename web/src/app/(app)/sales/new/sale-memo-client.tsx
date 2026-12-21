@@ -1,8 +1,8 @@
 "use client";
 
-import { useSubmitOnce, useUnsavedWarning } from "@/lib/form-guards";
-import React, { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useSave, useUnsavedWarning } from "@/lib/form-guards";
+import { normalizeMobile } from "@/lib/mobile";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
 import { Plus, Trash2, Check, Sparkles, Keyboard } from "lucide-react";
 import { CAR_COLORS, PAYMENT_STATUSES, type PaymentStatus } from "@/lib/constants";
@@ -60,15 +60,13 @@ export function SaleMemoClient({
   staff: StaffOption[];
   services: ServiceOption[];
 }) {
-  const router = useRouter();
   const { toast } = useToast();
   const nextUidRef = useRef(2);
   const [saleDate, setSaleDate] = useState(initialDate);
   const [dirty, setDirty] = useState(false);
   const [invalidKeys, setInvalidKeys] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [isPending, startTransition] = useTransition();
-  const once = useSubmitOnce();
+  const [isPending, save] = useSave();
 
   const makeBlankRow = useCallback(
     (uid: number): MemoRowState => ({
@@ -92,6 +90,9 @@ export function SaleMemoClient({
 
   const [rows, setRows] = useState<MemoRowState[]>(() => [makeBlankRow(1)]);
 
+  // Start typing at once. The autofocus attribute is ignored here, because the page streams in.
+  useEffect(() => document.getElementById("staff-1")?.focus(), []);
+
   // Warn before unloading with unsaved changes (SALE-07)
   useUnsavedWarning(dirty);
 
@@ -113,6 +114,8 @@ export function SaleMemoClient({
       return [...prev, base];
     });
     setDirty(true);
+    // The car is carried over, so the next thing to choose is the service
+    window.setTimeout(() => document.getElementById(`svc-${uid}`)?.focus(), 10);
   }, [makeBlankRow]);
 
   const removeRow = (uid: number) => {
@@ -126,12 +129,7 @@ export function SaleMemoClient({
   };
 
   const handleMobileChange = (uid: number, raw: string) => {
-    let normalized = raw.replace(/[^\d]/g, "").replace(/^88(?=01)/, ""); // pasted as +88 01...
-    if (!normalized.startsWith("01")) {
-      normalized = "01" + normalized.replace(/^0*1?/, "");
-    }
-    normalized = normalized.slice(0, 11);
-
+    const normalized = normalizeMobile(raw);
     updateRow(uid, (r) => ({ ...r, customerMobile: normalized, returningHint: null }));
 
     if (normalized.length === 11) {
@@ -249,7 +247,8 @@ export function SaleMemoClient({
   }, [addRow, validateAndOpenConfirm]);
 
   const handleConfirmSave = () => {
-    startTransition(() => once(async () => {
+    save(async () => {
+      setConfirmOpen(false);
       const payload = {
         saleDate,
         rows: rows.map((r) => ({
@@ -267,7 +266,6 @@ export function SaleMemoClient({
       };
 
       const res = await createSaleMemoAction(payload);
-      setConfirmOpen(false);
       if (!res.ok) {
         toast(res.error, "error");
         return;
@@ -280,8 +278,8 @@ export function SaleMemoClient({
         }`,
         "success"
       );
-      router.push(saleDate === initialDate ? "/sales?tab=today" : `/sales?tab=range&start=${saleDate}&end=${saleDate}`);
-    }));
+      return saleDate === initialDate ? "/sales?tab=today" : `/sales?tab=range&start=${saleDate}&end=${saleDate}`;
+    });
   };
 
   return (
@@ -411,7 +409,6 @@ export function SaleMemoClient({
                               id={`mobile-${row.uid}`}
                               type="text"
                               inputMode="numeric"
-                              maxLength={11}
                               value={row.customerMobile}
                               aria-invalid={invalidKeys.has(`${row.uid}:customerMobile`) || undefined}
                               onChange={(e) => handleMobileChange(row.uid, e.target.value)}

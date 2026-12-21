@@ -112,7 +112,6 @@ export function CommandSearch() {
           borderColor: "var(--border-strong)",
           color: "var(--fg-muted)",
         }}
-        aria-label="Open global search (Ctrl+K)"
       >
         <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="truncate text-left flex-1">Search memos, reg, staff...</span>

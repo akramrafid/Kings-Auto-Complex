@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
 import type { SaleListItem } from "@/server/sales";
@@ -10,6 +10,7 @@ import { formatTaka } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function SalesLedgerTable({
   items,
@@ -21,14 +22,14 @@ export function SalesLedgerTable({
   const router = useRouter();
   const { toast } = useToast();
   const [targetSale, setTargetSale] = useState<SaleListItem | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleDelete = () => {
     if (!targetSale) return;
     const id = targetSale.saleId;
-    startTransition(async () => {
-      const res = await deleteSaleAction(id);
+    save(async () => {
       setTargetSale(null);
+      const res = await deleteSaleAction(id);
       if (!res.ok) {
         toast(res.error, "error");
         return;

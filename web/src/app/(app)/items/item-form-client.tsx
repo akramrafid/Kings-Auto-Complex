@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Save } from "lucide-react";
 import { createItemAction, updateItemAction } from "@/app/actions/catalog";
 import { useToast } from "@/components/ui/toast";
+import { useSave } from "@/lib/form-guards";
 
 export function ItemFormClient({
   mode,
@@ -24,11 +25,11 @@ export function ItemFormClient({
   const [itemName, setItemName] = useState(initialName);
   const [itemCost, setItemCost] = useState(initialCost);
   const [itemCharge, setItemCharge] = useState(initialCharge);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, save] = useSave();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    startTransition(async () => {
+    save(async () => {
       const payload = {
         itemName,
         itemCost: Number(itemCost),
@@ -48,7 +49,7 @@ export function ItemFormClient({
           : `Created item "${itemName}" with initial stock 0.`,
         "success"
       );
-      router.push("/items");
+      return "/items";
     });
   };
 

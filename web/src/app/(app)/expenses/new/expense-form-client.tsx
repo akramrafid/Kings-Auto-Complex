@@ -1,8 +1,7 @@
 "use client";
 
-import { useSubmitOnce, useUnsavedWarning } from "@/lib/form-guards";
-import React, { useMemo, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useSave, useUnsavedWarning } from "@/lib/form-guards";
+import React, { useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
 import { Plus, Trash2, Check } from "lucide-react";
 import { formatTaka, toDecimal } from "@/lib/money";
@@ -17,15 +16,13 @@ interface ExpenseRow {
 }
 
 export function NewExpenseClient({ today }: { today: string }) {
-  const router = useRouter();
   const { toast } = useToast();
   const uidRef = useRef(2);
   const [costDate, setCostDate] = useState(today);
   const [rows, setRows] = useState<ExpenseRow[]>([{ uid: 1, costName: "", costAmount: "" }]);
   const [dirty, setDirty] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [isPending, startTransition] = useTransition();
-  const once = useSubmitOnce();
+  const [isPending, save] = useSave();
 
   useUnsavedWarning(dirty);
 
@@ -56,7 +53,8 @@ export function NewExpenseClient({ today }: { today: string }) {
   };
 
   const handleSave = () => {
-    startTransition(() => once(async () => {
+    save(async () => {
+      setConfirmOpen(false);
       const res = await createExpensesAction({
         costDate,
         rows: rows.map((r) => ({
@@ -64,15 +62,14 @@ export function NewExpenseClient({ today }: { today: string }) {
           costAmount: Number(toDecimal(r.costAmount).toFixed(2)),
         })),
       });
-      setConfirmOpen(false);
       if (!res.ok) {
         toast(res.error, "error");
         return;
       }
       setDirty(false);
       toast(`Saved ${res.count} expense entry(s) totaling ${formatTaka(grandTotal)}.`, "success");
-      router.push("/expenses?tab=today");
-    }));
+      return "/expenses?tab=today";
+    });
   };
 
   return (
