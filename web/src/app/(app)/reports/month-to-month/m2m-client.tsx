@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Printer } from "lucide-react";
+import { Check, Printer } from "@/components/ui/icons";
 import type { MonthToMonthRow } from "@/server/reports";
 import { saveReportRangeAction } from "@/app/actions/reports";
 import { formatTaka, toDecimal } from "@/lib/money";

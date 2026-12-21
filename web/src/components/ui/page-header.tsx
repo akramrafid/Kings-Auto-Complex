@@ -13,9 +13,11 @@ export function PageHeader({ title, subtitle, actions }: PageHeaderProps) {
       style={{ borderColor: "var(--border-subtle)" }}
     >
       <div className="min-w-0">
-        <h1 className="text-2xl font-bold tracking-tight text-balance leading-tight">{title}</h1>
+        <h1 className="text-[24px] sm:text-[26px] font-bold tracking-[-0.025em] text-balance leading-tight">
+          {title}
+        </h1>
         {subtitle ? (
-          <p className="mt-1 text-sm" style={{ color: "var(--fg-secondary)" }}>
+          <p className="mt-1 text-sm max-w-2xl" style={{ color: "var(--fg-secondary)" }}>
             {subtitle}
           </p>
         ) : null}

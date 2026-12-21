@@ -3,7 +3,7 @@
 import { useSave } from "@/lib/form-guards";
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { HandCoins, History } from "lucide-react";
+import { HandCoins, History } from "@/components/ui/icons";
 import type { DueRecord } from "@/server/dues";
 import { collectDueAction } from "@/app/actions/dues";
 import { formatDateDisplay } from "@/lib/dates";

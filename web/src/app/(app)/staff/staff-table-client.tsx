@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil, Trash2 } from "@/components/ui/icons";
 import type { StaffRecord } from "@/server/catalog";
 import { deleteStaffAction, toggleStaffArchiveAction } from "@/app/actions/catalog";
 import { formatDateDisplay } from "@/lib/dates";

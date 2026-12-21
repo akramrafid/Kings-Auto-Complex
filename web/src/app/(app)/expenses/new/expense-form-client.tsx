@@ -3,7 +3,7 @@
 import { useSave, useUnsavedWarning } from "@/lib/form-guards";
 import React, { useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
-import { Plus, Trash2, Check } from "lucide-react";
+import { Plus, Trash2, Check } from "@/components/ui/icons";
 import { formatTaka, toDecimal } from "@/lib/money";
 import { createExpensesAction } from "@/app/actions/expenses";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";

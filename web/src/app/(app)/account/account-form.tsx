@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useActionState } from "react";
-import { CheckCircle2, AlertCircle, ShieldCheck } from "lucide-react";
+import { CheckCircle2, AlertCircle, ShieldCheck } from "@/components/ui/icons";
 import { changePasswordAction, type PasswordActionState } from "@/app/actions/auth";
 
 const INITIAL: PasswordActionState = { ok: false, message: null };

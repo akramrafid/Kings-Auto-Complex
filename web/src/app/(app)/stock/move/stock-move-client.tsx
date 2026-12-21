@@ -2,7 +2,7 @@
 
 import { useSave } from "@/lib/form-guards";
 import React, { useEffect, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight } from "@/components/ui/icons";
 import type { ItemRecord } from "@/server/catalog";
 import type { ItemStockInfo } from "@/server/stock";
 import { buyStockAction, sellStockAction } from "@/app/actions/stock";

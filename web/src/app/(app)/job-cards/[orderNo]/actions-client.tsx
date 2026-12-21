@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Printer, Trash2 } from "lucide-react";
+import { Printer, Trash2 } from "@/components/ui/icons";
 import { deleteJobcardAction } from "@/app/actions/jobcards";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";

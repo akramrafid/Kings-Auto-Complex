@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { FileBarChart2, Plus } from "lucide-react";
+import { FileBarChart2, Plus } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import {
   defaultSalaryPeriod,

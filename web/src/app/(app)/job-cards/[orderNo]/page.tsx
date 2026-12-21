@@ -1,7 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import { formatDateDisplay } from "@/lib/dates";
 import { getDb } from "@/lib/db";

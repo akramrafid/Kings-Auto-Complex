@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Trash2 } from "lucide-react";
+import { Trash2 } from "@/components/ui/icons";
 import type { SaleListItem } from "@/server/sales";
 import { deleteSaleAction } from "@/app/actions/sales";
 import { formatDateDisplay } from "@/lib/dates";

@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { Plus, Search } from "lucide-react";
+import { Plus, Search } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import {
   currentMonthToDateRange,
@@ -106,29 +106,23 @@ export default async function SalesPage({
       />
 
       {/* Mode tabs */}
-      <div
-        className="no-print flex flex-wrap gap-1 border-b mb-5"
-        style={{ borderColor: "var(--border-subtle)" }}
-        role="tablist"
-      >
-        {TABS.map((t) => {
-          const active = t.id === tab;
-          return (
-            <Link
-              key={t.id}
-              href={`/sales?tab=${t.id}`}
-              role="tab"
-              aria-selected={active}
-              className="px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors -mb-px"
-              style={{
-                borderColor: active ? "var(--gold-fill)" : "transparent",
-                color: active ? "var(--fg-primary)" : "var(--fg-muted)",
-              }}
-            >
-              {t.label}
-            </Link>
-          );
-        })}
+      <div className="no-print mb-5">
+        <div className="kac-tablist" role="tablist">
+          {TABS.map((t) => {
+            const active = t.id === tab;
+            return (
+              <Link
+                key={t.id}
+                href={`/sales?tab=${t.id}`}
+                role="tab"
+                aria-selected={active}
+                className="kac-tab"
+              >
+                {t.label}
+              </Link>
+            );
+          })}
+        </div>
       </div>
 
       {todayData ? (

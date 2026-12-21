@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Save, Trash2 } from "lucide-react";
+import { Save, Trash2 } from "@/components/ui/icons";
 import type { StockRecord } from "@/server/stock";
 import { deleteStockAction, updateStockQtyAction } from "@/app/actions/stock";
 import { formatTaka } from "@/lib/money";

@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { ListOrdered, Users } from "lucide-react";
+import { ListOrdered, Users } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import { defaultSalaryPeriod, todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";

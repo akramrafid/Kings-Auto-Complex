@@ -27,7 +27,7 @@ import {
   Plus,
   Sun,
   Moon,
-} from "lucide-react";
+} from "@/components/ui/icons";
 import { logoutAction } from "@/app/actions/auth";
 import { SHOP_INFO } from "@/lib/constants";
 import { CommandSearch } from "@/components/layout/command-search";
@@ -144,29 +144,32 @@ export function AppShell({
   };
 
   const renderSidebarContent = (onNavigate?: () => void) => (
-    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--rail-bg)", color: "var(--rail-fg)" }}>
-      {/* Brand header */}
+    <div className="kac-rail flex h-full flex-col">
+      {/* Brand header — transparent crest emblem */}
       <div
-        className="flex items-center gap-2.5 px-3.5 py-2.5 border-b shrink-0"
-        style={{ borderColor: "var(--rail-border)" }}
+        className="flex items-center gap-2.5 px-3.5 py-3 border-b shrink-0"
+        style={{
+          borderColor: "var(--rail-border)",
+          background:
+            "radial-gradient(ellipse 85% 95% at 14% 0%, rgba(240, 190, 40, 0.12), transparent 72%)",
+        }}
       >
         <Link
           href="/"
           onClick={onNavigate}
-          className="flex items-center gap-2.5 min-w-0 flex-1"
+          className="flex items-center gap-2.5 min-w-0 flex-1 group"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/images/logo_zoom.jpg"
+            src="/images/logo-emblem.png"
             alt={SHOP_INFO.name}
-            className="h-8 w-11 rounded-[2px] object-cover border shrink-0"
-            style={{ borderColor: "var(--rail-border)" }}
+            className="h-8 w-auto max-w-[52px] object-contain shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] transition-transform duration-200 group-hover:scale-[1.03]"
           />
           <div className="min-w-0">
-            <div className="text-[13px] font-bold tracking-tight leading-tight truncate text-[#F5F4F0]">
+            <div className="text-[13.5px] font-bold tracking-[-0.015em] leading-tight truncate text-[#F7F6F2]">
               Kings Auto
             </div>
-            <div className="text-[10.5px] leading-tight truncate" style={{ color: "var(--gold-fill)" }}>
+            <div className="text-[10.5px] leading-tight truncate mt-0.5 font-medium" style={{ color: "var(--gold-fill)" }}>
               {SHOP_INFO.banglaName}
             </div>
           </div>
@@ -176,7 +179,7 @@ export function AppShell({
             type="button"
             onClick={onNavigate}
             aria-label="Close navigation menu"
-            className="lg:hidden p-1.5 rounded-[2px] hover:bg-[#24272d] cursor-pointer text-[#F4F3EF]"
+            className="lg:hidden p-1.5 rounded-lg hover:bg-white/10 cursor-pointer text-[#F4F3EF]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -184,16 +187,16 @@ export function AppShell({
       </div>
 
       {/* Navigation groups — fits all 16 workshop links cleanly inside 768px counter viewport */}
-      <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-2 py-2 space-y-2">
+      <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-2.5">
         {NAV_GROUPS.map((group) => (
           <div key={group.title}>
             <div
-              className="px-2 pb-0.5 text-[9.5px] font-bold uppercase tracking-[0.12em]"
+              className="px-2.5 pb-1 text-[9.5px] font-bold uppercase tracking-[0.13em]"
               style={{ color: "var(--rail-muted)" }}
             >
               {group.title}
             </div>
-            <ul className="space-y-px">
+            <ul className="space-y-0.5">
               {group.items.map((item) => {
                 const active = isActive(item);
                 return (
@@ -202,14 +205,10 @@ export function AppShell({
                       href={item.href}
                       onClick={onNavigate}
                       aria-current={active ? "page" : undefined}
-                      className="flex items-center gap-2 rounded-[2px] px-2 py-[5px] text-[12.5px] leading-tight font-medium transition-colors"
-                      style={{
-                        backgroundColor: active ? "var(--gold-fill)" : "transparent",
-                        color: active ? "var(--gold-ink)" : "var(--rail-fg)",
-                        fontWeight: active ? 700 : 500,
-                      }}
+                      data-active={active ? "true" : undefined}
+                      className="kac-rail-link"
                     >
-                      <span className="shrink-0 opacity-90">{item.icon}</span>
+                      <span className="shrink-0 opacity-95">{item.icon}</span>
                       <span className="truncate">{item.label}</span>
                     </Link>
                   </li>
@@ -222,28 +221,25 @@ export function AppShell({
 
       {/* Compact single-strip Account & Sign Out footer */}
       <div
-        className="px-2.5 py-2 border-t flex items-center justify-between gap-1 shrink-0"
+        className="px-2.5 py-2.5 border-t flex items-center justify-between gap-1.5 shrink-0"
         style={{ borderColor: "var(--rail-border)", backgroundColor: "var(--rail-surface)" }}
       >
         <Link
           href="/account"
           onClick={onNavigate}
           aria-current={pathname === "/account" ? "page" : undefined}
-          className="flex items-center gap-2 rounded-[2px] px-2 py-1.5 text-xs font-medium transition-colors min-w-0 flex-1"
-          style={{
-            backgroundColor: pathname === "/account" ? "var(--gold-fill)" : "transparent",
-            color: pathname === "/account" ? "var(--gold-ink)" : "var(--rail-fg)",
-          }}
+          data-active={pathname === "/account" ? "true" : undefined}
+          className="kac-rail-link min-w-0 flex-1 py-1.5"
         >
           <KeyRound className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate font-semibold">@{user.username}</span>
+          <span className="truncate font-semibold text-xs">@{user.username}</span>
         </Link>
 
         <form action={logoutAction}>
           <button
             type="submit"
             title="Sign out"
-            className="flex items-center gap-1 rounded-[2px] px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer hover:bg-[#24272d]"
+            className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer hover:bg-white/10 hover:text-white"
             style={{ color: "var(--rail-muted)" }}
           >
             <LogOut className="h-3.5 w-3.5 shrink-0" />
@@ -258,7 +254,7 @@ export function AppShell({
     <div className="min-h-screen flex items-stretch">
       {/* Desktop Obsidian Rail — full document height, inner menu sticky at viewport */}
       <aside
-        className="no-print hidden lg:block w-56 shrink-0 border-r"
+        className="no-print hidden lg:block w-60 shrink-0 border-r"
         style={{ backgroundColor: "var(--rail-bg)", borderColor: "var(--rail-border)" }}
       >
         <div className="sticky top-0 h-screen">{renderSidebarContent()}</div>
@@ -268,7 +264,7 @@ export function AppShell({
       {mobileOpen ? (
         <div className="no-print fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/60"
+            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
@@ -280,14 +276,8 @@ export function AppShell({
 
       {/* Main workspace column */}
       <div className="flex-1 min-w-0 flex flex-col min-h-screen">
-        {/* Top utility bar */}
-        <header
-          className="no-print sticky top-0 z-30 h-14 border-b flex items-center gap-3 px-4 lg:px-6"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
+        {/* Frosted sticky utility command bar */}
+        <header className="no-print kac-topbar sticky top-0 z-30 h-15 border-b flex items-center gap-3 px-4 lg:px-7">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -299,20 +289,28 @@ export function AppShell({
 
           <CommandSearch />
 
-          <div className="hidden md:flex items-center gap-1.5 ml-auto">
+          <div className="hidden md:flex items-center gap-2 ml-auto">
             <Link href="/sales/new" className="kac-btn kac-btn-primary kac-btn-sm">
               <Plus className="h-3.5 w-3.5" />
               New Sale
             </Link>
-            <Link href="/job-cards/new" className="kac-btn kac-btn-secondary kac-btn-sm">
-              Job Card
-            </Link>
-            <Link href="/estimates/new" className="kac-btn kac-btn-secondary kac-btn-sm">
-              Estimate
-            </Link>
-            <Link href="/expenses/new" className="kac-btn kac-btn-secondary kac-btn-sm">
-              Expense
-            </Link>
+            <div
+              className="flex items-center gap-1 p-1 rounded-[9px] border"
+              style={{
+                backgroundColor: "var(--bg-subtle)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <Link href="/job-cards/new" className="kac-btn kac-btn-ghost kac-btn-sm py-1.5 px-2.5 text-xs">
+                Job Card
+              </Link>
+              <Link href="/estimates/new" className="kac-btn kac-btn-ghost kac-btn-sm py-1.5 px-2.5 text-xs">
+                Estimate
+              </Link>
+              <Link href="/expenses/new" className="kac-btn kac-btn-ghost kac-btn-sm py-1.5 px-2.5 text-xs">
+                Expense
+              </Link>
+            </div>
           </div>
 
           <button
@@ -320,14 +318,14 @@ export function AppShell({
             onClick={toggleTheme}
             aria-label={theme === "dark" ? "Switch to light workspace" : "Switch to dark night-shift mode"}
             title={theme === "dark" ? "Light workspace" : "Dark night-shift mode"}
-            className="kac-btn kac-btn-secondary kac-btn-sm p-2 ml-auto md:ml-1"
+            className="kac-btn kac-btn-secondary kac-btn-sm h-9 w-9 p-0 ml-auto md:ml-1"
           >
             {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
         </header>
 
         {/* Page canvas */}
-        <main className="flex-1 px-4 py-5 lg:px-7 lg:py-6 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 px-4 py-5 lg:px-7 lg:py-7 max-w-[1440px] w-full mx-auto">
           {children}
         </main>
 
@@ -343,9 +341,15 @@ export function AppShell({
           <Link href="/" className="flex items-center gap-2 font-semibold" style={{ color: "var(--fg-primary)" }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/images/logo_zoom.jpg"
+              src="/images/logo-emblem-light.png"
               alt={SHOP_INFO.name}
-              className="h-5 w-7 rounded-sm object-cover"
+              className="kac-emblem-img-light h-5 w-auto object-contain"
+            />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/images/logo-emblem.png"
+              alt={SHOP_INFO.name}
+              className="kac-emblem-img-dark h-5 w-auto object-contain"
             />
             <span>{SHOP_INFO.name}</span>
           </Link>

@@ -7,26 +7,30 @@ import {
   X,
   Receipt,
   ClipboardList,
+  FileText,
+  HandCoins,
+  Banknote,
+  ArrowLeftRight,
   Users,
   Wrench,
   Package,
   ArrowRight,
   FileSpreadsheet,
   Wallet,
-} from "lucide-react";
+} from "@/components/ui/icons";
 import type { GlobalSearchResult } from "@/server/reports";
 import { formatTaka } from "@/lib/money";
 import { formatDateDisplay } from "@/lib/dates";
 
 const QUICK_ROUTES = [
-  { label: "New Sale Memo", href: "/sales/new", hint: "Counter POS" },
-  { label: "New Job Card", href: "/job-cards/new", hint: "Workshop" },
-  { label: "New Estimate / Quotation", href: "/estimates/new", hint: "A4 Print" },
-  { label: "Add Expenses", href: "/expenses/new", hint: "Money" },
-  { label: "Collect Customer Dues", href: "/dues", hint: "Money" },
-  { label: "Pay Staff Salary", href: "/salary/pay", hint: "Payroll" },
-  { label: "Stock Buy / Sell", href: "/stock/move", hint: "Inventory" },
-  { label: "Monthly Profit Statement", href: "/reports/monthly", hint: "Reports" },
+  { label: "New Sale Memo", href: "/sales/new", hint: "Counter POS", icon: <Receipt className="h-4 w-4" /> },
+  { label: "New Job Card", href: "/job-cards/new", hint: "Workshop", icon: <ClipboardList className="h-4 w-4" /> },
+  { label: "New Estimate / Quotation", href: "/estimates/new", hint: "A4 Print", icon: <FileText className="h-4 w-4" /> },
+  { label: "Add Expenses", href: "/expenses/new", hint: "Money", icon: <Wallet className="h-4 w-4" /> },
+  { label: "Collect Customer Dues", href: "/dues", hint: "Money", icon: <HandCoins className="h-4 w-4" /> },
+  { label: "Pay Staff Salary", href: "/salary/pay", hint: "Payroll", icon: <Banknote className="h-4 w-4" /> },
+  { label: "Stock Buy / Sell", href: "/stock/move", hint: "Inventory", icon: <ArrowLeftRight className="h-4 w-4" /> },
+  { label: "Monthly Profit Statement", href: "/reports/monthly", hint: "Reports", icon: <FileSpreadsheet className="h-4 w-4" /> },
 ];
 
 export function CommandSearch() {
@@ -106,17 +110,17 @@ export function CommandSearch() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex items-center gap-2 rounded-md border px-2.5 h-9 text-sm transition-colors cursor-pointer min-w-0 flex-1 max-w-xs"
+        className="flex items-center gap-2.5 rounded-[9px] border px-3 h-9 text-sm transition-all cursor-pointer min-w-0 flex-1 max-w-sm hover:border-[var(--fg-muted)]"
         style={{
-          backgroundColor: "var(--bg-canvas)",
-          borderColor: "var(--border-strong)",
+          backgroundColor: "var(--bg-subtle)",
+          borderColor: "var(--border-subtle)",
           color: "var(--fg-muted)",
         }}
       >
         <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="truncate text-left flex-1">Search memos, reg, staff...</span>
+        <span className="truncate text-left flex-1 text-[13px]">Search memos, reg, staff...</span>
         <kbd
-          className="hidden sm:inline-block rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium"
+          className="hidden sm:inline-block rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold"
           style={{
             borderColor: "var(--border-strong)",
             backgroundColor: "var(--bg-surface)",
@@ -180,16 +184,28 @@ export function CommandSearch() {
               >
                 Quick Jump
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 {QUICK_ROUTES.map((item) => (
                   <button
                     key={item.href}
                     type="button"
                     onClick={() => navigate(item.href)}
-                    className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors cursor-pointer hover:bg-[var(--bg-subtle)]"
+                    className="flex items-center justify-between gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-left text-sm transition-colors cursor-pointer hover:bg-[var(--bg-subtle)] hover:border-[var(--border-subtle)]"
                   >
-                    <span className="font-medium">{item.label}</span>
-                    <span className="text-xs" style={{ color: "var(--fg-muted)" }}>
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border"
+                        style={{
+                          backgroundColor: "var(--bg-subtle)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--gold-text)",
+                        }}
+                      >
+                        {item.icon}
+                      </span>
+                      <span className="font-medium truncate">{item.label}</span>
+                    </span>
+                    <span className="text-[11px] font-medium shrink-0" style={{ color: "var(--fg-muted)" }}>
                       {item.hint}
                     </span>
                   </button>

@@ -2,7 +2,7 @@
 
 import React, { useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
-import { Plus, Printer, RotateCcw, Trash2 } from "lucide-react";
+import { Plus, Printer, RotateCcw, Trash2 } from "@/components/ui/icons";
 import { formatTaka, toDecimal } from "@/lib/money";
 import { PrintLetterhead } from "@/components/ui/print-letterhead";
 

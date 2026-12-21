@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { Plus, Search } from "lucide-react";
+import { Plus, Search } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { listCars } from "@/server/catalog";

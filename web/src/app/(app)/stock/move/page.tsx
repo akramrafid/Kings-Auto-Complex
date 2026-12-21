@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { Boxes, Plus } from "lucide-react";
+import { Boxes, Plus } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { listItems } from "@/server/catalog";

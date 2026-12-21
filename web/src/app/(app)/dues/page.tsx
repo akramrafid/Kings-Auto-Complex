@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { Search } from "lucide-react";
+import { Search } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { formatTaka } from "@/lib/money";
@@ -29,10 +29,20 @@ export default async function DuesPage({
         title="Customer Dues"
         subtitle="Track unpaid and partially paid memos. Every partial collection is dated individually for accurate statements."
         actions={
-          <div className="flex items-center gap-1.5">
+          <div className="kac-tablist">
             <Link
               href={query ? `/dues?q=${encodeURIComponent(query)}` : "/dues"}
-              className={`kac-btn kac-btn-sm ${!pendingOnly ? "kac-btn-dark" : "kac-btn-secondary"}`}
+              aria-current={!pendingOnly ? "page" : undefined}
+              className="kac-tab"
+              style={
+                !pendingOnly
+                  ? {
+                      backgroundColor: "var(--bg-surface)",
+                      color: "var(--fg-primary)",
+                      boxShadow: "0 1px 3px rgba(17, 18, 20, 0.08)",
+                    }
+                  : undefined
+              }
             >
               Outstanding
             </Link>
@@ -42,7 +52,17 @@ export default async function DuesPage({
                   ? `/dues?filter=pending&q=${encodeURIComponent(query)}`
                   : "/dues?filter=pending"
               }
-              className={`kac-btn kac-btn-sm ${pendingOnly ? "kac-btn-dark" : "kac-btn-secondary"}`}
+              aria-current={pendingOnly ? "page" : undefined}
+              className="kac-tab"
+              style={
+                pendingOnly
+                  ? {
+                      backgroundColor: "var(--bg-surface)",
+                      color: "var(--fg-primary)",
+                      boxShadow: "0 1px 3px rgba(17, 18, 20, 0.08)",
+                    }
+                  : undefined
+              }
             >
               Pending Only
             </Link>

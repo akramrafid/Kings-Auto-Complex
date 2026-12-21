@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Hanken_Grotesk, JetBrains_Mono, Noto_Sans_Bengali } from "next/font/google";
-import { ToastProvider } from "@/components/ui/toast";
+import { ToastProvider } from "@/components/ui/toast-provider";
 import "./globals.css";
 
 const hankenGrotesk = Hanken_Grotesk({

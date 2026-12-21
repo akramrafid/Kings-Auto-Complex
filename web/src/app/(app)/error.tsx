@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { AlertCircle, RotateCcw } from "lucide-react";
+import { AlertCircle, RotateCcw } from "@/components/ui/icons";
 
 export default function AppError({
   error,

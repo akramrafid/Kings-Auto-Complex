@@ -3,7 +3,7 @@
 import { useSave } from "@/lib/form-guards";
 import React, { useEffect, useState } from "react";
 import Decimal from "decimal.js";
-import { Banknote } from "lucide-react";
+import { Banknote } from "@/components/ui/icons";
 import { formatTaka, toDecimal } from "@/lib/money";
 import { createSalaryAction, updateSalaryAction } from "@/app/actions/salary";
 import type { SalaryPeriodSummary } from "@/server/salary";

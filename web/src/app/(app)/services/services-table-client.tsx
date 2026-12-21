@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil, Trash2 } from "@/components/ui/icons";
 import type { ServiceRecord } from "@/server/catalog";
 import { deleteServiceAction, toggleServiceArchiveAction } from "@/app/actions/catalog";
 import { formatTaka } from "@/lib/money";

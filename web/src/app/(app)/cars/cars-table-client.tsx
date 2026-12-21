@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "@/components/ui/icons";
 import type { CarRecord } from "@/server/catalog";
 import { deleteCarAction } from "@/app/actions/catalog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";

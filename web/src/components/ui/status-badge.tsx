@@ -1,4 +1,14 @@
 import React from "react";
+import {
+  AlertCircle,
+  Banknote,
+  Bolt,
+  CheckCircle2,
+  ClockCircle,
+  CreditCard,
+  Info,
+  MinusCircle,
+} from "@/components/ui/icons";
 
 type BadgeVariant =
   | "cash"
@@ -11,60 +21,74 @@ type BadgeVariant =
   | "archived"
   | "neutral";
 
-const STYLES: Record<BadgeVariant, { bg: string; fg: string; bd: string; label: string }> = {
+interface BadgeSpec {
+  label: string;
+  jewelBg: string;
+  jewelBorder?: string;
+  tone?: "danger" | "muted";
+  icon: React.ReactNode;
+}
+
+const ICON_CLS = "h-3 w-3";
+
+const SPECS: Record<BadgeVariant, BadgeSpec> = {
   cash: {
-    bg: "var(--status-cash-bg)",
-    fg: "var(--status-cash-fg)",
-    bd: "var(--status-cash-bd)",
     label: "Cash",
+    jewelBg: "linear-gradient(180deg, #169458 0%, #0d6e40 100%)",
+    icon: <Banknote className={ICON_CLS} />,
   },
   bkash: {
-    bg: "var(--status-bkash-bg)",
-    fg: "var(--status-bkash-fg)",
-    bd: "var(--status-bkash-bd)",
     label: "bKash",
+    jewelBg: "#ffffff",
+    jewelBorder: "rgba(226, 19, 110, 0.28)",
+    icon: (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src="/images/bkash-logo.png"
+        alt=""
+        width={14}
+        height={14}
+        className="h-3.5 w-3.5 object-contain"
+      />
+    ),
   },
   nagad: {
-    bg: "var(--status-nagad-bg)",
-    fg: "var(--status-nagad-fg)",
-    bd: "var(--status-nagad-bd)",
     label: "Nagad",
+    jewelBg: "linear-gradient(180deg, #f26522 0%, #cc4406 100%)",
+    icon: <Bolt className={ICON_CLS} />,
   },
   card: {
-    bg: "var(--status-card-bg)",
-    fg: "var(--status-card-fg)",
-    bd: "var(--status-card-bd)",
     label: "Card",
+    jewelBg: "linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)",
+    icon: <CreditCard className={ICON_CLS} />,
   },
   unpaid: {
-    bg: "var(--status-unpaid-bg)",
-    fg: "var(--status-unpaid-fg)",
-    bd: "var(--status-unpaid-bd)",
     label: "Unpaid",
+    jewelBg: "linear-gradient(180deg, #dc2626 0%, #b41818 100%)",
+    tone: "danger",
+    icon: <AlertCircle className={ICON_CLS} />,
   },
   paid: {
-    bg: "var(--status-cash-bg)",
-    fg: "var(--status-cash-fg)",
-    bd: "var(--status-cash-bd)",
     label: "Paid",
+    jewelBg: "linear-gradient(180deg, #169458 0%, #0d6e40 100%)",
+    icon: <CheckCircle2 className={ICON_CLS} />,
   },
   remaining: {
-    bg: "var(--status-nagad-bg)",
-    fg: "var(--status-nagad-fg)",
-    bd: "var(--status-nagad-bd)",
     label: "Remaining",
+    jewelBg: "linear-gradient(180deg, #d97706 0%, #b45309 100%)",
+    icon: <ClockCircle className={ICON_CLS} />,
   },
   archived: {
-    bg: "var(--bg-subtle)",
-    fg: "var(--fg-muted)",
-    bd: "var(--border-strong)",
     label: "Inactive",
+    jewelBg: "linear-gradient(180deg, #646973 0%, #484d56 100%)",
+    tone: "muted",
+    icon: <MinusCircle className={ICON_CLS} />,
   },
   neutral: {
-    bg: "var(--bg-subtle)",
-    fg: "var(--fg-secondary)",
-    bd: "var(--border-subtle)",
     label: "Info",
+    jewelBg: "linear-gradient(180deg, #525760 0%, #3a3e46 100%)",
+    tone: "muted",
+    icon: <Info className={ICON_CLS} />,
   },
 };
 
@@ -75,23 +99,22 @@ export function StatusBadge({
   status: string;
   label?: string;
 }) {
-  const key = (status.toLowerCase() in STYLES ? status.toLowerCase() : "neutral") as BadgeVariant;
-  const token = STYLES[key];
+  const key = (status.toLowerCase() in SPECS ? status.toLowerCase() : "neutral") as BadgeVariant;
+  const spec = SPECS[key];
+
   return (
-    <span
-      className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold border whitespace-nowrap"
-      style={{
-        backgroundColor: token.bg,
-        color: token.fg,
-        borderColor: token.bd,
-      }}
-    >
+    <span className="kac-badge" data-tone={spec.tone}>
       <span
-        className="h-1.5 w-1.5 rounded-full shrink-0"
-        style={{ backgroundColor: token.fg }}
+        className="kac-badge-jewel"
+        style={{
+          background: spec.jewelBg,
+          border: spec.jewelBorder ? `1px solid ${spec.jewelBorder}` : undefined,
+        }}
         aria-hidden="true"
-      />
-      {label ?? token.label}
+      >
+        {spec.icon}
+      </span>
+      <span>{label ?? spec.label}</span>
     </span>
   );
 }

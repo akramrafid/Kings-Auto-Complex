@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { ArrowLeftRight, Package, Search } from "lucide-react";
+import { ArrowLeftRight, Package, Search } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { listStocks } from "@/server/stock";

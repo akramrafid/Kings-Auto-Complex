@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { ListOrdered } from "lucide-react";
+import { ListOrdered } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import { todayInDhaka } from "@/lib/dates";
 import { PageHeader } from "@/components/ui/page-header";

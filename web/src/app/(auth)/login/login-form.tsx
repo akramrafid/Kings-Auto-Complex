@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useActionState, useState } from "react";
-import { AlertCircle, Eye, EyeOff } from "lucide-react";
+import { AlertCircle, Eye, EyeOff } from "@/components/ui/icons";
 import { loginAction, type LoginActionState } from "@/app/actions/auth";
 
 const INITIAL_STATE: LoginActionState = { error: null };
@@ -92,9 +92,9 @@ export function LoginForm({
             style={{ color: "var(--fg-muted)" }}
           >
             {showPassword ? (
-              <Eye className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+              <Eye className="h-4 w-4" aria-hidden="true" />
             ) : (
-              <EyeOff className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+              <EyeOff className="h-4 w-4" aria-hidden="true" />
             )}
           </button>
         </div>

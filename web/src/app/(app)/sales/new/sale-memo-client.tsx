@@ -4,7 +4,7 @@ import { useSave, useUnsavedWarning } from "@/lib/form-guards";
 import { normalizeMobile } from "@/lib/mobile";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
-import { Plus, Trash2, Check, Sparkles, Keyboard } from "lucide-react";
+import { Plus, Trash2, Check, UserCheck, Keyboard } from "@/components/ui/icons";
 import { CAR_COLORS, PAYMENT_STATUSES, type PaymentStatus } from "@/lib/constants";
 import { formatTaka, percentOf, toDecimal } from "@/lib/money";
 import { createSaleMemoAction } from "@/app/actions/sales";
@@ -317,14 +317,14 @@ export function SaleMemoClient({
               Next Memo Number
             </span>
             <div
-              className="h-9 px-3 rounded-md border flex items-center gap-2 font-mono text-sm font-bold"
+              className="h-9 px-3 rounded-[7px] border flex items-center gap-2 font-mono text-sm font-bold"
               style={{
-                backgroundColor: "var(--bg-subtle)",
-                borderColor: "var(--border-strong)",
+                backgroundColor: "var(--gold-soft)",
+                borderColor: "var(--border-subtle)",
               }}
             >
-              <span>#{nextMemoId}</span>
-              <span className="text-[11px] font-sans font-normal" style={{ color: "var(--fg-muted)" }}>
+              <span style={{ color: "var(--gold-text)" }}>#{nextMemoId}</span>
+              <span className="text-[11px] font-sans font-medium" style={{ color: "var(--fg-secondary)" }}>
                 Auto-locked on save
               </span>
             </div>
@@ -682,7 +682,7 @@ export function SaleMemoClient({
                         <td colSpan={7} className="py-1.5 px-4" style={{ backgroundColor: "var(--gold-soft)" }}>
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: "var(--gold-text)" }}>
-                              <Sparkles className="h-3.5 w-3.5" />
+                              <UserCheck className="h-3.5 w-3.5" />
                               Returning customer matched: <strong>{row.returningHint.carName}</strong>
                               {row.returningHint.color ? ` (${row.returningHint.color})` : ""}
                               {row.returningHint.carReg ? ` · Reg ${row.returningHint.carReg}` : ""}
@@ -724,7 +724,8 @@ export function SaleMemoClient({
         <div
           className="px-5 py-4 flex flex-wrap items-center justify-between gap-4 border-t"
           style={{
-            backgroundColor: "var(--rail-bg)",
+            background:
+              "radial-gradient(ellipse 42% 110% at 96% 50%, rgba(240, 190, 40, 0.14), transparent 72%), linear-gradient(155deg, #16181c 0%, #0e0f12 65%, #12110e 100%)",
             color: "var(--rail-fg)",
             borderColor: "var(--rail-border)",
           }}

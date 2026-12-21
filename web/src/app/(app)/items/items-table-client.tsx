@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "@/components/ui/icons";
 import type { ItemRecord } from "@/server/catalog";
 import { deleteItemAction } from "@/app/actions/catalog";
 import { formatTaka } from "@/lib/money";

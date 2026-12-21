@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "@/components/ui/icons";
 import type { ExpenseRecord } from "@/server/expenses";
 import { deleteExpenseAction } from "@/app/actions/expenses";
 import { formatDateDisplay } from "@/lib/dates";

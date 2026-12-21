@@ -3,7 +3,7 @@
 import { useSave } from "@/lib/form-guards";
 import React, { useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
-import { Plus, Trash2, Save, Printer } from "lucide-react";
+import { Plus, Trash2, Save, Printer } from "@/components/ui/icons";
 import { formatTaka, toDecimal } from "@/lib/money";
 import { createJobcardAction } from "@/app/actions/jobcards";
 import { PrintLetterhead } from "@/components/ui/print-letterhead";

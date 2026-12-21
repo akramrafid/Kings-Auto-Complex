@@ -5,6 +5,7 @@ import { SHOP_INFO } from "@/lib/constants";
 import { getDb } from "@/lib/db";
 import { LoginForm } from "./login-form";
 import { LoginLogo3D } from "./login-logo-3d";
+import { LoginSplash } from "./login-splash";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,8 @@ export default async function LoginPage({
 
   return (
     <main className="relative min-h-screen w-full flex items-center justify-center p-4 sm:p-6 lg:p-10 overflow-hidden bg-[#0B0B0D]">
+      {/* Luxury 3D metallic crest splash intro before revealing the login screen */}
+      <LoginSplash />
       {/* Layer 0: Base full-bleed dark workshop fill for far-left & mobile edges */}
       <div className="pointer-events-none select-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         {/* eslint-disable-next-line @next/next/no-img-element */}

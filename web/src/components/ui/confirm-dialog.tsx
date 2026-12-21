@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
-import { AlertTriangle, X } from "lucide-react";
+import { AlertTriangle, X } from "@/components/ui/icons";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -52,11 +52,11 @@ export function ConfirmDialog({
       aria-labelledby="kac-confirm-title"
       aria-describedby="kac-confirm-desc"
     >
-      <div className="p-5">
+      <div className="p-6">
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
+          <div className="flex items-start gap-3.5">
             <div
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
               style={{
                 backgroundColor: variant === "danger" ? "var(--danger-soft)" : "var(--gold-soft)",
                 color: variant === "danger" ? "var(--danger-fg)" : "var(--gold-text)",

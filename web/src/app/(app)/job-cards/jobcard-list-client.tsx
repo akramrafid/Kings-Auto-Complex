@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, Trash2 } from "lucide-react";
+import { Eye, Trash2 } from "@/components/ui/icons";
 import type { JobcardSummary } from "@/server/jobcards";
 import { deleteJobcardAction } from "@/app/actions/jobcards";
 import { formatDateDisplay } from "@/lib/dates";

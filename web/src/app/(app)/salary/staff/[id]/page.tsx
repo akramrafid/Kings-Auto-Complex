@@ -1,7 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Plus } from "lucide-react";
+import { ArrowLeft, Plus } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import {
   defaultSalaryPeriod,

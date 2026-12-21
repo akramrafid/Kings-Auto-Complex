@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Save } from "lucide-react";
+import { Save } from "@/components/ui/icons";
 import { updateExpenseAction } from "@/app/actions/expenses";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";

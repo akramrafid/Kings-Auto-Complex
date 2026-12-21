@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { Calendar, Printer } from "lucide-react";
+import { Calendar, Printer } from "@/components/ui/icons";
 import { resolveDatePreset, type DatePreset } from "@/lib/dates";
 import { saveReportRangeAction } from "@/app/actions/reports";
 
