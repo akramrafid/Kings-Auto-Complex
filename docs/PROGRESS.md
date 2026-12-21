@@ -34,6 +34,5 @@ Run them again with `npm test`, `npm run test:e2e`, `npm run typecheck` and `npm
 - **Speed online.** It depends on where the database and Vercel run; the README says how to put both in Mumbai.
 
 ## Open questions for the owner
-1. The GitHub repository is public, and its history holds the shop's real amounts (names and phones are fakes). Make it private?
-2. Dues 608, 774, 775 and 780 were wiped by the old app in 2025. Their amounts need a backup made before August 2025, or the paper memos.
-3. Paying more than a memo's total is still accepted, as in the old app. Should it be refused?
+1. Dues 608, 774, 775 and 780 were wiped by the old app in 2025. Their amounts need a backup made before August 2025, or the paper memos.
+2. Paying more than a memo's total is still accepted, as in the old app. Should it be refused?

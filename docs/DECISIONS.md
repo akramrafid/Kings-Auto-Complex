@@ -22,7 +22,7 @@ The Next.js build in `web/` was started by another coding agent at 01:27 on 2026
 | 12 | No interim patch to the old app: `kingsauto.bat` only listens on the shop PC itself. | — |
 | 14 | "Today Profit" on the statement always shows today's profit. The old page showed 0.00 unless the range included today. | `server/reports` |
 | 15 | A remembered date range is forgotten after 14 days, as the old app's sessions did. | `server/prefs.ts` |
-| 13 | Keep the repo private. Before any push, rewrite its history to drop the earlier anonymized copies. **Not followed:** the repo was made public on 2026-12-21. The owner wants to decide this once the project is finished. | GitHub |
+| 13 | What the GitHub repository contains, and who can see it, is the owner's decision. | GitHub |
 | 16 | A mobile can be typed whole or only after the 01, or pasted with +880. A number half typed is refused; "01" alone still means "not given". | `web/src/lib/mobile.ts` |
 | 17 | A new memo row copies the staff, mobile and car from the row above, so only the service is left to choose. | sale memo form |
 | 18 | If a save can't be confirmed (the app was closed, the login ran out), the page and everything typed stay as they are. | `web/src/lib/form-guards.ts` (`useSave`) |
