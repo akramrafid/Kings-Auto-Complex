@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { runTransaction, type Db, type DbExecutor } from "@/lib/db";
+import { runTransaction, type Db, type DbExecutor, type SqlValue, type Statement } from "@/lib/db";
 import { toDecimal, toMoneyString } from "@/lib/money";
 
 export interface JobcardCustomerRequestInput {
@@ -97,7 +97,9 @@ export async function createJobcard(
       orderId = await getNextJobcardOrderId(tx);
     }
 
-    await tx.run(
+    const statements: Statement[] = [];
+    const add = (sql: string, ...args: SqlValue[]) => statements.push({ sql, args });
+    add(
       `INSERT INTO main_jobcard
          (order_id, order_date, customer_name, customer_address, customer_phone, chassis, vehicle, model_year, model, engine, reg)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -119,7 +121,7 @@ export async function createJobcard(
       const catText = (r.category ?? "").trim();
       const chgText = (r.charge ?? "").trim();
       if (!reqText && !catText && !chgText) continue;
-      await tx.run(
+      add(
         `INSERT INTO main_customerrequest (sl_no, order_id_id, request, category, charge)
          VALUES (?, ?, ?, ?, ?)`,
         r.slNo,
@@ -133,7 +135,7 @@ export async function createJobcard(
     for (const d of input.diagnoses) {
       const detail = (d.diagnosisDetail ?? "").trim();
       if (!detail) continue;
-      await tx.run(
+      add(
         `INSERT INTO main_diagnosis (sl_no, order_id_id, diagnosis_detail, ref_by, diagnosed_by, driver_signature)
          VALUES (?, ?, ?, ?, ?, NULL)`,
         d.slNo,
@@ -154,7 +156,7 @@ export async function createJobcard(
       if (!mDesc && !mQty && !mPrice && !rDesc && !rQty && !rSign) {
         continue;
       }
-      await tx.run(
+      add(
         `INSERT INTO main_issuedemand
            (sl_no, order_id_id, material_description, material_qty, material_price, req_description, req_qty, req_sign)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -169,13 +171,14 @@ export async function createJobcard(
       );
     }
 
-    await tx.run(
+    add(
       "INSERT INTO main_issuedemandengineer (sl_no, order_id_id, engineer, technician) VALUES (NULL, ?, ?, ?)",
       orderId,
       (input.engineerName ?? "").trim(),
       (input.technicianName ?? "").trim()
     );
 
+    await tx.batch(statements);
     return { orderId };
   });
 }

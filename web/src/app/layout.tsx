@@ -25,6 +25,7 @@ const notoSansBengali = Noto_Sans_Bengali({
 });
 
 export const metadata: Metadata = {
+  robots: { index: false, follow: false },
   title: {
     default: "Kings Auto Complex — Workshop Operations",
     template: "%s | Kings Auto Complex",

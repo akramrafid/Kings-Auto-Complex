@@ -172,62 +172,54 @@ export async function createSaleMemo(
 
   return runTransaction(db, async (tx) => {
     const memoId = await getNextMemoId(tx);
-    const saleIds: number[] = [];
-    const dueIds: number[] = [];
-    let grandPaid = new Decimal(0);
-    let grandDue = new Decimal(0);
+    const amounts = input.rows.map(computeSaleRowAmounts);
 
-    for (const row of input.rows) {
-      const calc = computeSaleRowAmounts(row);
-
-      const saleInfo = await tx.run(
-        `INSERT INTO main_sale
-           (memo_id, sale_date, customer_name, car_name, color, car_reg, service_id, qty, stuff_id, sale_total, payment_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-        memoId,
-        input.saleDate,
-        row.customerMobile.trim(),
-        row.carName.trim(),
-        row.color.trim(),
-        row.carReg.trim(),
-        row.serviceId,
-        row.staffId,
-        toMoneyNumber(calc.amountPaid),
-        row.paymentStatus
-      );
-      const saleId = saleInfo.lastInsertRowid;
-      saleIds.push(saleId);
-
-      await tx.run(
-        `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount)
-         VALUES (?, ?, ?, ?)`,
-        saleId,
-        toMoneyString(calc.grossTotal),
-        toMoneyString(calc.discountPercent),
-        toMoneyString(calc.discountAmount)
-      );
-
-      grandPaid = grandPaid.plus(calc.amountPaid);
-
-      if (calc.dueAmount.greaterThan(0)) {
-        const dueInfo = await tx.run(
-          `INSERT INTO main_dues (due_date, due_received_date, memo_id_id, due_total, due_received)
-           VALUES (?, NULL, ?, ?, 0)`,
+    const sales = await tx.batch(
+      input.rows.map((row, i) => ({
+        sql: `INSERT INTO main_sale
+                (memo_id, sale_date, customer_name, car_name, color, car_reg, service_id, qty, stuff_id, sale_total, payment_status)
+              VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        args: [
+          memoId,
           input.saleDate,
-          saleId,
-          toMoneyNumber(calc.dueAmount)
-        );
-        dueIds.push(dueInfo.lastInsertRowid);
-        grandDue = grandDue.plus(calc.dueAmount);
-      }
-    }
+          row.customerMobile.trim(),
+          row.carName.trim(),
+          row.color.trim(),
+          row.carReg.trim(),
+          row.serviceId,
+          row.staffId,
+          toMoneyNumber(amounts[i]!.amountPaid),
+          row.paymentStatus,
+        ],
+      }))
+    );
+    const lines = sales.map((sale, i) => ({ saleId: sale.lastInsertRowid, ...amounts[i]! }));
+
+    await tx.batch(
+      lines.map((line) => ({
+        sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount)
+              VALUES (?, ?, ?, ?)`,
+        args: [line.saleId, toMoneyString(line.grossTotal), toMoneyString(line.discountPercent), toMoneyString(line.discountAmount)],
+      }))
+    );
+
+    const owing = lines.filter((line) => line.dueAmount.greaterThan(0));
+    const dues = owing.length
+      ? await tx.batch(
+          owing.map((line) => ({
+            sql: `INSERT INTO main_dues (due_date, due_received_date, memo_id_id, due_total, due_received)
+                  VALUES (?, NULL, ?, ?, 0)`,
+            args: [input.saleDate, line.saleId, toMoneyNumber(line.dueAmount)],
+          }))
+        )
+      : [];
 
     return {
       memoId,
-      saleIds,
-      dueIds,
-      grandPaid: toMoneyString(grandPaid),
-      grandDue: toMoneyString(grandDue),
+      saleIds: lines.map((line) => line.saleId),
+      dueIds: dues.map((due) => due.lastInsertRowid),
+      grandPaid: toMoneyString(addMoney(...lines.map((line) => line.amountPaid))),
+      grandDue: toMoneyString(addMoney(...owing.map((line) => line.dueAmount))),
     };
   });
 }
@@ -447,6 +439,7 @@ export async function listSalesByService(
 
 export async function deleteSale(db: Db, saleId: number): Promise<void> {
   await runTransaction(db, async (tx) => {
+    await tx.run("DELETE FROM app_due_payment WHERE due_id IN (SELECT due_id FROM main_dues WHERE memo_id_id = ?)", saleId);
     await tx.run("DELETE FROM main_dues WHERE memo_id_id = ?", saleId);
     await tx.run("DELETE FROM app_sale_meta WHERE sale_id = ?", saleId);
     await tx.run("DELETE FROM main_sale WHERE sale_id = ?", saleId);

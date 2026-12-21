@@ -2,6 +2,14 @@ import { defineConfig } from "@playwright/test";
 import { LOGIN_STATE } from "./e2e/helpers";
 
 const PORT = 3100; // not 3000, so a running shop app is never touched
+const TURSO_PORT = 3102;
+const DATABASE_PATH = "../data/scratch/e2e.sqlite3";
+const online = process.env.E2E_ONLINE === "1"; // the same journeys over Turso's protocol, as on the website
+
+const prepare = "node e2e/prepare.mjs";
+const start = `npx next start --hostname 127.0.0.1 --port ${PORT}`;
+const url = `http://127.0.0.1:${PORT}/login`;
+const turso = `http://127.0.0.1:${TURSO_PORT}`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -17,11 +25,12 @@ export default defineConfig({
     trace: "retain-on-failure",
     actionTimeout: 5_000,
   },
-  webServer: {
-    command: `node e2e/prepare.mjs && npx next start --hostname 127.0.0.1 --port ${PORT}`,
-    url: `http://127.0.0.1:${PORT}/login`,
-    env: { DATABASE_PATH: "../data/scratch/e2e.sqlite3", TURSO_DATABASE_URL: "" },
-  },
+  webServer: online
+    ? [
+        { command: `${prepare} && node tests/turso-stand-in.ts ${DATABASE_PATH} ${TURSO_PORT}`, url: turso, env: { DATABASE_PATH } },
+        { command: start, url, env: { TURSO_DATABASE_URL: turso } },
+      ]
+    : { command: `${prepare} && ${start}`, url, env: { DATABASE_PATH, TURSO_DATABASE_URL: "" } },
   projects: [
     { name: "login", testMatch: "login.spec.ts" },
     // Each file in order, because its tests add to the same totals

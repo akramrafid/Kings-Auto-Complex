@@ -9,6 +9,7 @@ import {
   createSessionRecord,
   getSession,
   hashPassword,
+  loginAttemptKey,
   recordFailedLogin,
   requireActionSession,
   requirePageSession,
@@ -24,7 +25,9 @@ import { proxy } from "@/proxy";
 import { copyOfAnonDb } from "./anon-db";
 
 const jar = vi.hoisted(() => new Map<string, { value: string; options?: Record<string, unknown> }>());
+const visitor = vi.hoisted(() => ({ address: "203.0.113.5" }));
 vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ "x-real-ip": visitor.address }),
   cookies: async () => ({
     get: (name: string) => jar.get(name),
     set: (name: string, value: string, options: Record<string, unknown>) => jar.set(name, { value, options }),
@@ -50,8 +53,7 @@ describe("owner sign-in", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-21T04:00:00Z") });
     const copy = await copyOfAnonDb();
     ({ db, close } = copy);
-    vi.stubEnv("DATABASE_PATH", copy.file);
-    vi.stubEnv("TURSO_DATABASE_URL", "");
+    for (const [name, value] of Object.entries(copy.env)) vi.stubEnv(name, value);
     vi.stubEnv("VERCEL", "");
     vi.stubEnv("COOKIE_SECURE", "");
     const inserted = await db.run(
@@ -102,16 +104,37 @@ describe("owner sign-in", () => {
     expect(await authenticateCredentials(db, "owner", "new-password")).not.toBeNull();
   });
 
-  it("locks a username for 15 minutes after 8 wrong passwords, and everyone after 40", async () => {
+  it("locks a username for 15 minutes after 8 wrong passwords, and everyone after 200", async () => {
     for (let i = 0; i < 8; i++) await recordFailedLogin(db, "guessed");
     expect(await checkLoginRateLimit(db, "guessed")).toEqual({ allowed: false, retryAfterSeconds: 15 * 60 });
     expect((await checkLoginRateLimit(db, "owner")).allowed).toBe(true);
     await clearLoginRateLimit(db, "guessed");
     expect((await checkLoginRateLimit(db, "guessed")).allowed).toBe(true);
-    for (let i = 0; i < 40; i++) await recordFailedLogin(db, `name-${i}`);
+    await db.batch(
+      Array.from({ length: 200 }, (_, i) => ({
+        sql: "INSERT INTO app_login_attempt (username, attempted_at) VALUES (?, ?)",
+        args: [`name-${i}`, Date.now()],
+      }))
+    );
     expect((await checkLoginRateLimit(db, "owner")).allowed).toBe(false);
     vi.advanceTimersByTime(15 * MINUTE + 1);
     expect((await checkLoginRateLimit(db, "owner")).allowed).toBe(true);
+  });
+
+  it("online, lets a stranger lock out only themselves", async () => {
+    expect(await loginAttemptKey(" Owner ")).toBe("owner"); // on the shop PC everyone has the same address
+    vi.stubEnv("VERCEL", "1");
+    const stranger = await loginAttemptKey("owner");
+    for (let i = 0; i < 8; i++) await recordFailedLogin(db, stranger);
+    expect((await checkLoginRateLimit(db, await loginAttemptKey("someone-else"))).allowed).toBe(false);
+    visitor.address = "198.51.100.7";
+    expect((await checkLoginRateLimit(db, await loginAttemptKey("owner"))).allowed).toBe(true);
+  });
+
+  it("asks for a longer new password online", async () => {
+    vi.stubEnv("VERCEL", "1");
+    expect(await changeUserPassword(db, ownerId, PASSWORD, "elevenchars")).toEqual({ ok: false, error: "New password must be at least 12 characters long." });
+    expect(await changeUserPassword(db, ownerId, PASSWORD, "twelve-chars")).toEqual({ ok: true });
   });
 
   it("keeps the session in a cookie that scripts and other sites can't use, and enables Secure on Vercel", async () => {

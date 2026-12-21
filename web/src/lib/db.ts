@@ -1,4 +1,4 @@
-import { createClient, type Client, type InValue, type Row, type Transaction } from "@libsql/client/http";
+import { createClient, type Client, type InStatement, type InValue, type ResultSet, type Row, type Transaction } from "@libsql/client/http";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,10 +10,17 @@ export interface RunResult {
   lastInsertRowid: number;
 }
 
+export interface Statement {
+  sql: string;
+  args: SqlValue[];
+}
+
 export interface DbExecutor {
   get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined>;
   all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T[]>;
   run(sql: string, ...args: SqlValue[]): Promise<RunResult>;
+  /** Many writes in one round trip. Online, one by one can outlast the 5 seconds Turso gives a transaction. */
+  batch(statements: Statement[]): Promise<RunResult[]>;
   exec(sql: string): Promise<void>;
 }
 
@@ -100,7 +107,11 @@ function toPlainRow<T>(columns: string[], row: Row): T {
   return obj as T;
 }
 
-function makeLibSqlExecutor(runner: Pick<Client | Transaction, "execute" | "executeMultiple">): DbExecutor {
+function toRunResult(res: ResultSet): RunResult {
+  return { changes: res.rowsAffected, lastInsertRowid: Number(res.lastInsertRowid ?? 0) };
+}
+
+function makeLibSqlExecutor(runner: Pick<Client | Transaction, "execute" | "batch" | "executeMultiple">): DbExecutor {
   return {
     async get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> {
       const res = await runner.execute({ sql, args: args as InValue[] });
@@ -112,11 +123,10 @@ function makeLibSqlExecutor(runner: Pick<Client | Transaction, "execute" | "exec
       return res.rows.map((r) => toPlainRow<T>(res.columns, r));
     },
     async run(sql: string, ...args: SqlValue[]): Promise<RunResult> {
-      const res = await runner.execute({ sql, args: args as InValue[] });
-      return {
-        changes: res.rowsAffected,
-        lastInsertRowid: Number(res.lastInsertRowid ?? 0),
-      };
+      return toRunResult(await runner.execute({ sql, args: args as InValue[] }));
+    },
+    async batch(statements: Statement[]): Promise<RunResult[]> {
+      return (await runner.batch(statements as InStatement[])).map(toRunResult);
     },
     async exec(sql: string): Promise<void> {
       await runner.executeMultiple(sql);
@@ -147,6 +157,10 @@ class LibSqlDb implements Db {
 
   run(sql: string, ...args: SqlValue[]): Promise<RunResult> {
     return this.execOps.run(sql, ...args);
+  }
+
+  batch(statements: Statement[]): Promise<RunResult[]> {
+    return this.execOps.batch(statements);
   }
 
   exec(sql: string): Promise<void> {
@@ -205,6 +219,10 @@ class LocalSqliteDb implements Db {
       changes: Number(info.changes),
       lastInsertRowid: Number(info.lastInsertRowid),
     };
+  }
+
+  batch(statements: Statement[]): Promise<RunResult[]> {
+    return Promise.all(statements.map(({ sql, args }) => this.run(sql, ...args)));
   }
 
   async exec(sql: string): Promise<void> {

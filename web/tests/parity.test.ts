@@ -1,8 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { openDatabaseAt, type Db } from "@/lib/db";
+import type { Db } from "@/lib/db";
 import { formatTaka, toDecimal } from "@/lib/money";
 import {
   defaultSalaryPeriod,
@@ -27,8 +26,8 @@ import {
 } from "@/server/salary";
 import { getMonthlyStatement } from "@/server/reports";
 import { createJobcard, getJobcardDetail } from "@/server/jobcards";
+import { copyOfAnonDb } from "./anon-db";
 
-const ANON_DB_PATH = path.resolve(process.cwd(), "..", "golden", "anon", "db.anon.sqlite3");
 const GOLDEN_READ_DIR = path.resolve(process.cwd(), "..", "golden", "anon", "read");
 
 function readGoldenContext(filename: string): Record<string, unknown> {
@@ -66,21 +65,15 @@ describe("Core Money & Date Helpers", () => {
 });
 
 describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sqlite3)", () => {
-  let tmpDir: string;
-  let dbPath: string;
   let db: Db;
+  let dbPath: string;
+  let close: () => Promise<void>;
 
   beforeEach(async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kac-test-"));
-    dbPath = path.join(tmpDir, "test.sqlite3");
-    fs.copyFileSync(ANON_DB_PATH, dbPath);
-    db = await openDatabaseAt(dbPath);
+    ({ db, file: dbPath, close } = await copyOfAnonDb());
   });
 
-  afterEach(async () => {
-    await db.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  afterEach(() => close());
 
   it("matches golden-master monthly statement totals across all 12 months of 2026", async () => {
     for (let m = 1; m <= 12; m++) {

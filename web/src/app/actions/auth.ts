@@ -9,6 +9,7 @@ import {
   clearLoginRateLimit,
   clearSessionCookie,
   createSessionRecord,
+  loginAttemptKey,
   recordFailedLogin,
   requireActionSession,
   safeNextPath,
@@ -40,9 +41,9 @@ export async function loginAction(
     return { error: parsed.error.issues[0]?.message ?? "Enter your username and password." };
   }
 
-  const username = parsed.data.username.toLowerCase();
+  const key = await loginAttemptKey(parsed.data.username);
   const db = await getDb();
-  const rate = await checkLoginRateLimit(db, username);
+  const rate = await checkLoginRateLimit(db, key);
   if (!rate.allowed) {
     const mins = Math.ceil(rate.retryAfterSeconds / 60);
     return {
@@ -52,11 +53,11 @@ export async function loginAction(
 
   const user = await authenticateCredentials(db, parsed.data.username, parsed.data.password);
   if (!user) {
-    await recordFailedLogin(db, username);
+    await recordFailedLogin(db, key);
     return { error: "Invalid username or password. Check your credentials and try again." };
   }
 
-  await clearLoginRateLimit(db, username);
+  await clearLoginRateLimit(db, key);
   const { token, expiresAt } = await createSessionRecord(db, user.id);
   await setSessionCookie(token, expiresAt);
 
@@ -71,7 +72,7 @@ export async function logoutAction(): Promise<void> {
 const passwordSchema = z
   .object({
     currentPassword: z.string().min(1, "Enter your current password."),
-    newPassword: z.string().min(8, "New password must be at least 8 characters."),
+    newPassword: z.string().min(1, "Enter a new password."),
     confirmPassword: z.string().min(1, "Confirm your new password."),
   })
   .refine((d) => d.newPassword === d.confirmPassword, {

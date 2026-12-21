@@ -1,13 +1,17 @@
 import crypto from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb, runTransaction, type Db } from "@/lib/db";
 
 export const SESSION_COOKIE_NAME = "kac_session";
 const SESSION_TTL_DAYS = 30;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
-const RATE_LIMIT_PER_USER = 8;
-const RATE_LIMIT_TOTAL = 40; // across all usernames, so trying many names doesn't get round the per-user limit
+const RATE_LIMIT_PER_KEY = 8; // see loginAttemptKey
+const RATE_LIMIT_TOTAL = 200; // from everyone together: high enough that a few strangers can't lock the owner out
+const UNKNOWN_USER_HASH = ["scrypt", "0".repeat(32), "0".repeat(128)].join("$");
+
+/** Anyone on the internet can reach the online login page, so a new password there must be longer. */
+const minPasswordLength = (): number => (process.env.VERCEL === "1" ? 12 : 8);
 
 export interface SessionUser {
   id: number;
@@ -44,20 +48,29 @@ function hashSessionToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+/**
+ * Whose wrong passwords are counted together. Online it is the visitor's address (Vercel sets this
+ * header itself), so a stranger can only lock themselves out. On the shop PC everyone has the same
+ * address, so it is the username.
+ */
+export async function loginAttemptKey(username: string): Promise<string> {
+  const address = process.env.VERCEL === "1" ? (await headers()).get("x-real-ip") : null;
+  return address ? `address ${address}` : username.trim().toLowerCase();
+}
+
 export async function checkLoginRateLimit(
   db: Db,
-  username: string
+  key: string
 ): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
   const now = Date.now();
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
-  const cleanUser = username.trim().toLowerCase();
 
-  const [userAgg, totalAgg] = await Promise.all([
+  const [keyAgg, totalAgg] = await Promise.all([
     db.get<{ c: number; oldest: number | null }>(
       `SELECT COUNT(*) AS c, MIN(attempted_at) AS oldest
        FROM app_login_attempt
        WHERE username = ? AND attempted_at > ?`,
-      cleanUser,
+      key,
       cutoff
     ),
     db.get<{ c: number; oldest: number | null }>(
@@ -68,8 +81,8 @@ export async function checkLoginRateLimit(
     ),
   ]);
 
-  if ((userAgg?.c ?? 0) >= RATE_LIMIT_PER_USER) {
-    const oldest = userAgg?.oldest ?? now;
+  if ((keyAgg?.c ?? 0) >= RATE_LIMIT_PER_KEY) {
+    const oldest = keyAgg?.oldest ?? now;
     return {
       allowed: false,
       retryAfterSeconds: Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000)),
@@ -87,21 +100,19 @@ export async function checkLoginRateLimit(
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-export async function recordFailedLogin(db: Db, username: string): Promise<void> {
+export async function recordFailedLogin(db: Db, key: string): Promise<void> {
   const now = Date.now();
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
-  const cleanUser = username.trim().toLowerCase();
   await db.run("DELETE FROM app_login_attempt WHERE attempted_at <= ?", cutoff);
   await db.run(
     "INSERT INTO app_login_attempt (username, attempted_at) VALUES (?, ?)",
-    cleanUser,
+    key,
     now
   );
 }
 
-export async function clearLoginRateLimit(db: Db, username: string): Promise<void> {
-  const cleanUser = username.trim().toLowerCase();
-  await db.run("DELETE FROM app_login_attempt WHERE username = ?", cleanUser);
+export async function clearLoginRateLimit(db: Db, key: string): Promise<void> {
+  await db.run("DELETE FROM app_login_attempt WHERE username = ?", key);
 }
 
 /** The login's `next` target, or "/" unless it is a path on this site. */
@@ -126,8 +137,9 @@ export async function authenticateCredentials(
     display_name: string;
   }>("SELECT id, username, password_hash, display_name FROM app_user WHERE username = ?", cleanUsername);
 
-  if (!row) return null;
-  if (!verifyPassword(password, row.password_hash)) return null;
+  // Checked even for an unknown name, so the answer's speed doesn't reveal which names exist
+  const isRight = verifyPassword(password, row?.password_hash ?? UNKNOWN_USER_HASH);
+  if (!row || !isRight) return null;
   return {
     id: row.id,
     username: row.username,
@@ -205,8 +217,8 @@ export async function changeUserPassword(
   if (!verifyPassword(currentPassword, row.password_hash)) {
     return { ok: false, error: "Current password is incorrect." };
   }
-  if (newPassword.length < 8) {
-    return { ok: false, error: "New password must be at least 8 characters long." };
+  if (newPassword.length < minPasswordLength()) {
+    return { ok: false, error: `New password must be at least ${minPasswordLength()} characters long.` };
   }
   const newHash = hashPassword(newPassword);
   await runTransaction(db, async (tx) => {

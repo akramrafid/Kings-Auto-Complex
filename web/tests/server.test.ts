@@ -5,12 +5,13 @@ import { resolveDatePreset } from "@/lib/dates";
 import { getDb, runTransaction, type Db } from "@/lib/db";
 import { toDecimal } from "@/lib/money";
 import { createCar, createItem, getCarById, getItemById, getServiceById, getStaffById, updateStaff } from "@/server/catalog";
+import { collectDuePayment } from "@/server/dues";
 import { createExpenses, deleteExpense, getExpenseById, updateExpense } from "@/server/expenses";
 import { createJobcard, deleteJobcard, getJobcardDetail, listJobcards } from "@/server/jobcards";
 import { getReportRangePref, saveReportRangePref } from "@/server/prefs";
 import { getDashboardData, getMonthlyStatement, globalSearch } from "@/server/reports";
 import { createSalaryPayment, deleteSalaryPayment, getSalaryById, getSalaryPeriodSummary } from "@/server/salary";
-import { createSaleMemo, lookupVehicleByMobile } from "@/server/sales";
+import { createSaleMemo, deleteSale, lookupVehicleByMobile } from "@/server/sales";
 import { buyStock, deleteStock, getItemStockInfo, listStocks } from "@/server/stock";
 import { copyOfAnonDb } from "./anon-db";
 
@@ -107,6 +108,18 @@ it("finds memos, staff, services and items from one search box", async () => {
   expect(await globalSearch(db, "  ")).toEqual({ memos: [], jobcards: [], staff: [], services: [], items: [] });
   expect((await globalSearch(db, "'; DROP TABLE main_sale; --")).memos).toEqual([]);
   expect(await count("main_sale")).toBeGreaterThan(0);
+});
+
+it("takes a deleted sale's due payments out of the statement, without help from the database", async () => {
+  const day = { startDate: TODAY, endDate: TODAY, today: TODAY };
+  const before = await getMonthlyStatement(db, day);
+  const sale = await memo({ amountPaid: 0, paymentStatus: "unpaid" });
+  await collectDuePayment(db, { dueId: sale.dueIds[0]!, amount: 200, today: TODAY });
+  expect((await getMonthlyStatement(db, day)).grandDueReceivedTotal).toBe("200.00");
+  if (!db.isRemote) await db.exec("PRAGMA foreign_keys = OFF"); // online, that setting isn't ours to choose
+  await deleteSale(db, sale.saleIds[0]!);
+  expect(await count("app_due_payment")).toBe(0);
+  expect(await getMonthlyStatement(db, day)).toEqual(before);
 });
 
 it("recognises a returning customer by the full mobile only", async () => {

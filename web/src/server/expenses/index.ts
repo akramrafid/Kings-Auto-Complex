@@ -47,18 +47,13 @@ export async function createExpenses(
   }
 
   return runTransaction(db, async (tx) => {
-    const ids: number[] = [];
-    for (const row of input.rows) {
-      const cleanName = row.costName.trim() || null;
-      const info = await tx.run(
-        "INSERT INTO main_cost (cost_date, cost_name, cost_amount) VALUES (?, ?, ?)",
-        input.costDate,
-        cleanName,
-        toMoneyNumber(row.costAmount)
-      );
-      ids.push(info.lastInsertRowid);
-    }
-    return ids;
+    const saved = await tx.batch(
+      input.rows.map((row) => ({
+        sql: "INSERT INTO main_cost (cost_date, cost_name, cost_amount) VALUES (?, ?, ?)",
+        args: [input.costDate, row.costName.trim() || null, toMoneyNumber(row.costAmount)],
+      }))
+    );
+    return saved.map((row) => row.lastInsertRowid);
   });
 }
 

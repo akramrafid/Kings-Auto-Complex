@@ -99,6 +99,7 @@ async function main() {
 
   const turso = forceLocal ? null : tursoConfig();
   const dbPath = turso ? null : databasePath();
+  const minLength = turso ? 12 : 8; // anyone on the internet can reach the online login page
 
   if (!username || !password) {
     let hidden = false;
@@ -114,7 +115,7 @@ async function main() {
         username = (await rl.question("Owner username (default: admin): ")).trim() || "admin";
       }
       if (!password) {
-        const answer = rl.question("Owner password (min 8 characters, hidden as you type): ");
+        const answer = rl.question(`Owner password (min ${minLength} characters, hidden as you type): `);
         hidden = true;
         password = await answer;
         hidden = false;
@@ -127,8 +128,8 @@ async function main() {
     }
   }
 
-  if (password.length < 8) {
-    console.error("Password must be at least 8 characters.");
+  if (password.length < minLength) {
+    console.error(`Password must be at least ${minLength} characters.`);
     process.exit(1);
   }
 

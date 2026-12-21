@@ -72,7 +72,9 @@ for (const [name, url] of Object.entries(PAGES)) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 768 });
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect.soft(overflow, `sideways scroll at ${width}px`).toBeLessThanOrEqual(0);
-      await page.screenshot({ path: `../docs/screenshots/after/${width}/${name}.png`, fullPage: true });
+      if (process.env.SCREENSHOTS) {
+        await page.screenshot({ path: `../docs/screenshots/after/${width}/${name}.png`, fullPage: true });
+      }
     }
     expect(errors).toEqual([]);
   });

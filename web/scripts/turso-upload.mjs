@@ -6,7 +6,7 @@
  * Usage:
  *   npm run turso:upload                                  # uploads ../kingsapp/db.sqlite3
  *   npm run turso:upload -- --file ../golden/anon/db.anon.sqlite3
- *   npm run turso:upload -- --force                       # replaces existing main_* tables in Turso
+ *   npm run turso:upload -- --file ../backups/online-<date>.sqlite3 --force    # restores a backup: replaces all shop data in Turso
  */
 import { createClient } from "@libsql/client/http";
 import { DatabaseSync } from "node:sqlite";
@@ -15,68 +15,9 @@ import { resolveFromWeb, tursoConfig } from "./env.mjs";
 
 const BATCH_SIZE = 200;
 
-const APP_SCHEMA_SQL = `
-  CREATE TABLE IF NOT EXISTS app_user (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    display_name TEXT NOT NULL DEFAULT 'Owner',
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE IF NOT EXISTS app_session (
-    token_hash TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_app_session_user ON app_session(user_id);
-  CREATE INDEX IF NOT EXISTS idx_app_session_expires ON app_session(expires_at);
-
-  CREATE TABLE IF NOT EXISTS app_login_attempt (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL,
-    attempted_at INTEGER NOT NULL
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_app_login_attempt_time ON app_login_attempt(attempted_at);
-  CREATE INDEX IF NOT EXISTS idx_app_login_attempt_user ON app_login_attempt(username, attempted_at);
-
-  CREATE TABLE IF NOT EXISTS app_archived_entity (
-    entity_type TEXT NOT NULL CHECK (entity_type IN ('staff', 'service')),
-    entity_id INTEGER NOT NULL,
-    archived_at TEXT NOT NULL DEFAULT (datetime('now')),
-    PRIMARY KEY (entity_type, entity_id)
-  );
-
-  CREATE TABLE IF NOT EXISTS app_due_payment (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    due_id INTEGER NOT NULL REFERENCES main_dues(due_id) ON DELETE CASCADE,
-    amount TEXT NOT NULL,
-    paid_date TEXT NOT NULL,
-    note TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_app_due_payment_date ON app_due_payment(paid_date);
-  CREATE INDEX IF NOT EXISTS idx_app_due_payment_due ON app_due_payment(due_id);
-
-  CREATE TABLE IF NOT EXISTS app_sale_meta (
-    sale_id INTEGER PRIMARY KEY REFERENCES main_sale(sale_id) ON DELETE CASCADE,
-    gross_total TEXT NOT NULL,
-    discount_percent TEXT NOT NULL DEFAULT '0',
-    discount_amount TEXT NOT NULL DEFAULT '0'
-  );
-
-  CREATE TABLE IF NOT EXISTS app_report_prefs (
-    pref_key TEXT PRIMARY KEY,
-    start_date TEXT NOT NULL,
-    end_date TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-`;
+// The shop's data: the old app's tables, and what the new app adds to them. Logins stay behind; the
+// app creates any app_* table that is missing when it first starts.
+const DATA_TABLES = `(name LIKE 'main\\_%' ESCAPE '\\' OR name IN ('app_sale_meta', 'app_due_payment', 'app_archived_entity', 'app_report_prefs'))`;
 
 function quoteIdent(name) {
   return `"${String(name).replace(/"/g, '""')}"`;
@@ -115,27 +56,31 @@ async function main() {
     const tables = localDb
       .prepare(
         `SELECT name, sql FROM sqlite_master
-         WHERE type = 'table' AND name LIKE 'main_%' AND sql IS NOT NULL
+         WHERE type = 'table' AND ${DATA_TABLES} AND sql IS NOT NULL
          ORDER BY name ASC`
       )
       .all();
 
     if (tables.length === 0) {
-      console.error("No main_* tables found in source database.");
+      console.error("No shop data found in the source database.");
       process.exit(1);
     }
+
+    // An out-of-date copy uploads just as happily, so say how far this one goes
+    const { memos, last } = localDb.prepare("SELECT COUNT(DISTINCT memo_id) AS memos, MAX(sale_date) AS last FROM main_sale").get();
+    console.log(`It holds ${memos} memos; the latest sale is dated ${last}.`);
 
     const indexes = localDb
       .prepare(
         `SELECT name, sql FROM sqlite_master
-         WHERE type = 'index' AND tbl_name LIKE 'main_%' AND sql IS NOT NULL
+         WHERE type = 'index' AND ${DATA_TABLES.replaceAll("name", "tbl_name")} AND sql IS NOT NULL
          ORDER BY name ASC`
       )
       .all();
 
     // Safety guard: refuse to overwrite an already-populated Turso DB unless --force is given
     const existingRemoteTables = await remote.execute(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'main_%'"
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND ${DATA_TABLES}`
     );
     if (existingRemoteTables.rows.length > 0 && !force) {
       let existingRows = 0;
@@ -145,21 +90,25 @@ async function main() {
       }
       if (existingRows > 0) {
         console.error(
-          `Target Turso database already contains ${existingRows} row(s) across ${existingRemoteTables.rows.length} main_* tables.`
+          `The Turso database already holds ${existingRows} row(s) in ${existingRemoteTables.rows.length} tables.`
         );
-        console.error("Refusing to overwrite live data. Re-run with --force only if you intentionally want to replace all main_* tables.");
+        console.error("Nothing was changed. Everything entered online would be lost: run backup.bat first, then add --force to replace it.");
         process.exit(1);
       }
     }
 
     if (force && existingRemoteTables.rows.length > 0) {
-      console.log("Dropping existing main_* tables on Turso (--force)...");
-      const drops = existingRemoteTables.rows.map((r) => `DROP TABLE IF EXISTS ${quoteIdent(r.name)}`);
-      await remote.migrate(drops);
+      console.log("Removing the shop data that is on Turso now (--force)...");
+      await remote.migrate(
+        existingRemoteTables.rows.map(({ name }) =>
+          // The app creates its own tables only when it starts, so a running website still needs them
+          name.startsWith("app_") ? `DELETE FROM ${quoteIdent(name)}` : `DROP TABLE ${quoteIdent(name)}`
+        )
+      );
     }
 
-    // 1. Create all main_* tables
-    console.log(`Creating ${tables.length} main_* tables...`);
+    // 1. Create the tables
+    console.log(`Creating ${tables.length} tables...`);
     const createStmts = tables.map((t) =>
       t.sql.replace(/^CREATE TABLE\s+/i, "CREATE TABLE IF NOT EXISTS ")
     );
@@ -196,7 +145,7 @@ async function main() {
       console.log(`  ${tableName}: uploaded ${rows.length} row(s)`);
     }
 
-    // 3. Copy sqlite_sequence for main_* tables so AUTOINCREMENT continues from the exact next ID
+    // 3. Copy sqlite_sequence so AUTOINCREMENT continues from the exact next ID
     const hasSeq = localDb
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")
       .get();
@@ -220,7 +169,7 @@ async function main() {
       }
     }
 
-    // 4. Recreate indexes and ensure app_* tables
+    // 4. Recreate indexes
     if (indexes.length > 0) {
       console.log(`Creating ${indexes.length} index(es)...`);
       const indexStmts = indexes.map((idx) =>
@@ -228,9 +177,6 @@ async function main() {
       );
       await remote.migrate(indexStmts);
     }
-
-    console.log("Ensuring app_* tables...");
-    await remote.executeMultiple(APP_SCHEMA_SQL);
 
     // 5. Verify exact row counts for every table
     console.log("\nVerifying row counts:");
