@@ -36,12 +36,19 @@ function script(...args: string[]): Promise<{ code: number; output: string }> {
   });
 }
 
+function tableNames(file: string): string[] {
+  const db = new DatabaseSync(file, { readOnly: true });
+  const rows = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as Array<{ name: string }>;
+  db.close();
+  return rows.map((row) => row.name);
+}
+
 /** Every row of the shop's data, with whole numbers and decimals told apart. */
 function shopData(file: string): Record<string, unknown[]> {
   const db = new DatabaseSync(file, { readOnly: true });
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND (name GLOB 'main_*' OR name IN ('app_sale_meta', 'app_due_payment', 'app_archived_entity')) ORDER BY name").all() as Array<{ name: string }>;
+  const tables = tableNames(file).filter((name) => name.startsWith("main_") || ["app_sale_meta", "app_due_payment", "app_archived_entity"].includes(name));
   const data = Object.fromEntries(
-    tables.map(({ name }) => {
+    tables.map((name) => {
       const rows = db.prepare(`SELECT * FROM "${name}" ORDER BY rowid`);
       rows.setReadBigInts(true);
       return [name, rows.all()];
@@ -78,6 +85,7 @@ describe.runIf(process.env.TEST_CLOUD)("the shop's data online", () => {
     expect(backup.output).toContain(`It holds many memos; the latest sale is dated ${TODAY}.`);
     const file = path.join(dir, fs.readdirSync(dir).find((name) => name.startsWith("online-"))!);
     expect(shopData(file)).toEqual(shopData(online));
+    expect(tableNames(file).filter((name) => /user|session|attempt/.test(name))).toEqual(["django_session"]); // no logins, only the old app's empty table
 
     await createSaleMemo(db, { saleDate: TODAY, rows: [line] });
     expect(await script("scripts/turso-upload.mjs", "--file", file, "--force")).toMatchObject({ code: 0 });

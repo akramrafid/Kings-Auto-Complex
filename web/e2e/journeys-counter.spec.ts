@@ -72,6 +72,36 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
   expect(after[3]).toBe(dues + 700);
 });
 
+test("a memo refuses gaps, and takes a custom colour, a part payment and removed rows", async ({ page }) => {
+  await page.goto("/sales/new");
+  await expect(page.getByLabel("Sale Date")).toHaveValue(today());
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("status").first()).toContainText("Complete all highlighted");
+  await expect(page.getByLabel("Row 1 Car Name")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("dialog")).toBeHidden();
+
+  await page.getByLabel("Row 1 Car Name").fill("Toyota Noah");
+  const colour = page.getByLabel("Row 1 Vehicle Color");
+  await expect(colour.locator("option")).toHaveCount(19); // "Color", 17 presets, custom
+  await colour.selectOption("__custom__");
+  await colour.fill("Champagne");
+  await page.getByLabel("Row 1 Service").selectOption("7"); // Full Wash (Sedan), ৳500
+  await page.getByLabel("Row 1 Payment Status").selectOption("cash");
+  await page.getByLabel("Row 1 Amount Paid").fill("200");
+  await page.getByRole("button", { name: "Add Row" }).click();
+  await page.getByRole("button", { name: "Add Row" }).click();
+  await page.getByLabel("Row 3 Service").selectOption("8"); // Full Wash (SUV)
+  await page.getByRole("button", { name: "Remove row 2" }).click();
+  await expect(page.getByLabel("Row 2 Service")).toHaveValue("8"); // the old row 3
+  await page.getByRole("button", { name: "Remove row 2" }).click();
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("dialog")).toContainText("1 service row(s)");
+  await expect(page.getByRole("dialog")).toContainText("৳ 200.00 and creating ৳ 300.00 in customer dues");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL("/sales?tab=today");
+  await expect(main(page).locator("tr", { hasText: "Toyota Noah" })).toContainText("Champagne");
+});
+
 test("a due can't be collected twice over, and a sale is deleted only after asking", async ({ page }) => {
   await page.goto("/dues");
   const due = main(page).locator("tbody tr").filter({ has: page.getByRole("spinbutton") }).first();

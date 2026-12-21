@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { LOGIN_STATE, PASSWORD, signIn } from "./helpers";
+import { checkAccessibleAndFits, LOGIN_STATE, PASSWORD, signIn } from "./helpers";
 
 test("signing in opens the page that was asked for, and signing out closes the app", async ({ page }) => {
   await page.goto("/dues?filter=pending");
@@ -11,6 +11,11 @@ test("signing in opens the page that was asked for, and signing out closes the a
   await expect(page).toHaveURL(/\/login/);
   await page.goto("/sales/new");
   await expect(page).toHaveURL(/\/login\?next=/);
+});
+
+test("the sign-in page is accessible and fits every screen", async ({ page }) => {
+  await page.goto("/login");
+  await checkAccessibleAndFits(page, "login");
 });
 
 test("a wrong password says so and opens nothing", async ({ page }) => {

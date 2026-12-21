@@ -19,6 +19,13 @@ function formatSlashDate(iso: string): string {
   return `${d}/${m}/${y}`;
 }
 
+const blankRow = (uid: number): EstimateRow => ({ uid, description: "", service: "", qty: "1", taka: "" });
+
+/** On paper, an amount reads like the totals below it, and an empty one stays blank. */
+function PrintedAmount({ value }: { value: string }) {
+  return <span className="hidden print:inline num">{toDecimal(value).isZero() ? "" : formatTaka(value)}</span>;
+}
+
 export function EstimateBuilderClient({ today }: { today: string }) {
   const uidRef = useRef(2);
 
@@ -46,9 +53,7 @@ export function EstimateBuilderClient({ today }: { today: string }) {
   const [mileage, setMileage] = useState("");
   const [remarks, setRemarks] = useState("");
 
-  const [rows, setRows] = useState<EstimateRow[]>([
-    { uid: 1, description: "", service: "0.00", qty: "1", taka: "0.00" },
-  ]);
+  const [rows, setRows] = useState<EstimateRow[]>([blankRow(1)]);
 
   const totals = useMemo(() => {
     let serviceTotal = new Decimal(0);
@@ -66,7 +71,7 @@ export function EstimateBuilderClient({ today }: { today: string }) {
 
   const addRow = () => {
     const uid = uidRef.current++;
-    setRows((prev) => [...prev, { uid, description: "", service: "", qty: "", taka: "" }]);
+    setRows((prev) => [...prev, blankRow(uid)]);
     window.setTimeout(() => {
       document.getElementById(`est-desc-${uid}`)?.focus();
     }, 10);
@@ -94,7 +99,7 @@ export function EstimateBuilderClient({ today }: { today: string }) {
     setRefEstNo("");
     setMileage("");
     setRemarks("");
-    setRows([{ uid: uidRef.current++, description: "", service: "0.00", qty: "1", taka: "0.00" }]);
+    setRows([blankRow(uidRef.current++)]);
   };
 
   const autoGrow = (el: HTMLTextAreaElement) => {
@@ -202,7 +207,7 @@ export function EstimateBuilderClient({ today }: { today: string }) {
                         className="kac-textarea text-sm py-1.5 px-2 resize-none overflow-hidden min-h-9"
                       />
                     </td>
-                    <td>
+                    <td className="text-right">
                       <label htmlFor={`est-svc-${row.uid}`} className="sr-only">
                         Line {idx + 1} Service Charge
                       </label>
@@ -211,13 +216,15 @@ export function EstimateBuilderClient({ today }: { today: string }) {
                         type="number"
                         step="0.01"
                         value={row.service}
+                        placeholder="0.00"
                         onChange={(e) =>
                           setRows((prev) =>
                             prev.map((r) => (r.uid === row.uid ? { ...r, service: e.target.value } : r))
                           )
                         }
-                        className="kac-input kac-input-compact num text-right"
+                        className="kac-input kac-input-compact num text-right print:hidden"
                       />
+                      <PrintedAmount value={row.service} />
                     </td>
                     <td>
                       <label htmlFor={`est-qty-${row.uid}`} className="sr-only">
@@ -235,7 +242,7 @@ export function EstimateBuilderClient({ today }: { today: string }) {
                         className="kac-input kac-input-compact num text-right"
                       />
                     </td>
-                    <td>
+                    <td className="text-right">
                       <label htmlFor={`est-taka-${row.uid}`} className="sr-only">
                         Line {idx + 1} Taka
                       </label>
@@ -244,6 +251,7 @@ export function EstimateBuilderClient({ today }: { today: string }) {
                         type="number"
                         step="0.01"
                         value={row.taka}
+                        placeholder="0.00"
                         onChange={(e) =>
                           setRows((prev) =>
                             prev.map((r) => (r.uid === row.uid ? { ...r, taka: e.target.value } : r))
@@ -255,8 +263,9 @@ export function EstimateBuilderClient({ today }: { today: string }) {
                             addRow();
                           }
                         }}
-                        className="kac-input kac-input-compact num text-right font-semibold"
+                        className="kac-input kac-input-compact num text-right font-semibold print:hidden"
                       />
+                      <PrintedAmount value={row.taka} />
                     </td>
                     <td className="no-print text-center">
                       <button

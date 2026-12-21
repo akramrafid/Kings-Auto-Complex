@@ -111,6 +111,15 @@ test("services, staff and cars can be added and edited; ones with history are ke
   await expect(main(page)).toContainText("Toyota Noah");
 });
 
+test("the menu opens and closes on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open navigation menu" }).click();
+  await page.getByRole("link", { name: "Stock Register" }).click();
+  await expect(page).toHaveURL("/stock");
+  await expect(page.getByRole("button", { name: "Close navigation menu" })).toHaveCount(0);
+});
+
 test("leaving a half-typed memo asks first", async ({ page }) => {
   await page.goto("/sales/new");
   await page.getByLabel("Row 1 Car Name").fill("Toyota Axio");

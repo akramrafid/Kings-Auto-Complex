@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { checkAccessibleAndFits } from "./helpers";
 
 const NOVEMBER = "start=2026-11-01&end=2026-11-30";
 
@@ -47,8 +47,6 @@ const PAGES: Record<string, string> = {
   not_found: "/no-such-page",
 };
 
-const WCAG_22_AA = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
-
 for (const [name, url] of Object.entries(PAGES)) {
   test(`${name} is accessible, clean and fits every screen`, async ({ page }) => {
     const errors: string[] = [];
@@ -56,26 +54,10 @@ for (const [name, url] of Object.entries(PAGES)) {
     page.on("console", (message) => {
       if (message.type() === "error" && name !== "not_found") errors.push(message.text());
     });
-    await page.emulateMedia({ reducedMotion: "reduce" }); // so colours aren't measured halfway through a fade
     const response = await page.goto(url);
     expect(response?.status()).toBe(name === "not_found" ? 404 : 200);
 
-    for (const theme of ["light", "dark"]) {
-      await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
-      const { violations } = await new AxeBuilder({ page }).withTags(WCAG_22_AA).analyze();
-      const found = violations.map((v) => `${theme}: ${v.id} on ${v.nodes.map((n) => n.target.join(" ")).slice(0, 4).join(", ")}`);
-      expect.soft(found).toEqual([]);
-    }
-    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-
-    for (const width of [1366, 1024, 768, 390]) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 768 });
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      expect.soft(overflow, `sideways scroll at ${width}px`).toBeLessThanOrEqual(0);
-      if (process.env.SCREENSHOTS) {
-        await page.screenshot({ path: `../docs/screenshots/after/${width}/${name}.png`, fullPage: true });
-      }
-    }
+    await checkAccessibleAndFits(page, name);
     expect(errors).toEqual([]);
   });
 }

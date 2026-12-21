@@ -6,7 +6,7 @@ import { createClient } from "@libsql/client/http";
 import { DatabaseSync, backup } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
-import { databasePath, tursoConfig } from "./env.mjs";
+import { databasePath, SHOP_TABLES, tursoConfig } from "./env.mjs";
 
 const PAGE = 1000; // rows per request; Turso limits the size of one answer
 const quote = (name) => `"${String(name).replaceAll('"', '""')}"`;
@@ -14,11 +14,10 @@ const quote = (name) => `"${String(name).replaceAll('"', '""')}"`;
 async function copyFromTurso(cloud, target) {
   const { rows: schema } = await cloud.execute(
     `SELECT type, name, sql FROM sqlite_master
-     WHERE sql IS NOT NULL AND (tbl_name GLOB 'main_*' OR tbl_name GLOB 'app_*')
+     WHERE sql IS NOT NULL AND ${SHOP_TABLES}
      ORDER BY type DESC` // tables before their indexes
   );
-  // Sign-ins aren't worth keeping, and a backup shouldn't carry open sessions
-  const tables = schema.filter((s) => s.type === "table" && !["app_session", "app_login_attempt"].includes(s.name)).map((s) => s.name);
+  const tables = schema.filter((s) => s.type === "table").map((s) => s.name);
   if (!tables.includes("main_sale")) throw new Error("The Turso database has no shop data yet.");
   const state = async () => {
     const { rows } = await cloud.execute(tables.map((t) => `SELECT COUNT(*) AS n, MAX(rowid) AS last FROM ${quote(t)}`).join(" UNION ALL "));

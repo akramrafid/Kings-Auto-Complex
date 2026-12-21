@@ -501,11 +501,20 @@ a {
   textarea,
   select {
     border: none !important;
+    outline: none !important; /* the box being typed in, when printing with Ctrl+P */
     box-shadow: none !important;
     background: transparent !important;
     padding: 0 !important;
     color: #000000 !important;
     appearance: none !important;
+  }
+
+  input::-webkit-inner-spin-button {
+    display: none;
+  }
+
+  ::placeholder {
+    color: transparent !important; /* a hint on screen, not an entry on paper */
   }
 }
 

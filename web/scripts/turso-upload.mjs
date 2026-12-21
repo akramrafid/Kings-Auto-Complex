@@ -11,13 +11,9 @@
 import { createClient } from "@libsql/client/http";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
-import { resolveFromWeb, tursoConfig } from "./env.mjs";
+import { resolveFromWeb, SHOP_TABLES, tursoConfig } from "./env.mjs";
 
 const BATCH_SIZE = 200;
-
-// The shop's data: the old app's tables, and what the new app adds to them. Logins stay behind; the
-// app creates any app_* table that is missing when it first starts.
-const DATA_TABLES = `(name LIKE 'main\\_%' ESCAPE '\\' OR name IN ('app_sale_meta', 'app_due_payment', 'app_archived_entity', 'app_report_prefs'))`;
 
 function quoteIdent(name) {
   return `"${String(name).replace(/"/g, '""')}"`;
@@ -56,7 +52,7 @@ async function main() {
     const tables = localDb
       .prepare(
         `SELECT name, sql FROM sqlite_master
-         WHERE type = 'table' AND ${DATA_TABLES} AND sql IS NOT NULL
+         WHERE type = 'table' AND ${SHOP_TABLES} AND sql IS NOT NULL
          ORDER BY name ASC`
       )
       .all();
@@ -73,14 +69,14 @@ async function main() {
     const indexes = localDb
       .prepare(
         `SELECT name, sql FROM sqlite_master
-         WHERE type = 'index' AND ${DATA_TABLES.replaceAll("name", "tbl_name")} AND sql IS NOT NULL
+         WHERE type = 'index' AND ${SHOP_TABLES} AND sql IS NOT NULL
          ORDER BY name ASC`
       )
       .all();
 
     // Safety guard: refuse to overwrite an already-populated Turso DB unless --force is given
     const existingRemoteTables = await remote.execute(
-      `SELECT name FROM sqlite_master WHERE type = 'table' AND ${DATA_TABLES}`
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND ${SHOP_TABLES}`
     );
     if (existingRemoteTables.rows.length > 0 && !force) {
       let existingRows = 0;

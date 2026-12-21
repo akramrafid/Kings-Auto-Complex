@@ -40,6 +40,8 @@ Change it in the app under Account; every other browser is signed out. If it's f
 - **On the shop PC:** close the `kingsauto.bat` window, rename the current database file (for example to `db-broken.sqlite3`), copy the backup into its place under the original name, and start again.
 - **Online:** in `web/`, run `npm run turso:upload -- --file ../backups/online-<date>.sqlite3 --force`. This replaces everything that is online, so make a fresh backup first.
 
+Online backups hold the shop's data but no logins. Online, your login keeps working after a restore; to use one on a PC, run `npm run owner:create` first.
+
 ## Update after a code change
 - **On the shop PC:** in `web/`, run `npm ci` and `npm run build`, then restart `kingsauto.bat`.
 - **Online:** Vercel builds each push to `main` by itself.

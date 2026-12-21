@@ -131,7 +131,7 @@ export default async function MonthlyStatementPage({
         </div>
 
         {/* Balanced 5-row Reconciliation & Payment Breakdown */}
-        <div className="grid grid-cols-1 md:grid-cols-2 border" style={{ borderColor: "var(--border-subtle)" }}>
+        <div className="grid grid-cols-1 md:grid-cols-2 border break-inside-avoid" style={{ borderColor: "var(--border-subtle)" }}>
           <div className="border-b md:border-b-0 md:border-r" style={{ borderColor: "var(--border-subtle)" }}>
             <table className="kac-table">
               <thead>
