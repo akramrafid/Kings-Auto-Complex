@@ -216,7 +216,7 @@ export async function listStaff(
        COALESCE(st.stuff_mobile, '') AS stuff_mobile,
        CAST(st.stuff_salary AS TEXT) AS stuff_salary,
        COALESCE(st.duty_days, 30) AS duty_days,
-       (SELECT COUNT(*) FROM main_sale ms WHERE ms.stuff_id = st.stuff_id) AS sale_count,
+       (SELECT COUNT(*) FROM main_sale ms WHERE ms.stuff_id = st.stuff_id OR EXISTS (SELECT 1 FROM app_sale_staff ass WHERE ass.sale_id = ms.sale_id AND ass.stuff_id = st.stuff_id)) AS sale_count,
        (SELECT COUNT(*) FROM main_salary sal WHERE sal.stuff_id = st.stuff_id) AS salary_count,
        CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
      FROM main_stuff st
@@ -272,7 +272,7 @@ export async function getStaffById(db: Db, staffId: number): Promise<StaffRecord
        COALESCE(st.stuff_mobile, '') AS stuff_mobile,
        CAST(st.stuff_salary AS TEXT) AS stuff_salary,
        COALESCE(st.duty_days, 30) AS duty_days,
-       (SELECT COUNT(*) FROM main_sale ms WHERE ms.stuff_id = st.stuff_id) AS sale_count,
+       (SELECT COUNT(*) FROM main_sale ms WHERE ms.stuff_id = st.stuff_id OR EXISTS (SELECT 1 FROM app_sale_staff ass WHERE ass.sale_id = ms.sale_id AND ass.stuff_id = st.stuff_id)) AS sale_count,
        (SELECT COUNT(*) FROM main_salary sal WHERE sal.stuff_id = st.stuff_id) AS salary_count,
        CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
      FROM main_stuff st
@@ -354,7 +354,13 @@ export async function deleteStaffSafe(
   staffId: number
 ): Promise<{ ok: true } | { ok: false; error: string; saleCount: number; salaryCount: number }> {
   const [saleRow, salaryRow] = await Promise.all([
-    db.get<{ c: number }>("SELECT COUNT(*) as c FROM main_sale WHERE stuff_id = ?", staffId),
+    db.get<{ c: number }>(
+      `SELECT COUNT(*) as c FROM main_sale ms
+       WHERE ms.stuff_id = ?
+          OR EXISTS (SELECT 1 FROM app_sale_staff ass WHERE ass.sale_id = ms.sale_id AND ass.stuff_id = ?)`,
+      staffId,
+      staffId
+    ),
     db.get<{ c: number }>("SELECT COUNT(*) as c FROM main_salary WHERE stuff_id = ?", staffId),
   ]);
   const saleCount = saleRow?.c ?? 0;

@@ -128,6 +128,25 @@ async function handleMemoLookup(db: Db, memoId: number): Promise<AssistantReply>
   const mobileDisplay =
     first.customer_name && first.customer_name !== "01" ? first.customer_name : "Walk-in";
 
+  const saleIds = rows.map((r) => r.sale_id);
+  const staffMap = new Map<number, string[]>();
+  if (saleIds.length > 0) {
+    const placeholders = saleIds.map(() => "?").join(", ");
+    const extraLinks = await db.all<{ sale_id: number; stuff_name: string }>(
+      `SELECT ass.sale_id, COALESCE(st.stuff_name, '—') AS stuff_name
+       FROM app_sale_staff ass
+       LEFT JOIN main_stuff st ON st.stuff_id = ass.stuff_id
+       WHERE ass.sale_id IN (${placeholders})
+       ORDER BY ass.sort_order ASC, ass.stuff_id ASC`,
+      ...saleIds
+    );
+    for (const l of extraLinks) {
+      const list = staffMap.get(l.sale_id) ?? [];
+      list.push(l.stuff_name);
+      staffMap.set(l.sale_id, list);
+    }
+  }
+
   return {
     intent: "memo_lookup",
     title: `Sale Memo #${memoId}`,
@@ -140,12 +159,16 @@ async function handleMemoLookup(db: Db, memoId: number): Promise<AssistantReply>
         ? [{ label: "Due Remaining", value: formatTaka(dueRemaining), tone: "danger" as const }]
         : []),
     ],
-    items: rows.slice(0, 8).map((r) => ({
-      title: r.service_name || "Service",
-      subtitle: r.stuff_name ? `Staff: ${r.stuff_name}` : undefined,
-      value: formatTaka(r.sale_total),
-      badge: r.payment_status,
-    })),
+    items: rows.slice(0, 8).map((r) => {
+      const names = staffMap.get(r.sale_id);
+      const staffLabel = names && names.length > 0 ? names.join(", ") : r.stuff_name;
+      return {
+        title: r.service_name || "Service",
+        subtitle: staffLabel ? `Staff: ${staffLabel}` : undefined,
+        value: formatTaka(r.sale_total),
+        badge: r.payment_status,
+      };
+    }),
     actions: [
       {
         label: "Open in Sales Ledger",
@@ -874,6 +897,67 @@ export async function answerWorkshopQuestion(
     const searchWords = contentTokens.filter(
       (w) => w.length >= 3 && !GENERIC_QUERY_WORDS.has(w) && !w.includes("_")
     );
+
+    // If asking for a specific service's sales/revenue (e.g. "Mechanical Service sales", "Dent & Paint this month"),
+    // return live Sales By Service figures rather than only its default rate card price.
+    const wantsRate = /\b(price|prices|pricing|rate|rates|charge|charges|fee|fees|tariff)\b/i.test(trimmed);
+    if (
+      !wantsRate &&
+      searchWords.length > 0 &&
+      (concepts.has("sales") || concepts.has("memo") || concepts.has("profit") || parsedRange)
+    ) {
+      const range = parsedRange ?? currentMonthToDateRange(today);
+      const bySvc = await listSalesByService(db, range);
+      const matchedGroups = bySvc.groups.filter((g) =>
+        searchWords.some((t) => g.serviceName.toLowerCase().includes(t))
+      );
+      if (matchedGroups.length > 0) {
+        const primary = matchedGroups[0]!;
+        const combinedTotal = matchedGroups.reduce(
+          (acc, g) => acc.plus(toDecimal(g.serviceTotal)),
+          new Decimal(0)
+        );
+        const totalDays = matchedGroups.reduce((acc, g) => acc + g.days.length, 0);
+        return {
+          intent: "sales_by_service",
+          title:
+            matchedGroups.length === 1
+              ? `${primary.serviceName.trim()} (${formatDateDisplay(range.startDate)} — ${formatDateDisplay(range.endDate)})`
+              : `Service Sales (${formatDateDisplay(range.startDate)} — ${formatDateDisplay(range.endDate)})`,
+          message:
+            matchedGroups.length === 1
+              ? `${primary.serviceName.trim()} collected ${formatTaka(primary.serviceTotal)} across ${primary.days.length} active day${primary.days.length === 1 ? "" : "s"}.`
+              : `${matchedGroups.length} matching services collected ${formatTaka(combinedTotal)} across ${totalDays} service-day entries.`,
+          metrics: [
+            { label: "Total Collected", value: formatTaka(combinedTotal), tone: "gold" },
+            {
+              label: matchedGroups.length === 1 ? "Active Days" : "Matching Services",
+              value: String(matchedGroups.length === 1 ? primary.days.length : matchedGroups.length),
+            },
+          ],
+          items:
+            matchedGroups.length === 1
+              ? primary.days.slice(-7).reverse().map((d) => ({
+                  title: formatDateDisplay(d.saleDate),
+                  value: formatTaka(d.total),
+                  href: `/sales?tab=range&start=${d.saleDate}&end=${d.saleDate}`,
+                }))
+              : matchedGroups.slice(0, 7).map((g) => ({
+                  title: g.serviceName.trim(),
+                  subtitle: `${g.days.length} active day${g.days.length === 1 ? "" : "s"}`,
+                  value: formatTaka(g.serviceTotal),
+                })),
+          actions: [
+            {
+              label: "Open Sales by Service",
+              href: `/sales?tab=by-service&start=${range.startDate}&end=${range.endDate}`,
+            },
+          ],
+          followUps: ["Top services this month", "This month profit"],
+        };
+      }
+    }
+
     const filtered =
       searchWords.length > 0
         ? services.filter((s) =>

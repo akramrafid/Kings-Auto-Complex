@@ -217,3 +217,34 @@ test("a login that runs out during a memo loses nothing", async ({ browser }) =>
   await expect(page).toHaveURL("/expenses?tab=today");
   await expect(main(page).getByText("Typed before the login ran out")).toHaveCount(1);
 });
+
+test("assigns multiple co-staff to a single service row without splitting or doubling the bill", async ({ page }) => {
+  await page.goto("/sales/new");
+  await page.getByLabel("Row 1 Staff").selectOption("7"); // Sumon Sarkar
+  await page.getByLabel("Row 1 Car Name").fill("Toyota Land Cruiser");
+  await page.getByLabel("Row 1 Vehicle Color").selectOption("black");
+  await page.getByLabel("Row 1 Service").selectOption("7"); // Full Wash (Sedan) ৳500
+  await page.getByLabel("Row 1 Payment Status").selectOption("nagad");
+
+  // Add two co-staff to Row 1, then remove the second
+  await page.getByLabel("Row 1 Add Co-Staff").selectOption("8"); // Fahim Chowdhury
+  await page.getByLabel("Row 1 Add Co-Staff").selectOption("9"); // Sakib Uddin
+  await expect(main(page)).toContainText("3 staff assigned to this service");
+  await page.getByRole("button", { name: "Remove Sakib Uddin from row 1" }).click();
+  await expect(main(page)).toContainText("2 staff assigned to this service");
+
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("dialog")).toContainText("1 service row(s)");
+  await expect(page.getByRole("dialog")).toContainText("৳ 500.00");
+  await page.keyboard.press("Enter");
+
+  await expect(page).toHaveURL("/sales?tab=today");
+  const todayRow = main(page).locator("tr", { hasText: "Toyota Land Cruiser" });
+  await expect(todayRow).toHaveCount(1);
+  await expect(todayRow).toContainText("Sumon Sarkar, Fahim Chowdhury");
+  await expect(todayRow).toContainText("৳ 500.00");
+
+  const d = today();
+  await page.goto(`/sales?tab=range&start=${d}&end=${d}`);
+  await expect(main(page)).toContainText("Sumon Sarkar, Fahim Chowdhury");
+});

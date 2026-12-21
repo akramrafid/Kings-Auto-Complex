@@ -121,7 +121,14 @@ export function SalesLedgerTable({
                       {sale.color || "—"}
                     </td>
                     <td className="font-mono text-xs">{sale.carReg || "—"}</td>
-                    <td>{sale.serviceName}</td>
+                    <td>
+                      <div className="font-medium">{sale.serviceName}</div>
+                      {sale.staffName && sale.staffName !== "—" ? (
+                        <div className="text-[11px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
+                          {sale.staffName}
+                        </div>
+                      ) : null}
+                    </td>
                     <td className="text-right num font-semibold whitespace-nowrap">
                       {formatTaka(sale.amountPaid)}
                     </td>

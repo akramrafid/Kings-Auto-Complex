@@ -7,6 +7,7 @@ import {
   formatDateDisplay,
   formatMonthName,
   isValidIsoDate,
+  parseIsoParts,
   todayInDhaka,
 } from "@/lib/dates";
 import { getDb } from "@/lib/db";
@@ -35,6 +36,20 @@ const TABS: Array<{ id: SalesTab; label: string }> = [
   { id: "all", label: "All Sales" },
 ];
 
+function formatServicePeriodTitle(startDate: string, endDate: string): string {
+  const s = parseIsoParts(startDate);
+  const e = parseIsoParts(endDate);
+  const startMonth = formatMonthName(startDate);
+  const endMonth = formatMonthName(endDate);
+  if (s.year === e.year && s.month === e.month) {
+    return startMonth;
+  }
+  if (s.year === e.year) {
+    return `${startMonth} – ${endMonth}`;
+  }
+  return `${startMonth} ${s.year} – ${endMonth} ${e.year}`;
+}
+
 export default async function SalesPage({
   searchParams,
 }: {
@@ -61,12 +76,27 @@ export default async function SalesPage({
 
   const resolveRange = async (prefKey: string) => {
     const saved = await getReportRangePref(db, prefKey, defaultRange);
-    const startDate =
-      isValidIsoDate(params.start) && (!params.end || params.start <= params.end)
-        ? params.start
-        : saved.startDate;
-    const endDate =
-      isValidIsoDate(params.end) && params.end >= startDate ? params.end : saved.endDate;
+    const pStart = isValidIsoDate(params.start) ? params.start : null;
+    const pEnd = isValidIsoDate(params.end) ? params.end : null;
+    let startDate = saved.startDate;
+    let endDate = saved.endDate;
+
+    if (pStart && pEnd) {
+      if (pStart <= pEnd) {
+        startDate = pStart;
+        endDate = pEnd;
+      }
+    } else if (pStart) {
+      startDate = pStart;
+      endDate = pStart <= saved.endDate ? saved.endDate : pStart;
+    } else if (pEnd) {
+      endDate = pEnd;
+      startDate = saved.startDate <= pEnd ? saved.startDate : pEnd;
+    }
+
+    if (startDate > endDate) {
+      return defaultRange;
+    }
     return { startDate, endDate };
   };
 
@@ -178,7 +208,10 @@ export default async function SalesPage({
           </div>
       ) : null}
 
-      {byServiceWindow && byServiceData ? (
+      {byServiceWindow && byServiceData ? (() => {
+        const periodTitle = formatServicePeriodTitle(byServiceWindow.startDate, byServiceWindow.endDate);
+        const categoryCount = byServiceData.groups.length;
+        return (
           <div className="space-y-4 print-sheet">
             <DateRangeBar
               startDate={byServiceWindow.startDate}
@@ -190,80 +223,116 @@ export default async function SalesPage({
             />
             <div className="hidden print:block">
               <PrintLetterhead
-                documentTitle={`Sales by Service (${formatMonthName(byServiceWindow.startDate)})`}
+                documentTitle={`Sales by Service (${periodTitle})`}
                 subtitle={`${formatDateDisplay(byServiceWindow.startDate)} — ${formatDateDisplay(byServiceWindow.endDate)}`}
               />
             </div>
 
             <div
-              className="rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-3"
+              className="kac-service-banner rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-3"
               style={{ backgroundColor: "var(--rail-bg)", color: "var(--rail-fg)" }}
             >
               <div>
                 <div className="text-sm font-bold">
-                  {formatMonthName(byServiceWindow.startDate)} Service Breakdown
+                  {periodTitle} Service Breakdown
                 </div>
-                <div className="text-xs" style={{ color: "var(--rail-muted)" }}>
+                <div className="kac-service-banner-sub text-xs" style={{ color: "var(--rail-muted)" }}>
                   {formatDateDisplay(byServiceWindow.startDate)} — {formatDateDisplay(byServiceWindow.endDate)} ·{" "}
-                  {byServiceData.groups.length} active service categories
+                  {categoryCount} active service {categoryCount === 1 ? "category" : "categories"}
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-[10px] uppercase tracking-wider font-bold" style={{ color: "var(--gold-fill)" }}>
+                <div
+                  className="kac-service-banner-label text-[10px] uppercase tracking-wider font-bold"
+                  style={{ color: "var(--gold-fill)" }}
+                >
                   Grand Total
                 </div>
                 <div className="num text-2xl font-bold">{formatTaka(byServiceData.grandTotal)}</div>
               </div>
             </div>
 
-            {byServiceData.groups.length === 0 ? (
+            {categoryCount === 0 ? (
               <div className="kac-sheet p-10 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
                 No sales recorded in this date range.
               </div>
             ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {byServiceData.groups.map((grp) => (
-                  <section key={grp.serviceName} className="kac-sheet overflow-hidden">
-                    <div
-                      className="px-4 py-3 border-b flex items-center justify-between gap-2"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        backgroundColor: "var(--bg-subtle)",
-                      }}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start print:grid-cols-1">
+                {byServiceData.groups.map((grp) => {
+                  const displayName = grp.serviceName.trim() || "Unassigned Service";
+                  return (
+                    <section
+                      key={grp.serviceName}
+                      className="kac-sheet overflow-hidden print:break-inside-avoid"
                     >
-                      <h2 className="text-sm font-bold truncate">{grp.serviceName}</h2>
-                      <span className="num text-sm font-bold" style={{ color: "var(--gold-text)" }}>
-                        {formatTaka(grp.serviceTotal)}
-                      </span>
-                    </div>
-                    <table className="kac-table">
-                      <thead>
-                        <tr>
-                          <th>Date</th>
-                          <th className="text-right">Daily Total</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {grp.days.map((d) => (
-                          <tr key={d.saleDate}>
-                            <td className="num text-xs">{formatDateDisplay(d.saleDate)}</td>
-                            <td className="text-right num font-medium">{formatTaka(d.total)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot>
-                        <tr>
-                          <td>Service Total</td>
-                          <td className="text-right num">{formatTaka(grp.serviceTotal)}</td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </section>
-                ))}
+                      <div
+                        className="px-4 py-3 border-b flex items-center justify-between gap-3"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          backgroundColor: "var(--bg-subtle)",
+                        }}
+                      >
+                        <div className="min-w-0 flex items-baseline gap-2">
+                          <h2 className="text-sm font-bold truncate" title={displayName}>
+                            {displayName}
+                          </h2>
+                          <span
+                            className="text-[11px] font-medium shrink-0"
+                            style={{ color: "var(--fg-muted)" }}
+                          >
+                            {grp.days.length} {grp.days.length === 1 ? "day" : "days"}
+                          </span>
+                        </div>
+                        <span
+                          className="num text-sm font-bold shrink-0 whitespace-nowrap"
+                          style={{ color: "var(--gold-text)" }}
+                        >
+                          {formatTaka(grp.serviceTotal)}
+                        </span>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="kac-table">
+                          <thead>
+                            <tr>
+                              <th>Date</th>
+                              <th className="text-right">Daily Total</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {grp.days.map((d) => (
+                              <tr key={d.saleDate}>
+                                <td className="num text-xs whitespace-nowrap">
+                                  <Link
+                                    href={`/sales?tab=range&start=${d.saleDate}&end=${d.saleDate}`}
+                                    className="hover:underline"
+                                  >
+                                    {formatDateDisplay(d.saleDate)}
+                                  </Link>
+                                </td>
+                                <td className="text-right num font-medium whitespace-nowrap">
+                                  {formatTaka(d.total)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot>
+                            <tr>
+                              <td>Service Total</td>
+                              <td className="text-right num whitespace-nowrap">
+                                {formatTaka(grp.serviceTotal)}
+                              </td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    </section>
+                  );
+                })}
               </div>
             )}
           </div>
-      ) : null}
+        );
+      })() : null}
 
       {allData ? (
           <div className="space-y-4">

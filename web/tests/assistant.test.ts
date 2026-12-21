@@ -103,6 +103,11 @@ describe("deterministic workshop assistant (zero-AI)", () => {
     const services = await answerWorkshopQuestion(db, "wash price", TODAY);
     expect(services.intent).toBe("services_list");
     expect((services.items?.length ?? 0) > 0).toBe(true);
+
+    const mechSales = await answerWorkshopQuestion(db, "Mechanical Service sales", TODAY);
+    expect(mechSales.intent).toBe("sales_by_service");
+    expect(mechSales.title).toContain("Mechanical Service");
+    expect((mechSales.items?.length ?? 0) > 0).toBe(true);
   });
 
   it("provides step-by-step how-to guides and falls back cleanly to universal search", async () => {

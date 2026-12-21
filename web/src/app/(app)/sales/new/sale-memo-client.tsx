@@ -4,7 +4,7 @@ import { useSave, useUnsavedWarning } from "@/lib/form-guards";
 import { normalizeMobile } from "@/lib/mobile";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
-import { Plus, Trash2, Check, UserCheck, Keyboard } from "@/components/ui/icons";
+import { Plus, Trash2, Check, UserCheck, Keyboard, Users, X } from "@/components/ui/icons";
 import { CAR_COLORS, PAYMENT_STATUSES, type PaymentStatus } from "@/lib/constants";
 import { formatTaka, percentOf, toDecimal } from "@/lib/money";
 import { createSaleMemoAction } from "@/app/actions/sales";
@@ -25,6 +25,7 @@ interface ServiceOption {
 interface MemoRowState {
   uid: number;
   staffId: string;
+  extraStaffIds: string[];
   customerMobile: string;
   carName: string;
   color: string;
@@ -72,6 +73,7 @@ export function SaleMemoClient({
     (uid: number): MemoRowState => ({
       uid,
       staffId: staff[0] ? String(staff[0].staffId) : "",
+      extraStaffIds: [],
       customerMobile: "01",
       carName: "",
       color: "",
@@ -104,6 +106,7 @@ export function SaleMemoClient({
       const base = makeBlankRow(uid);
       if (prevRow) {
         base.staffId = prevRow.staffId;
+        base.extraStaffIds = [...prevRow.extraStaffIds];
         base.customerMobile = prevRow.customerMobile || "01";
         base.carName = prevRow.carName;
         base.color = prevRow.color;
@@ -251,18 +254,28 @@ export function SaleMemoClient({
       setConfirmOpen(false);
       const payload = {
         saleDate,
-        rows: rows.map((r) => ({
-          staffId: Number(r.staffId),
-          customerMobile: r.customerMobile.trim(),
-          carName: r.carName.trim(),
-          color: (r.isCustomColor ? r.customColor : r.color).trim(),
-          carReg: r.carReg.trim(),
-          serviceId: Number(r.serviceId),
-          grossTotal: Number(toDecimal(r.grossTotal).toFixed(2)),
-          discountPercent: Number(toDecimal(r.discountPercent).toFixed(2)),
-          amountPaid: Number(toDecimal(r.amountPaid).toFixed(2)),
-          paymentStatus: r.paymentStatus,
-        })),
+        rows: rows.map((r) => {
+          const staffIds = Array.from(
+            new Set(
+              [r.staffId, ...r.extraStaffIds]
+                .map(Number)
+                .filter((id) => Number.isInteger(id) && id > 0)
+            )
+          );
+          return {
+            staffId: staffIds[0] ?? Number(r.staffId),
+            staffIds,
+            customerMobile: r.customerMobile.trim(),
+            carName: r.carName.trim(),
+            color: (r.isCustomColor ? r.customColor : r.color).trim(),
+            carReg: r.carReg.trim(),
+            serviceId: Number(r.serviceId),
+            grossTotal: Number(toDecimal(r.grossTotal).toFixed(2)),
+            discountPercent: Number(toDecimal(r.discountPercent).toFixed(2)),
+            amountPaid: Number(toDecimal(r.amountPaid).toFixed(2)),
+            paymentStatus: r.paymentStatus,
+          };
+        }),
       };
 
       const res = await createSaleMemoAction(payload);
@@ -388,9 +401,14 @@ export function SaleMemoClient({
                               id={`staff-${row.uid}`}
                               value={row.staffId}
                               aria-invalid={invalidKeys.has(`${row.uid}:staffId`) || undefined}
-                              onChange={(e) =>
-                                updateRow(row.uid, (r) => ({ ...r, staffId: e.target.value }))
-                              }
+                              onChange={(e) => {
+                                const nextPrimary = e.target.value;
+                                updateRow(row.uid, (r) => ({
+                                  ...r,
+                                  staffId: nextPrimary,
+                                  extraStaffIds: r.extraStaffIds.filter((id) => id !== nextPrimary),
+                                }));
+                              }}
                               className="kac-select kac-select-compact"
                             >
                               <option value="">Select staff</option>
@@ -677,6 +695,106 @@ export function SaleMemoClient({
                         </div>
                       </td>
                     </tr>
+                    {staff.length > 1 ? (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="py-2 pl-12 pr-4"
+                          style={{
+                            backgroundColor: "var(--bg-subtle)",
+                            borderTop: "1px dashed var(--border-subtle)",
+                          }}
+                        >
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span
+                              className="inline-flex items-center gap-1.5 font-semibold"
+                              style={{ color: "var(--fg-secondary)" }}
+                            >
+                              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                              Co-staff:
+                            </span>
+                            {row.extraStaffIds.map((extraId) => {
+                              const member = staff.find((st) => String(st.staffId) === extraId);
+                              if (!member) return null;
+                              return (
+                                <span
+                                  key={extraId}
+                                  className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    borderColor: "var(--border-strong)",
+                                    color: "var(--fg-primary)",
+                                  }}
+                                >
+                                  <span>{member.staffName}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateRow(row.uid, (r) => ({
+                                        ...r,
+                                        extraStaffIds: r.extraStaffIds.filter((id) => id !== extraId),
+                                      }))
+                                    }
+                                    aria-label={`Remove ${member.staffName} from row ${rowNum}`}
+                                    className="inline-flex items-center justify-center rounded-full p-0.5 hover:opacity-75 cursor-pointer"
+                                    style={{ color: "var(--fg-muted)" }}
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </span>
+                              );
+                            })}
+                            {(() => {
+                              const taken = new Set([row.staffId, ...row.extraStaffIds]);
+                              const available = staff.filter((st) => !taken.has(String(st.staffId)));
+                              if (available.length === 0) {
+                                return (
+                                  <span style={{ color: "var(--fg-muted)" }}>
+                                    All active staff assigned
+                                  </span>
+                                );
+                              }
+                              return (
+                                <>
+                                  <label htmlFor={`costaff-${row.uid}`} className="sr-only">
+                                    Row {rowNum} Add Co-Staff
+                                  </label>
+                                  <select
+                                    id={`costaff-${row.uid}`}
+                                    value=""
+                                    onChange={(e) => {
+                                      const nextId = e.target.value;
+                                      if (!nextId) return;
+                                      updateRow(row.uid, (r) =>
+                                        r.staffId === nextId || r.extraStaffIds.includes(nextId)
+                                          ? r
+                                          : { ...r, extraStaffIds: [...r.extraStaffIds, nextId] }
+                                      );
+                                    }}
+                                    className="kac-select kac-select-compact h-7 py-0 text-xs w-44"
+                                  >
+                                    <option value="">+ Add co-staff...</option>
+                                    {available.map((st) => (
+                                      <option key={st.staffId} value={st.staffId}>
+                                        {st.staffName}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </>
+                              );
+                            })()}
+                            {row.extraStaffIds.length > 0 ? (
+                              <span
+                                className="ml-auto text-[11px] font-medium"
+                                style={{ color: "var(--fg-muted)" }}
+                              >
+                                {row.extraStaffIds.length + 1} staff assigned to this service
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    ) : null}
                     {row.returningHint ? (
                       <tr>
                         <td colSpan={7} className="py-1.5 px-4" style={{ backgroundColor: "var(--gold-soft)" }}>

@@ -5,6 +5,8 @@ import { addMoney, percentOf, toDecimal, toMoneyNumber, toMoneyString } from "@/
 
 export interface SaleRowInput {
   staffId: number;
+  /** Optional full list of assigned staff (primary + co-staff) for a single service row. */
+  staffIds?: number[];
   customerMobile: string;
   carName: string;
   color: string;
@@ -33,6 +35,8 @@ export interface SaleListItem {
   serviceName: string;
   staffId: number;
   staffName: string;
+  staffIds: number[];
+  staffNames: string[];
   amountPaid: string;
   grossTotal: string | null;
   discountPercent: string | null;
@@ -173,6 +177,14 @@ export async function createSaleMemo(
   return runTransaction(db, async (tx) => {
     const memoId = await getNextMemoId(tx);
     const amounts = input.rows.map(computeSaleRowAmounts);
+    const resolvedStaffList = input.rows.map((row) => {
+      const raw = row.staffIds && row.staffIds.length > 0 ? row.staffIds : [row.staffId];
+      const unique = Array.from(new Set(raw.filter((id) => Number.isInteger(id) && id > 0)));
+      if (unique.length === 0) {
+        throw new Error("Select at least one staff member for each row.");
+      }
+      return unique;
+    });
 
     const sales = await tx.batch(
       input.rows.map((row, i) => ({
@@ -187,13 +199,17 @@ export async function createSaleMemo(
           row.color.trim(),
           row.carReg.trim(),
           row.serviceId,
-          row.staffId,
+          resolvedStaffList[i]![0]!,
           toMoneyNumber(amounts[i]!.amountPaid),
           row.paymentStatus,
         ],
       }))
     );
-    const lines = sales.map((sale, i) => ({ saleId: sale.lastInsertRowid, ...amounts[i]! }));
+    const lines = sales.map((sale, i) => ({
+      saleId: sale.lastInsertRowid,
+      staffIds: resolvedStaffList[i]!,
+      ...amounts[i]!,
+    }));
 
     await tx.batch(
       lines.map((line) => ({
@@ -202,6 +218,20 @@ export async function createSaleMemo(
         args: [line.saleId, toMoneyString(line.grossTotal), toMoneyString(line.discountPercent), toMoneyString(line.discountAmount)],
       }))
     );
+
+    // Persist multi-staff assignments in app_sale_staff while main_sale.stuff_id holds the primary staff
+    const extraStaffStmts = lines.flatMap((line) =>
+      line.staffIds.length > 1
+        ? line.staffIds.map((staffId, sortOrder) => ({
+            sql: `INSERT OR IGNORE INTO app_sale_staff (sale_id, stuff_id, sort_order)
+                  VALUES (?, ?, ?)`,
+            args: [line.saleId, staffId, sortOrder],
+          }))
+        : []
+    );
+    if (extraStaffStmts.length > 0) {
+      await tx.batch(extraStaffStmts);
+    }
 
     const owing = lines.filter((line) => line.dueAmount.greaterThan(0));
     const dues = owing.length
@@ -224,24 +254,55 @@ export async function createSaleMemo(
   });
 }
 
-function mapSaleRows(rows: RawSaleRow[]): SaleListItem[] {
-  return rows.map((r) => ({
-    saleId: r.sale_id,
-    memoId: r.memo_id ?? 0,
-    saleDate: r.sale_date,
-    customerMobile: r.customer_name ?? "",
-    carName: r.car_name ?? "",
-    color: r.color ?? "",
-    carReg: r.car_reg ?? "",
-    serviceId: r.service_id,
-    serviceName: r.service_name ?? "—",
-    staffId: r.stuff_id,
-    staffName: r.stuff_name ?? "—",
-    amountPaid: toMoneyString(r.sale_total),
-    grossTotal: r.gross_total ? toMoneyString(r.gross_total) : null,
-    discountPercent: r.discount_percent ? toMoneyString(r.discount_percent) : null,
-    paymentStatus: (r.payment_status || "unpaid") as PaymentStatus,
-  }));
+async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem[]> {
+  if (rows.length === 0) return [];
+
+  const staffMap = new Map<number, Array<{ id: number; name: string }>>();
+  const saleIds = rows.map((r) => r.sale_id);
+  const CHUNK_SIZE = 500;
+  for (let i = 0; i < saleIds.length; i += CHUNK_SIZE) {
+    const chunk = saleIds.slice(i, i + CHUNK_SIZE);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const links = await db.all<{ sale_id: number; stuff_id: number; stuff_name: string }>(
+      `SELECT ass.sale_id, ass.stuff_id, COALESCE(st.stuff_name, '—') AS stuff_name
+       FROM app_sale_staff ass
+       LEFT JOIN main_stuff st ON st.stuff_id = ass.stuff_id
+       WHERE ass.sale_id IN (${placeholders})
+       ORDER BY ass.sort_order ASC, ass.stuff_id ASC`,
+      ...chunk
+    );
+    for (const l of links) {
+      const list = staffMap.get(l.sale_id) ?? [];
+      list.push({ id: l.stuff_id, name: l.stuff_name });
+      staffMap.set(l.sale_id, list);
+    }
+  }
+
+  return rows.map((r) => {
+    const linked = staffMap.get(r.sale_id);
+    const primaryName = r.stuff_name ?? "—";
+    const staffIds = linked && linked.length > 0 ? linked.map((l) => l.id) : [r.stuff_id];
+    const staffNames = linked && linked.length > 0 ? linked.map((l) => l.name) : [primaryName];
+    return {
+      saleId: r.sale_id,
+      memoId: r.memo_id ?? 0,
+      saleDate: r.sale_date,
+      customerMobile: r.customer_name ?? "",
+      carName: r.car_name ?? "",
+      color: r.color ?? "",
+      carReg: r.car_reg ?? "",
+      serviceId: r.service_id,
+      serviceName: r.service_name ?? "—",
+      staffId: r.stuff_id,
+      staffName: staffNames.join(", "),
+      staffIds,
+      staffNames,
+      amountPaid: toMoneyString(r.sale_total),
+      grossTotal: r.gross_total ? toMoneyString(r.gross_total) : null,
+      discountPercent: r.discount_percent ? toMoneyString(r.discount_percent) : null,
+      paymentStatus: (r.payment_status || "unpaid") as PaymentStatus,
+    };
+  });
 }
 
 export async function listSalesToday(
@@ -278,7 +339,7 @@ export async function listSalesToday(
   );
 
   return {
-    items: mapSaleRows(rows),
+    items: await hydrateSaleRows(db, rows),
     page: clampedPage,
     totalPages,
     totalCount: summary.c,
@@ -324,7 +385,7 @@ export async function listSalesRange(
   );
 
   return {
-    items: mapSaleRows(rows),
+    items: await hydrateSaleRows(db, rows),
     page: safePage,
     totalPages,
     totalCount: summary.c,
@@ -377,7 +438,7 @@ export async function listSalesAll(
   );
 
   return {
-    items: mapSaleRows(rows),
+    items: await hydrateSaleRows(db, rows),
     page: safePage,
     totalPages,
     totalCount: summary.c,
@@ -392,33 +453,44 @@ export async function listSalesByService(
   const rows = await db.all<{
     service_name: string;
     sale_date: string;
-    day_total: number | string;
+    sale_total: string;
   }>(
     `SELECT
        COALESCE(sv.service_name, 'Unassigned Service') AS service_name,
        s.sale_date,
-       SUM(s.sale_total) AS day_total
+       CAST(s.sale_total AS TEXT) AS sale_total
      FROM main_sale s
      LEFT JOIN main_service sv ON sv.service_id = s.service_id
      WHERE s.sale_date BETWEEN ? AND ?
-     GROUP BY sv.service_name, s.sale_date
-     ORDER BY sv.service_name ASC, s.sale_date ASC`,
+     ORDER BY COALESCE(sv.service_name, 'Unassigned Service') ASC, s.sale_date ASC`,
     options.startDate,
     options.endDate
   );
 
-  const map = new Map<string, Array<{ saleDate: string; total: string }>>();
+  // Aggregate per service and calendar date using exact Decimal.js arithmetic
+  // (avoids SQLite IEEE-754 float drift and guarantees unique saleDate keys per group).
+  const map = new Map<string, Map<string, Decimal>>();
   let grandTotal = new Decimal(0);
 
   for (const r of rows) {
-    const dayDec = toDecimal(r.day_total);
-    grandTotal = grandTotal.plus(dayDec);
-    const list = map.get(r.service_name) ?? [];
-    list.push({ saleDate: r.sale_date, total: toMoneyString(dayDec) });
-    map.set(r.service_name, list);
+    const val = toDecimal(r.sale_total);
+    grandTotal = grandTotal.plus(val);
+    let dayMap = map.get(r.service_name);
+    if (!dayMap) {
+      dayMap = new Map<string, Decimal>();
+      map.set(r.service_name, dayMap);
+    }
+    const prev = dayMap.get(r.sale_date) ?? new Decimal(0);
+    dayMap.set(r.sale_date, prev.plus(val));
   }
 
-  const groups: ServiceSalesGroup[] = Array.from(map.entries()).map(([serviceName, days]) => {
+  const groups: ServiceSalesGroup[] = Array.from(map.entries()).map(([serviceName, dayMap]) => {
+    const days = Array.from(dayMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([saleDate, totalDec]) => ({
+        saleDate,
+        total: toMoneyString(totalDec),
+      }));
     const serviceTotal = addMoney(...days.map((d) => d.total));
     return {
       serviceName,
@@ -427,7 +499,11 @@ export async function listSalesByService(
     };
   });
 
-  groups.sort((a, b) => toDecimal(b.serviceTotal).comparedTo(toDecimal(a.serviceTotal)));
+  groups.sort(
+    (a, b) =>
+      toDecimal(b.serviceTotal).comparedTo(toDecimal(a.serviceTotal)) ||
+      a.serviceName.localeCompare(b.serviceName)
+  );
 
   return {
     groups,
@@ -441,6 +517,7 @@ export async function deleteSale(db: Db, saleId: number): Promise<void> {
   await runTransaction(db, async (tx) => {
     await tx.run("DELETE FROM app_due_payment WHERE due_id IN (SELECT due_id FROM main_dues WHERE memo_id_id = ?)", saleId);
     await tx.run("DELETE FROM main_dues WHERE memo_id_id = ?", saleId);
+    await tx.run("DELETE FROM app_sale_staff WHERE sale_id = ?", saleId);
     await tx.run("DELETE FROM app_sale_meta WHERE sale_id = ?", saleId);
     await tx.run("DELETE FROM main_sale WHERE sale_id = ?", saleId);
   });

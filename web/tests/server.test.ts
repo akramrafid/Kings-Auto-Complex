@@ -4,14 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveDatePreset } from "@/lib/dates";
 import { getDb, runTransaction, type Db } from "@/lib/db";
 import { toDecimal } from "@/lib/money";
-import { createCar, createItem, createStaff, getCarById, getItemById, getServiceById, getStaffById, updateStaff } from "@/server/catalog";
+import { createCar, createItem, createStaff, deleteStaffSafe, getCarById, getItemById, getServiceById, getStaffById, updateStaff } from "@/server/catalog";
 import { collectDuePayment } from "@/server/dues";
 import { createExpenses, deleteExpense, getExpenseById, updateExpense } from "@/server/expenses";
 import { createJobcard, deleteJobcard, getJobcardDetail, listJobcards } from "@/server/jobcards";
 import { getReportRangePref, saveReportRangePref } from "@/server/prefs";
 import { getDashboardData, getMonthlyStatement, globalSearch } from "@/server/reports";
 import { createSalaryPayment, deleteSalaryPayment, getSalaryById, getSalaryPeriodSummary } from "@/server/salary";
-import { createSaleMemo, deleteSale, lookupVehicleByMobile } from "@/server/sales";
+import { createSaleMemo, deleteSale, listSalesRange, listSalesToday, lookupVehicleByMobile } from "@/server/sales";
 import { buyStock, deleteStock, getItemStockInfo, listStocks } from "@/server/stock";
 import { copyOfAnonDb } from "./anon-db";
 
@@ -213,6 +213,50 @@ it("fills the date buttons", () => {
   expect(resolveDatePreset("this-month", TODAY)).toEqual({ startDate: "2026-12-01", endDate: TODAY });
   expect(resolveDatePreset("last-month", "2026-01-05")).toEqual({ startDate: "2025-12-01", endDate: "2025-12-31" });
   expect(resolveDatePreset("salary-period", TODAY)).toEqual({ startDate: "2026-12-15", endDate: "2027-01-14" });
+});
+
+it("assigns multiple co-staff to a single service row without doubling revenue and protects co-staff from deletion", async () => {
+  const helperId = await createStaff(db, {
+    joinDate: TODAY,
+    staffName: "Helper Rafiq",
+    fatherName: "",
+    nid: "",
+    address: "",
+    mobile: "01811223344",
+    monthlySalary: 12000,
+    dutyDays: 30,
+  });
+
+  const saved = await memo({
+    staffId: 7,
+    staffIds: [7, 8, helperId, 8], // duplicate 8 must deduplicate cleanly
+    carName: "Multi-Staff Crown",
+    grossTotal: 2500,
+    amountPaid: 2500,
+    paymentStatus: "bkash",
+  });
+  expect(saved.saleIds).toHaveLength(1);
+  expect(saved.grandPaid).toBe("2500.00");
+
+  const todaySales = await listSalesToday(db, TODAY);
+  const row = todaySales.items.find((s) => s.saleId === saved.saleIds[0]);
+  expect(row).toBeDefined();
+  expect(row!.amountPaid).toBe("2500.00");
+  expect(row!.staffIds).toEqual([7, 8, helperId]);
+  expect(row!.staffName).toBe("Sumon Sarkar, Fahim Chowdhury, Helper Rafiq");
+
+  const rangeSales = await listSalesRange(db, { startDate: TODAY, endDate: TODAY });
+  const rangeRow = rangeSales.items.find((s) => s.saleId === saved.saleIds[0]);
+  expect(rangeRow?.staffName).toBe("Sumon Sarkar, Fahim Chowdhury, Helper Rafiq");
+
+  // Co-staff (even without primary main_sale.stuff_id) cannot be hard-deleted while linked
+  const blocked = await deleteStaffSafe(db, helperId);
+  expect(blocked.ok).toBe(false);
+
+  // Deleting the sale cleans up app_sale_staff and allows deleting the unused helper
+  await deleteSale(db, saved.saleIds[0]!);
+  const allowed = await deleteStaffSafe(db, helperId);
+  expect(allowed.ok).toBe(true);
 });
 
 it("undoes a half-finished save, and refuses to start on a missing database", async () => {

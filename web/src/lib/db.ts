@@ -36,6 +36,8 @@ const globalForDb = globalThis as unknown as {
   __kacInitPromise?: Promise<Db>;
 };
 
+const APP_SCHEMA_VERSION = "v2-app-sale-staff";
+
 const APP_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS app_user (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,6 +92,15 @@ const APP_SCHEMA_SQL = `
     discount_percent TEXT NOT NULL DEFAULT '0',
     discount_amount TEXT NOT NULL DEFAULT '0'
   );
+
+  CREATE TABLE IF NOT EXISTS app_sale_staff (
+    sale_id INTEGER NOT NULL REFERENCES main_sale(sale_id) ON DELETE CASCADE,
+    stuff_id INTEGER NOT NULL REFERENCES main_stuff(stuff_id) ON DELETE CASCADE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (sale_id, stuff_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_app_sale_staff_stuff ON app_sale_staff(stuff_id);
 
   CREATE TABLE IF NOT EXISTS app_report_prefs (
     pref_key TEXT PRIMARY KEY,
@@ -324,9 +335,10 @@ export async function openTursoDatabase(url: string, authToken?: string): Promis
 export async function getDb(): Promise<Db> {
   const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
   const tursoToken = process.env.TURSO_AUTH_TOKEN?.trim();
-  const dbKey = tursoUrl
+  const baseKey = tursoUrl
     ? `turso:${tursoUrl}:${tursoToken ? "auth" : "noauth"}`
     : `file:${resolveDatabasePath()}`;
+  const dbKey = `${baseKey}#${APP_SCHEMA_VERSION}`;
 
   if (globalForDb.__kacDb && globalForDb.__kacDbKey === dbKey) {
     return globalForDb.__kacDb;

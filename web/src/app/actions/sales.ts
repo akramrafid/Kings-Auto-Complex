@@ -10,6 +10,7 @@ import { createSaleMemo, deleteSale } from "@/server/sales";
 
 const saleRowSchema = z.object({
   staffId: z.coerce.number().int().positive("Select a staff member."),
+  staffIds: z.array(z.coerce.number().int().positive("Select a valid staff member.")).min(1).optional(),
   customerMobile: z
     .string()
     .trim()

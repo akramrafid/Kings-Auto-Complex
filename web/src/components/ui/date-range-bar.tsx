@@ -46,12 +46,26 @@ export function DateRangeBar({
     const params = new URLSearchParams(searchParams.toString());
     params.set("all", "1");
     params.delete("page");
+    if (extraParams) {
+      for (const [k, v] of Object.entries(extraParams)) {
+        params.set(k, v);
+      }
+    }
     router.push(`${pathname}?${params.toString()}`);
   };
+  const rangeKey = `${startDate}|${endDate}`;
+  const [syncedKey, setSyncedKey] = useState(rangeKey);
   const [start, setStart] = useState(startDate);
   const [end, setEnd] = useState(endDate);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  if (syncedKey !== rangeKey) {
+    setSyncedKey(rangeKey);
+    setStart(startDate);
+    setEnd(endDate);
+    setError(null);
+  }
 
   const applyRange = (nextStart: string, nextEnd: string) => {
     if (!nextStart || !nextEnd) {

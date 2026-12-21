@@ -1610,6 +1610,17 @@ a {
     box-shadow: none !important;
   }
 
+  .kac-service-banner,
+  .kac-service-banner * {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .kac-service-banner {
+    border: 1.5px solid #000000 !important;
+    border-radius: 0 !important;
+  }
+
   .kac-badge {
     background: #ffffff !important;
     border: 1px solid #444444 !important;
