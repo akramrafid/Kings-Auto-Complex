@@ -18,8 +18,8 @@ export default async function SalaryListPage({
   await requirePageSession();
   const params = await searchParams;
   const query = params.q?.trim() ?? "";
-  const db = getDb();
-  const { items, page, totalPages, totalCount } = listSalaries(db, { query, page: Number(params.page) || 1 });
+  const db = await getDb();
+  const { items, page, totalPages, totalCount } = await listSalaries(db, { query, page: Number(params.page) || 1 });
 
   return (
     <div className="space-y-4">

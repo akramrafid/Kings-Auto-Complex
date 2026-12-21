@@ -31,7 +31,7 @@ export default async function StaffSalaryReportPage({
   const staffId = Number(id);
   if (!Number.isInteger(staffId) || staffId <= 0) notFound();
 
-  const db = getDb();
+  const db = await getDb();
   const today = todayInDhaka();
   const fallback = defaultSalaryPeriod(today);
   const startDate =
@@ -39,7 +39,7 @@ export default async function StaffSalaryReportPage({
   const endDate =
     isValidIsoDate(sp.end) && sp.end >= startDate ? sp.end : fallback.endDate;
 
-  const summary = getSalaryPeriodSummary(db, { staffId, startDate, endDate });
+  const summary = await getSalaryPeriodSummary(db, { staffId, startDate, endDate });
   if (!summary) notFound();
 
   return (

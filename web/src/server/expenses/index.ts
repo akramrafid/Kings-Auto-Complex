@@ -1,6 +1,5 @@
-import type { DatabaseSync } from "node:sqlite";
 import { PAGE_SIZE } from "@/lib/constants";
-import { runTransaction } from "@/lib/db";
+import { runTransaction, type Db } from "@/lib/db";
 import { toMoneyNumber, toMoneyString } from "@/lib/money";
 
 export interface ExpenseRecord {
@@ -18,14 +17,14 @@ export interface PaginatedExpensesResult {
   totalAmount: string;
 }
 
-function mapExpenses(
-  rows: Array<{
-    cost_id: number;
-    cost_date: string;
-    cost_name: string | null;
-    cost_amount: string;
-  }>
-): ExpenseRecord[] {
+interface RawExpenseRow {
+  cost_id: number;
+  cost_date: string;
+  cost_name: string | null;
+  cost_amount: string;
+}
+
+function mapExpenses(rows: RawExpenseRow[]): ExpenseRecord[] {
   return rows.map((r) => ({
     costId: r.cost_id,
     costDate: r.cost_date,
@@ -39,52 +38,54 @@ function cleanCostName(name: string | null): string {
   return name.trim().toLowerCase() === "none" ? "" : name;
 }
 
-export function createExpenses(
-  db: DatabaseSync,
+export async function createExpenses(
+  db: Db,
   input: { costDate: string; rows: Array<{ costName: string; costAmount: string | number }> }
-): number[] {
+): Promise<number[]> {
   if (input.rows.length === 0) {
     throw new Error("Add at least one expense row.");
   }
 
-  return runTransaction(db, () => {
-    const stmt = db.prepare(
-      "INSERT INTO main_cost (cost_date, cost_name, cost_amount) VALUES (?, ?, ?)"
-    );
+  return runTransaction(db, async (tx) => {
     const ids: number[] = [];
     for (const row of input.rows) {
       const cleanName = row.costName.trim() || null;
-      const info = stmt.run(input.costDate, cleanName, toMoneyNumber(row.costAmount));
-      ids.push(Number(info.lastInsertRowid));
+      const info = await tx.run(
+        "INSERT INTO main_cost (cost_date, cost_name, cost_amount) VALUES (?, ?, ?)",
+        input.costDate,
+        cleanName,
+        toMoneyNumber(row.costAmount)
+      );
+      ids.push(info.lastInsertRowid);
     }
     return ids;
   });
 }
 
-export function listExpensesToday(
-  db: DatabaseSync,
+export async function listExpensesToday(
+  db: Db,
   today: string,
   page = 1
-): PaginatedExpensesResult {
-  const summary = db
-    .prepare(
-      "SELECT COUNT(*) AS c, COALESCE(SUM(cost_amount), 0) AS total FROM main_cost WHERE cost_date = ?"
-    )
-    .get(today) as { c: number; total: number | string };
+): Promise<PaginatedExpensesResult> {
+  const summary = (await db.get<{ c: number; total: number | string }>(
+    "SELECT COUNT(*) AS c, COALESCE(SUM(cost_amount), 0) AS total FROM main_cost WHERE cost_date = ?",
+    today
+  )) ?? { c: 0, total: 0 };
 
   const totalPages = Math.max(1, Math.ceil(summary.c / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, Math.floor(page)), totalPages);
   const offset = (safePage - 1) * PAGE_SIZE;
 
-  const rows = db
-    .prepare(
-      `SELECT cost_id, cost_date, cost_name, CAST(cost_amount AS TEXT) AS cost_amount
-       FROM main_cost
-       WHERE cost_date = ?
-       ORDER BY cost_id DESC
-       LIMIT ? OFFSET ?`
-    )
-    .all(today, PAGE_SIZE, offset) as Parameters<typeof mapExpenses>[0];
+  const rows = await db.all<RawExpenseRow>(
+    `SELECT cost_id, cost_date, cost_name, CAST(cost_amount AS TEXT) AS cost_amount
+     FROM main_cost
+     WHERE cost_date = ?
+     ORDER BY cost_id DESC
+     LIMIT ? OFFSET ?`,
+    today,
+    PAGE_SIZE,
+    offset
+  );
 
   return {
     items: mapExpenses(rows),
@@ -95,17 +96,17 @@ export function listExpensesToday(
   };
 }
 
-export function listExpensesRange(
-  db: DatabaseSync,
+export async function listExpensesRange(
+  db: Db,
   options: { startDate: string; endDate: string; page?: number; allRows?: boolean }
-): PaginatedExpensesResult {
-  const summary = db
-    .prepare(
-      `SELECT COUNT(*) AS c, COALESCE(SUM(cost_amount), 0) AS total
-       FROM main_cost
-       WHERE cost_date BETWEEN ? AND ?`
-    )
-    .get(options.startDate, options.endDate) as { c: number; total: number | string };
+): Promise<PaginatedExpensesResult> {
+  const summary = (await db.get<{ c: number; total: number | string }>(
+    `SELECT COUNT(*) AS c, COALESCE(SUM(cost_amount), 0) AS total
+     FROM main_cost
+     WHERE cost_date BETWEEN ? AND ?`,
+    options.startDate,
+    options.endDate
+  )) ?? { c: 0, total: 0 };
 
   const totalPages = Math.max(1, Math.ceil(summary.c / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, Math.floor(options.page ?? 1)), totalPages);
@@ -116,15 +117,14 @@ export function listExpensesRange(
     ? [options.startDate, options.endDate]
     : [options.startDate, options.endDate, PAGE_SIZE, offset];
 
-  const rows = db
-    .prepare(
-      `SELECT cost_id, cost_date, cost_name, CAST(cost_amount AS TEXT) AS cost_amount
-       FROM main_cost
-       WHERE cost_date BETWEEN ? AND ?
-       ORDER BY cost_id DESC
-       ${limitClause}`
-    )
-    .all(...params) as Parameters<typeof mapExpenses>[0];
+  const rows = await db.all<RawExpenseRow>(
+    `SELECT cost_id, cost_date, cost_name, CAST(cost_amount AS TEXT) AS cost_amount
+     FROM main_cost
+     WHERE cost_date BETWEEN ? AND ?
+     ORDER BY cost_id DESC
+     ${limitClause}`,
+    ...params
+  );
 
   return {
     items: mapExpenses(rows),
@@ -135,32 +135,34 @@ export function listExpensesRange(
   };
 }
 
-export function listExpensesAll(
-  db: DatabaseSync,
+export async function listExpensesAll(
+  db: Db,
   options: { search?: string; page?: number }
-): PaginatedExpensesResult {
+): Promise<PaginatedExpensesResult> {
   const search = options.search?.trim() ?? "";
-  const summary = db
-    .prepare(
-      `SELECT COUNT(*) AS c, COALESCE(SUM(cost_amount), 0) AS total
-       FROM main_cost
-       WHERE (? = '' OR COALESCE(cost_name, '') LIKE '%' || ? || '%')`
-    )
-    .get(search, search) as { c: number; total: number | string };
+  const summary = (await db.get<{ c: number; total: number | string }>(
+    `SELECT COUNT(*) AS c, COALESCE(SUM(cost_amount), 0) AS total
+     FROM main_cost
+     WHERE (? = '' OR COALESCE(cost_name, '') LIKE '%' || ? || '%')`,
+    search,
+    search
+  )) ?? { c: 0, total: 0 };
 
   const totalPages = Math.max(1, Math.ceil(summary.c / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, Math.floor(options.page ?? 1)), totalPages);
   const offset = (safePage - 1) * PAGE_SIZE;
 
-  const rows = db
-    .prepare(
-      `SELECT cost_id, cost_date, cost_name, CAST(cost_amount AS TEXT) AS cost_amount
-       FROM main_cost
-       WHERE (? = '' OR COALESCE(cost_name, '') LIKE '%' || ? || '%')
-       ORDER BY cost_id DESC
-       LIMIT ? OFFSET ?`
-    )
-    .all(search, search, PAGE_SIZE, offset) as Parameters<typeof mapExpenses>[0];
+  const rows = await db.all<RawExpenseRow>(
+    `SELECT cost_id, cost_date, cost_name, CAST(cost_amount AS TEXT) AS cost_amount
+     FROM main_cost
+     WHERE (? = '' OR COALESCE(cost_name, '') LIKE '%' || ? || '%')
+     ORDER BY cost_id DESC
+     LIMIT ? OFFSET ?`,
+    search,
+    search,
+    PAGE_SIZE,
+    offset
+  );
 
   return {
     items: mapExpenses(rows),
@@ -171,30 +173,28 @@ export function listExpensesAll(
   };
 }
 
-export function getExpenseById(db: DatabaseSync, costId: number): ExpenseRecord | null {
-  const row = db
-    .prepare(
-      "SELECT cost_id, cost_date, cost_name, CAST(cost_amount AS TEXT) AS cost_amount FROM main_cost WHERE cost_id = ?"
-    )
-    .get(costId) as
-    | { cost_id: number; cost_date: string; cost_name: string | null; cost_amount: string }
-    | undefined;
+export async function getExpenseById(db: Db, costId: number): Promise<ExpenseRecord | null> {
+  const row = await db.get<RawExpenseRow>(
+    "SELECT cost_id, cost_date, cost_name, CAST(cost_amount AS TEXT) AS cost_amount FROM main_cost WHERE cost_id = ?",
+    costId
+  );
   if (!row) return null;
   return mapExpenses([row])[0] ?? null;
 }
 
-export function updateExpense(
-  db: DatabaseSync,
+export async function updateExpense(
+  db: Db,
   costId: number,
   input: { costName: string; costAmount: string | number }
-): void {
-  db.prepare("UPDATE main_cost SET cost_name = ?, cost_amount = ? WHERE cost_id = ?").run(
+): Promise<void> {
+  await db.run(
+    "UPDATE main_cost SET cost_name = ?, cost_amount = ? WHERE cost_id = ?",
     input.costName.trim() || null,
     toMoneyNumber(input.costAmount),
     costId
   );
 }
 
-export function deleteExpense(db: DatabaseSync, costId: number): void {
-  db.prepare("DELETE FROM main_cost WHERE cost_id = ?").run(costId);
+export async function deleteExpense(db: Db, costId: number): Promise<void> {
+  await db.run("DELETE FROM main_cost WHERE cost_id = ?", costId);
 }

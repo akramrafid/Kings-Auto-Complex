@@ -20,8 +20,8 @@ export default async function DuesPage({
   const query = params.q?.trim() ?? "";
   const pendingOnly = params.filter === "pending";
 
-  const db = getDb();
-  const data = listDues(db, { query, pendingOnly });
+  const db = await getDb();
+  const data = await listDues(db, { query, pendingOnly });
 
   return (
     <div className="space-y-4">

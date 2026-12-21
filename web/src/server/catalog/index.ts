@@ -1,5 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
-import { runTransaction } from "@/lib/db";
+import { runTransaction, type Db } from "@/lib/db";
 import { toMoneyNumber } from "@/lib/money";
 
 export interface ServiceRecord {
@@ -43,35 +42,36 @@ export interface CarRecord {
 // Services (main_service)
 // ---------------------------------------------------------------------------
 
-export function listServices(
-  db: DatabaseSync,
+export async function listServices(
+  db: Db,
   options?: { includeArchived?: boolean; search?: string }
-): ServiceRecord[] {
+): Promise<ServiceRecord[]> {
   const includeArchived = options?.includeArchived ?? true;
   const search = options?.search?.trim() ?? "";
 
-  const rows = db
-    .prepare(
-      `SELECT
-         s.service_id,
-         s.service_name,
-         CAST(s.service_charge AS TEXT) AS service_charge,
-         (SELECT COUNT(*) FROM main_sale ms WHERE ms.service_id = s.service_id) AS sale_count,
-         CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
-       FROM main_service s
-       LEFT JOIN app_archived_entity a
-         ON a.entity_type = 'service' AND a.entity_id = s.service_id
-       WHERE (? = 1 OR a.entity_id IS NULL)
-         AND (? = '' OR s.service_name LIKE '%' || ? || '%')
-       ORDER BY is_archived ASC, s.service_id ASC`
-    )
-    .all(includeArchived ? 1 : 0, search, search) as Array<{
+  const rows = await db.all<{
     service_id: number;
     service_name: string;
     service_charge: string;
     sale_count: number;
     is_archived: number;
-  }>;
+  }>(
+    `SELECT
+       s.service_id,
+       s.service_name,
+       CAST(s.service_charge AS TEXT) AS service_charge,
+       (SELECT COUNT(*) FROM main_sale ms WHERE ms.service_id = s.service_id) AS sale_count,
+       CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
+     FROM main_service s
+     LEFT JOIN app_archived_entity a
+       ON a.entity_type = 'service' AND a.entity_id = s.service_id
+     WHERE (? = 1 OR a.entity_id IS NULL)
+       AND (? = '' OR s.service_name LIKE '%' || ? || '%')
+     ORDER BY is_archived ASC, s.service_id ASC`,
+    includeArchived ? 1 : 0,
+    search,
+    search
+  );
 
   return rows.map((r) => ({
     serviceId: r.service_id,
@@ -82,29 +82,26 @@ export function listServices(
   }));
 }
 
-export function getServiceById(db: DatabaseSync, serviceId: number): ServiceRecord | null {
-  const r = db
-    .prepare(
-      `SELECT
-         s.service_id,
-         s.service_name,
-         CAST(s.service_charge AS TEXT) AS service_charge,
-         (SELECT COUNT(*) FROM main_sale ms WHERE ms.service_id = s.service_id) AS sale_count,
-         CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
-       FROM main_service s
-       LEFT JOIN app_archived_entity a
-         ON a.entity_type = 'service' AND a.entity_id = s.service_id
-       WHERE s.service_id = ?`
-    )
-    .get(serviceId) as
-    | {
-        service_id: number;
-        service_name: string;
-        service_charge: string;
-        sale_count: number;
-        is_archived: number;
-      }
-    | undefined;
+export async function getServiceById(db: Db, serviceId: number): Promise<ServiceRecord | null> {
+  const r = await db.get<{
+    service_id: number;
+    service_name: string;
+    service_charge: string;
+    sale_count: number;
+    is_archived: number;
+  }>(
+    `SELECT
+       s.service_id,
+       s.service_name,
+       CAST(s.service_charge AS TEXT) AS service_charge,
+       (SELECT COUNT(*) FROM main_sale ms WHERE ms.service_id = s.service_id) AS sale_count,
+       CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
+     FROM main_service s
+     LEFT JOIN app_archived_entity a
+       ON a.entity_type = 'service' AND a.entity_id = s.service_id
+     WHERE s.service_id = ?`,
+    serviceId
+  );
 
   if (!r) return null;
   return {
@@ -116,35 +113,39 @@ export function getServiceById(db: DatabaseSync, serviceId: number): ServiceReco
   };
 }
 
-export function createService(
-  db: DatabaseSync,
+export async function createService(
+  db: Db,
   input: { serviceName: string; serviceCharge: string | number }
-): number {
-  const info = db
-    .prepare("INSERT INTO main_service (service_name, service_charge) VALUES (?, ?)")
-    .run(input.serviceName.trim(), toMoneyNumber(input.serviceCharge));
-  return Number(info.lastInsertRowid);
+): Promise<number> {
+  const info = await db.run(
+    "INSERT INTO main_service (service_name, service_charge) VALUES (?, ?)",
+    input.serviceName.trim(),
+    toMoneyNumber(input.serviceCharge)
+  );
+  return info.lastInsertRowid;
 }
 
-export function updateService(
-  db: DatabaseSync,
+export async function updateService(
+  db: Db,
   serviceId: number,
   input: { serviceName: string; serviceCharge: string | number }
-): void {
-  db.prepare("UPDATE main_service SET service_name = ?, service_charge = ? WHERE service_id = ?").run(
+): Promise<void> {
+  await db.run(
+    "UPDATE main_service SET service_name = ?, service_charge = ? WHERE service_id = ?",
     input.serviceName.trim(),
     toMoneyNumber(input.serviceCharge),
     serviceId
   );
 }
 
-export function deleteServiceSafe(
-  db: DatabaseSync,
+export async function deleteServiceSafe(
+  db: Db,
   serviceId: number
-): { ok: true } | { ok: false; error: string; saleCount: number } {
-  const row = db
-    .prepare("SELECT COUNT(*) as c FROM main_sale WHERE service_id = ?")
-    .get(serviceId) as { c: number };
+): Promise<{ ok: true } | { ok: false; error: string; saleCount: number }> {
+  const row = (await db.get<{ c: number }>(
+    "SELECT COUNT(*) as c FROM main_sale WHERE service_id = ?",
+    serviceId
+  )) ?? { c: 0 };
   if (row.c > 0) {
     return {
       ok: false,
@@ -152,22 +153,31 @@ export function deleteServiceSafe(
       error: `Cannot delete this service because ${row.c} historical sale record(s) reference it. Deactivate it instead to preserve past financial statements.`,
     };
   }
-  db.prepare("DELETE FROM app_archived_entity WHERE entity_type = 'service' AND entity_id = ?").run(
-    serviceId
-  );
-  db.prepare("DELETE FROM main_service WHERE service_id = ?").run(serviceId);
+  await runTransaction(db, async (tx) => {
+    await tx.run(
+      "DELETE FROM app_archived_entity WHERE entity_type = 'service' AND entity_id = ?",
+      serviceId
+    );
+    await tx.run("DELETE FROM main_service WHERE service_id = ?", serviceId);
+  });
   return { ok: true };
 }
 
-export function setServiceArchived(db: DatabaseSync, serviceId: number, archived: boolean): void {
+export async function setServiceArchived(
+  db: Db,
+  serviceId: number,
+  archived: boolean
+): Promise<void> {
   if (archived) {
-    db.prepare(
-      "INSERT OR IGNORE INTO app_archived_entity (entity_type, entity_id) VALUES ('service', ?)"
-    ).run(serviceId);
+    await db.run(
+      "INSERT OR IGNORE INTO app_archived_entity (entity_type, entity_id) VALUES ('service', ?)",
+      serviceId
+    );
   } else {
-    db.prepare(
-      "DELETE FROM app_archived_entity WHERE entity_type = 'service' AND entity_id = ?"
-    ).run(serviceId);
+    await db.run(
+      "DELETE FROM app_archived_entity WHERE entity_type = 'service' AND entity_id = ?",
+      serviceId
+    );
   }
 }
 
@@ -175,36 +185,14 @@ export function setServiceArchived(db: DatabaseSync, serviceId: number, archived
 // Staff (main_stuff)
 // ---------------------------------------------------------------------------
 
-export function listStaff(
-  db: DatabaseSync,
+export async function listStaff(
+  db: Db,
   options?: { includeArchived?: boolean; search?: string }
-): StaffRecord[] {
+): Promise<StaffRecord[]> {
   const includeArchived = options?.includeArchived ?? true;
   const search = options?.search?.trim() ?? "";
 
-  const rows = db
-    .prepare(
-      `SELECT
-         st.stuff_id,
-         COALESCE(st.join_date, '') AS join_date,
-         COALESCE(st.stuff_name, '') AS stuff_name,
-         COALESCE(st.stuff_father, '') AS stuff_father,
-         COALESCE(st.stuff_nid, '') AS stuff_nid,
-         COALESCE(st.stuff_address, '') AS stuff_address,
-         COALESCE(st.stuff_mobile, '') AS stuff_mobile,
-         CAST(st.stuff_salary AS TEXT) AS stuff_salary,
-         COALESCE(st.duty_days, 30) AS duty_days,
-         (SELECT COUNT(*) FROM main_sale ms WHERE ms.stuff_id = st.stuff_id) AS sale_count,
-         (SELECT COUNT(*) FROM main_salary sal WHERE sal.stuff_id = st.stuff_id) AS salary_count,
-         CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
-       FROM main_stuff st
-       LEFT JOIN app_archived_entity a
-         ON a.entity_type = 'staff' AND a.entity_id = st.stuff_id
-       WHERE (? = 1 OR a.entity_id IS NULL)
-         AND (? = '' OR st.stuff_name LIKE '%' || ? || '%' OR COALESCE(st.stuff_mobile, '') LIKE '%' || ? || '%')
-       ORDER BY is_archived ASC, st.stuff_id ASC`
-    )
-    .all(includeArchived ? 1 : 0, search, search, search) as Array<{
+  const rows = await db.all<{
     stuff_id: number;
     join_date: string;
     stuff_name: string;
@@ -217,7 +205,31 @@ export function listStaff(
     sale_count: number;
     salary_count: number;
     is_archived: number;
-  }>;
+  }>(
+    `SELECT
+       st.stuff_id,
+       COALESCE(st.join_date, '') AS join_date,
+       COALESCE(st.stuff_name, '') AS stuff_name,
+       COALESCE(st.stuff_father, '') AS stuff_father,
+       COALESCE(st.stuff_nid, '') AS stuff_nid,
+       COALESCE(st.stuff_address, '') AS stuff_address,
+       COALESCE(st.stuff_mobile, '') AS stuff_mobile,
+       CAST(st.stuff_salary AS TEXT) AS stuff_salary,
+       COALESCE(st.duty_days, 30) AS duty_days,
+       (SELECT COUNT(*) FROM main_sale ms WHERE ms.stuff_id = st.stuff_id) AS sale_count,
+       (SELECT COUNT(*) FROM main_salary sal WHERE sal.stuff_id = st.stuff_id) AS salary_count,
+       CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
+     FROM main_stuff st
+     LEFT JOIN app_archived_entity a
+       ON a.entity_type = 'staff' AND a.entity_id = st.stuff_id
+     WHERE (? = 1 OR a.entity_id IS NULL)
+       AND (? = '' OR st.stuff_name LIKE '%' || ? || '%' OR COALESCE(st.stuff_mobile, '') LIKE '%' || ? || '%')
+     ORDER BY is_archived ASC, st.stuff_id ASC`,
+    includeArchived ? 1 : 0,
+    search,
+    search,
+    search
+  );
 
   return rows.map((r) => ({
     staffId: r.stuff_id,
@@ -235,43 +247,40 @@ export function listStaff(
   }));
 }
 
-export function getStaffById(db: DatabaseSync, staffId: number): StaffRecord | null {
-  const r = db
-    .prepare(
-      `SELECT
-         st.stuff_id,
-         COALESCE(st.join_date, '') AS join_date,
-         COALESCE(st.stuff_name, '') AS stuff_name,
-         COALESCE(st.stuff_father, '') AS stuff_father,
-         COALESCE(st.stuff_nid, '') AS stuff_nid,
-         COALESCE(st.stuff_address, '') AS stuff_address,
-         COALESCE(st.stuff_mobile, '') AS stuff_mobile,
-         CAST(st.stuff_salary AS TEXT) AS stuff_salary,
-         COALESCE(st.duty_days, 30) AS duty_days,
-         (SELECT COUNT(*) FROM main_sale ms WHERE ms.stuff_id = st.stuff_id) AS sale_count,
-         (SELECT COUNT(*) FROM main_salary sal WHERE sal.stuff_id = st.stuff_id) AS salary_count,
-         CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
-       FROM main_stuff st
-       LEFT JOIN app_archived_entity a
-         ON a.entity_type = 'staff' AND a.entity_id = st.stuff_id
-       WHERE st.stuff_id = ?`
-    )
-    .get(staffId) as
-    | {
-        stuff_id: number;
-        join_date: string;
-        stuff_name: string;
-        stuff_father: string;
-        stuff_nid: string;
-        stuff_address: string;
-        stuff_mobile: string;
-        stuff_salary: string;
-        duty_days: number;
-        sale_count: number;
-        salary_count: number;
-        is_archived: number;
-      }
-    | undefined;
+export async function getStaffById(db: Db, staffId: number): Promise<StaffRecord | null> {
+  const r = await db.get<{
+    stuff_id: number;
+    join_date: string;
+    stuff_name: string;
+    stuff_father: string;
+    stuff_nid: string;
+    stuff_address: string;
+    stuff_mobile: string;
+    stuff_salary: string;
+    duty_days: number;
+    sale_count: number;
+    salary_count: number;
+    is_archived: number;
+  }>(
+    `SELECT
+       st.stuff_id,
+       COALESCE(st.join_date, '') AS join_date,
+       COALESCE(st.stuff_name, '') AS stuff_name,
+       COALESCE(st.stuff_father, '') AS stuff_father,
+       COALESCE(st.stuff_nid, '') AS stuff_nid,
+       COALESCE(st.stuff_address, '') AS stuff_address,
+       COALESCE(st.stuff_mobile, '') AS stuff_mobile,
+       CAST(st.stuff_salary AS TEXT) AS stuff_salary,
+       COALESCE(st.duty_days, 30) AS duty_days,
+       (SELECT COUNT(*) FROM main_sale ms WHERE ms.stuff_id = st.stuff_id) AS sale_count,
+       (SELECT COUNT(*) FROM main_salary sal WHERE sal.stuff_id = st.stuff_id) AS salary_count,
+       CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
+     FROM main_stuff st
+     LEFT JOIN app_archived_entity a
+       ON a.entity_type = 'staff' AND a.entity_id = st.stuff_id
+     WHERE st.stuff_id = ?`,
+    staffId
+  );
 
   if (!r) return null;
   return {
@@ -301,33 +310,33 @@ export interface StaffMutationInput {
   dutyDays: number;
 }
 
-export function createStaff(db: DatabaseSync, input: StaffMutationInput): number {
-  const info = db
-    .prepare(
-      `INSERT INTO main_stuff
-         (join_date, stuff_name, stuff_father, stuff_nid, stuff_address, stuff_mobile, stuff_salary, duty_days)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      input.joinDate.trim(),
-      input.staffName.trim(),
-      input.fatherName.trim(),
-      input.nid.trim(),
-      input.address.trim(),
-      input.mobile.trim(),
-      toMoneyNumber(input.monthlySalary),
-      input.dutyDays
-    );
-  return Number(info.lastInsertRowid);
+export async function createStaff(db: Db, input: StaffMutationInput): Promise<number> {
+  const info = await db.run(
+    `INSERT INTO main_stuff
+       (join_date, stuff_name, stuff_father, stuff_nid, stuff_address, stuff_mobile, stuff_salary, duty_days)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    input.joinDate.trim(),
+    input.staffName.trim(),
+    input.fatherName.trim(),
+    input.nid.trim(),
+    input.address.trim(),
+    input.mobile.trim(),
+    toMoneyNumber(input.monthlySalary),
+    input.dutyDays
+  );
+  return info.lastInsertRowid;
 }
 
-export function updateStaff(db: DatabaseSync, staffId: number, input: StaffMutationInput): void {
-  db.prepare(
+export async function updateStaff(
+  db: Db,
+  staffId: number,
+  input: StaffMutationInput
+): Promise<void> {
+  await db.run(
     `UPDATE main_stuff
      SET join_date = ?, stuff_name = ?, stuff_father = ?, stuff_nid = ?,
          stuff_address = ?, stuff_mobile = ?, stuff_salary = ?, duty_days = ?
-     WHERE stuff_id = ?`
-  ).run(
+     WHERE stuff_id = ?`,
     input.joinDate.trim(),
     input.staffName.trim(),
     input.fatherName.trim(),
@@ -340,18 +349,16 @@ export function updateStaff(db: DatabaseSync, staffId: number, input: StaffMutat
   );
 }
 
-export function deleteStaffSafe(
-  db: DatabaseSync,
+export async function deleteStaffSafe(
+  db: Db,
   staffId: number
-): { ok: true } | { ok: false; error: string; saleCount: number; salaryCount: number } {
-  const saleCount = (
-    db.prepare("SELECT COUNT(*) as c FROM main_sale WHERE stuff_id = ?").get(staffId) as { c: number }
-  ).c;
-  const salaryCount = (
-    db.prepare("SELECT COUNT(*) as c FROM main_salary WHERE stuff_id = ?").get(staffId) as {
-      c: number;
-    }
-  ).c;
+): Promise<{ ok: true } | { ok: false; error: string; saleCount: number; salaryCount: number }> {
+  const [saleRow, salaryRow] = await Promise.all([
+    db.get<{ c: number }>("SELECT COUNT(*) as c FROM main_sale WHERE stuff_id = ?", staffId),
+    db.get<{ c: number }>("SELECT COUNT(*) as c FROM main_salary WHERE stuff_id = ?", staffId),
+  ]);
+  const saleCount = saleRow?.c ?? 0;
+  const salaryCount = salaryRow?.c ?? 0;
 
   if (saleCount > 0 || salaryCount > 0) {
     return {
@@ -362,22 +369,27 @@ export function deleteStaffSafe(
     };
   }
 
-  db.prepare("DELETE FROM app_archived_entity WHERE entity_type = 'staff' AND entity_id = ?").run(
-    staffId
-  );
-  db.prepare("DELETE FROM main_stuff WHERE stuff_id = ?").run(staffId);
+  await runTransaction(db, async (tx) => {
+    await tx.run(
+      "DELETE FROM app_archived_entity WHERE entity_type = 'staff' AND entity_id = ?",
+      staffId
+    );
+    await tx.run("DELETE FROM main_stuff WHERE stuff_id = ?", staffId);
+  });
   return { ok: true };
 }
 
-export function setStaffArchived(db: DatabaseSync, staffId: number, archived: boolean): void {
+export async function setStaffArchived(db: Db, staffId: number, archived: boolean): Promise<void> {
   if (archived) {
-    db.prepare(
-      "INSERT OR IGNORE INTO app_archived_entity (entity_type, entity_id) VALUES ('staff', ?)"
-    ).run(staffId);
+    await db.run(
+      "INSERT OR IGNORE INTO app_archived_entity (entity_type, entity_id) VALUES ('staff', ?)",
+      staffId
+    );
   } else {
-    db.prepare(
-      "DELETE FROM app_archived_entity WHERE entity_type = 'staff' AND entity_id = ?"
-    ).run(staffId);
+    await db.run(
+      "DELETE FROM app_archived_entity WHERE entity_type = 'staff' AND entity_id = ?",
+      staffId
+    );
   }
 }
 
@@ -385,27 +397,27 @@ export function setStaffArchived(db: DatabaseSync, staffId: number, archived: bo
 // Items (main_item + main_stock)
 // ---------------------------------------------------------------------------
 
-export function listItems(db: DatabaseSync, search = ""): ItemRecord[] {
+export async function listItems(db: Db, search = ""): Promise<ItemRecord[]> {
   const q = search.trim();
-  const rows = db
-    .prepare(
-      `SELECT
-         i.item_id,
-         i.item_name,
-         CAST(i.item_cost AS TEXT) AS item_cost,
-         CAST(i.item_charge AS TEXT) AS item_charge,
-         COALESCE((SELECT SUM(st.qty) FROM main_stock st WHERE st.item_id = i.item_id), 0) AS stock_qty
-       FROM main_item i
-       WHERE (? = '' OR i.item_name LIKE '%' || ? || '%')
-       ORDER BY i.item_id DESC`
-    )
-    .all(q, q) as Array<{
+  const rows = await db.all<{
     item_id: number;
     item_name: string;
     item_cost: string;
     item_charge: string;
     stock_qty: number;
-  }>;
+  }>(
+    `SELECT
+       i.item_id,
+       i.item_name,
+       CAST(i.item_cost AS TEXT) AS item_cost,
+       CAST(i.item_charge AS TEXT) AS item_charge,
+       COALESCE((SELECT SUM(st.qty) FROM main_stock st WHERE st.item_id = i.item_id), 0) AS stock_qty
+     FROM main_item i
+     WHERE (? = '' OR i.item_name LIKE '%' || ? || '%')
+     ORDER BY i.item_id DESC`,
+    q,
+    q
+  );
 
   return rows.map((r) => ({
     itemId: r.item_id,
@@ -416,27 +428,24 @@ export function listItems(db: DatabaseSync, search = ""): ItemRecord[] {
   }));
 }
 
-export function getItemById(db: DatabaseSync, itemId: number): ItemRecord | null {
-  const r = db
-    .prepare(
-      `SELECT
-         i.item_id,
-         i.item_name,
-         CAST(i.item_cost AS TEXT) AS item_cost,
-         CAST(i.item_charge AS TEXT) AS item_charge,
-         COALESCE((SELECT SUM(st.qty) FROM main_stock st WHERE st.item_id = i.item_id), 0) AS stock_qty
-       FROM main_item i
-       WHERE i.item_id = ?`
-    )
-    .get(itemId) as
-    | {
-        item_id: number;
-        item_name: string;
-        item_cost: string;
-        item_charge: string;
-        stock_qty: number;
-      }
-    | undefined;
+export async function getItemById(db: Db, itemId: number): Promise<ItemRecord | null> {
+  const r = await db.get<{
+    item_id: number;
+    item_name: string;
+    item_cost: string;
+    item_charge: string;
+    stock_qty: number;
+  }>(
+    `SELECT
+       i.item_id,
+       i.item_name,
+       CAST(i.item_cost AS TEXT) AS item_cost,
+       CAST(i.item_charge AS TEXT) AS item_charge,
+       COALESCE((SELECT SUM(st.qty) FROM main_stock st WHERE st.item_id = i.item_id), 0) AS stock_qty
+     FROM main_item i
+     WHERE i.item_id = ?`,
+    itemId
+  );
 
   if (!r) return null;
   return {
@@ -448,33 +457,31 @@ export function getItemById(db: DatabaseSync, itemId: number): ItemRecord | null
   };
 }
 
-export function createItem(
-  db: DatabaseSync,
+export async function createItem(
+  db: Db,
   input: { itemName: string; itemCost: string | number; itemCharge: string | number }
-): number {
-  return runTransaction(db, () => {
-    const info = db
-      .prepare("INSERT INTO main_item (item_name, item_cost, item_charge) VALUES (?, ?, ?)")
-      .run(
-        input.itemName.trim(),
-        toMoneyNumber(input.itemCost),
-        toMoneyNumber(input.itemCharge)
-      );
-    const itemId = Number(info.lastInsertRowid);
+): Promise<number> {
+  return runTransaction(db, async (tx) => {
+    const info = await tx.run(
+      "INSERT INTO main_item (item_name, item_cost, item_charge) VALUES (?, ?, ?)",
+      input.itemName.trim(),
+      toMoneyNumber(input.itemCost),
+      toMoneyNumber(input.itemCharge)
+    );
+    const itemId = info.lastInsertRowid;
     // Match Django behavior: creating an item automatically initializes its stock row at qty 0.
-    db.prepare("INSERT INTO main_stock (item_id, qty) VALUES (?, 0)").run(itemId);
+    await tx.run("INSERT INTO main_stock (item_id, qty) VALUES (?, 0)", itemId);
     return itemId;
   });
 }
 
-export function updateItem(
-  db: DatabaseSync,
+export async function updateItem(
+  db: Db,
   itemId: number,
   input: { itemName: string; itemCost: string | number; itemCharge: string | number }
-): void {
-  db.prepare(
-    "UPDATE main_item SET item_name = ?, item_cost = ?, item_charge = ? WHERE item_id = ?"
-  ).run(
+): Promise<void> {
+  await db.run(
+    "UPDATE main_item SET item_name = ?, item_cost = ?, item_charge = ? WHERE item_id = ?",
     input.itemName.trim(),
     toMoneyNumber(input.itemCost),
     toMoneyNumber(input.itemCharge),
@@ -482,10 +489,10 @@ export function updateItem(
   );
 }
 
-export function deleteItem(db: DatabaseSync, itemId: number): void {
-  runTransaction(db, () => {
-    db.prepare("DELETE FROM main_stock WHERE item_id = ?").run(itemId);
-    db.prepare("DELETE FROM main_item WHERE item_id = ?").run(itemId);
+export async function deleteItem(db: Db, itemId: number): Promise<void> {
+  await runTransaction(db, async (tx) => {
+    await tx.run("DELETE FROM main_stock WHERE item_id = ?", itemId);
+    await tx.run("DELETE FROM main_item WHERE item_id = ?", itemId);
   });
 }
 
@@ -493,16 +500,17 @@ export function deleteItem(db: DatabaseSync, itemId: number): void {
 // Cars (main_car)
 // ---------------------------------------------------------------------------
 
-export function listCars(db: DatabaseSync, search = ""): CarRecord[] {
+export async function listCars(db: Db, search = ""): Promise<CarRecord[]> {
   const q = search.trim();
-  const rows = db
-    .prepare(
-      `SELECT car_id, car_name, car_color
-       FROM main_car
-       WHERE (? = '' OR car_name LIKE '%' || ? || '%' OR car_color LIKE '%' || ? || '%')
-       ORDER BY car_id DESC`
-    )
-    .all(q, q, q) as Array<{ car_id: number; car_name: string; car_color: string }>;
+  const rows = await db.all<{ car_id: number; car_name: string; car_color: string }>(
+    `SELECT car_id, car_name, car_color
+     FROM main_car
+     WHERE (? = '' OR car_name LIKE '%' || ? || '%' OR car_color LIKE '%' || ? || '%')
+     ORDER BY car_id DESC`,
+    q,
+    q,
+    q
+  );
 
   return rows.map((r) => ({
     carId: r.car_id,
@@ -511,35 +519,42 @@ export function listCars(db: DatabaseSync, search = ""): CarRecord[] {
   }));
 }
 
-export function getCarById(db: DatabaseSync, carId: number): CarRecord | null {
-  const r = db
-    .prepare("SELECT car_id, car_name, car_color FROM main_car WHERE car_id = ?")
-    .get(carId) as { car_id: number; car_name: string; car_color: string } | undefined;
+export async function getCarById(db: Db, carId: number): Promise<CarRecord | null> {
+  const r = await db.get<{ car_id: number; car_name: string; car_color: string }>(
+    "SELECT car_id, car_name, car_color FROM main_car WHERE car_id = ?",
+    carId
+  );
   if (!r) return null;
   return { carId: r.car_id, carName: r.car_name, carColor: r.car_color };
 }
 
-export function createCar(db: DatabaseSync, input: { carName: string; carColor: string }): number {
-  const info = db
-    .prepare("INSERT INTO main_car (car_name, car_color) VALUES (?, ?)")
-    .run(input.carName.trim(), input.carColor.trim());
-  return Number(info.lastInsertRowid);
+export async function createCar(
+  db: Db,
+  input: { carName: string; carColor: string }
+): Promise<number> {
+  const info = await db.run(
+    "INSERT INTO main_car (car_name, car_color) VALUES (?, ?)",
+    input.carName.trim(),
+    input.carColor.trim()
+  );
+  return info.lastInsertRowid;
 }
 
-export function updateCar(
-  db: DatabaseSync,
+export async function updateCar(
+  db: Db,
   carId: number,
   input: { carName: string; carColor: string }
-): void {
-  db.prepare("UPDATE main_car SET car_name = ?, car_color = ? WHERE car_id = ?").run(
+): Promise<void> {
+  await db.run(
+    "UPDATE main_car SET car_name = ?, car_color = ? WHERE car_id = ?",
     input.carName.trim(),
     input.carColor.trim(),
     carId
   );
 }
 
-export function deleteCar(db: DatabaseSync, carId: number): void {
-  db.prepare("DELETE FROM main_car WHERE car_id = ?").run(carId);
+export async function deleteCar(db: Db, carId: number): Promise<void> {
+  await db.run("DELETE FROM main_car WHERE car_id = ?", carId);
 }
 
 function cleanLegacyNone(value: string): string {

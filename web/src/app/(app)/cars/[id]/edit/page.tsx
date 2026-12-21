@@ -17,8 +17,8 @@ export default async function EditCarPage({
   const { id } = await params;
   const carId = Number(id);
   if (!Number.isInteger(carId) || carId <= 0) notFound();
-  const db = getDb();
-  const car = getCarById(db, carId);
+  const db = await getDb();
+  const car = await getCarById(db, carId);
   if (!car) notFound();
 
   return (

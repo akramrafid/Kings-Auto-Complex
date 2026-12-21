@@ -20,7 +20,7 @@ export default defineConfig({
   webServer: {
     command: `node e2e/prepare.mjs && npx next start --hostname 127.0.0.1 --port ${PORT}`,
     url: `http://127.0.0.1:${PORT}/login`,
-    env: { DATABASE_PATH: "../data/scratch/e2e.sqlite3" },
+    env: { DATABASE_PATH: "../data/scratch/e2e.sqlite3", TURSO_DATABASE_URL: "" },
   },
   projects: [
     { name: "login", testMatch: "login.spec.ts" },

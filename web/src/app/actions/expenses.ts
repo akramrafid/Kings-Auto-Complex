@@ -35,8 +35,8 @@ export async function createExpensesAction(
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Check expense entries." };
   }
   try {
-    const db = getDb();
-    const ids = createExpenses(db, parsed.data);
+    const db = await getDb();
+    const ids = await createExpenses(db, parsed.data);
     revalidatePath("/");
     revalidatePath("/expenses");
     revalidatePath("/reports/monthly");
@@ -56,8 +56,8 @@ export async function updateExpenseAction(
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid expense values." };
   }
   try {
-    const db = getDb();
-    updateExpense(db, parsed.data.costId, {
+    const db = await getDb();
+    await updateExpense(db, parsed.data.costId, {
       costName: parsed.data.costName,
       costAmount: parsed.data.costAmount,
     });
@@ -79,8 +79,8 @@ export async function deleteExpenseAction(
     return { ok: false, error: "Invalid expense ID." };
   }
   try {
-    const db = getDb();
-    deleteExpense(db, costId);
+    const db = await getDb();
+    await deleteExpense(db, costId);
     revalidatePath("/");
     revalidatePath("/expenses");
     revalidatePath("/reports/monthly");

@@ -2,8 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
-import { openDatabaseAt } from "@/lib/db";
+import { openDatabaseAt, type Db } from "@/lib/db";
 import { formatTaka, toDecimal } from "@/lib/money";
 import {
   defaultSalaryPeriod,
@@ -69,27 +68,27 @@ describe("Core Money & Date Helpers", () => {
 describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sqlite3)", () => {
   let tmpDir: string;
   let dbPath: string;
-  let db: DatabaseSync;
+  let db: Db;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kac-test-"));
     dbPath = path.join(tmpDir, "test.sqlite3");
     fs.copyFileSync(ANON_DB_PATH, dbPath);
-    db = openDatabaseAt(dbPath);
+    db = await openDatabaseAt(dbPath);
   });
 
-  afterEach(() => {
-    db.close();
+  afterEach(async () => {
+    await db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("matches golden-master monthly statement totals across all 12 months of 2026", () => {
+  it("matches golden-master monthly statement totals across all 12 months of 2026", async () => {
     for (let m = 1; m <= 12; m++) {
       const mm = String(m).padStart(2, "0");
       const golden = readGoldenContext(`monthly_statement_2026_${mm}.json`);
       const startDate = String(golden.start_date);
       const endDate = String(golden.end_date);
-      const stmt = getMonthlyStatement(db, {
+      const stmt = await getMonthlyStatement(db, {
         startDate,
         endDate,
         today: "2026-12-17",
@@ -119,15 +118,15 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     }
   });
 
-  it("matches golden-master sales reports", () => {
+  it("matches golden-master sales reports", async () => {
     const salesTodayGolden = readGoldenContext("sales_today.json");
-    const salesToday = listSalesToday(db, "2026-12-17", 1);
+    const salesToday = await listSalesToday(db, "2026-12-17", 1);
     const goldenPage = salesTodayGolden.sales as { count: number; rows: unknown[] };
     expect(salesToday.totalCount).toBe(goldenPage.count);
     expect(salesToday.items.length).toBe(goldenPage.rows.length);
 
     const salesRangeGolden = readGoldenContext("sales_range_2026_11.json");
-    const salesRange = listSalesRange(db, {
+    const salesRange = await listSalesRange(db, {
       startDate: "2026-11-01",
       endDate: "2026-11-30",
       page: 1,
@@ -137,7 +136,7 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     );
 
     const bySvcGolden = readGoldenContext("sales_by_service_2026_11.json");
-    const bySvc = listSalesByService(db, {
+    const bySvc = await listSalesByService(db, {
       startDate: "2026-11-01",
       endDate: "2026-11-30",
     });
@@ -146,22 +145,19 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     );
   });
 
-  it("Fix #1 & #3: saving a memo never overwrites older customer dues, applies discounts, and tracks partial dues", () => {
-    // Plant an existing due whose sale_id equals the upcoming memo_id
-    const nextMemo =
-      ((db.prepare("SELECT MAX(memo_id) as m FROM main_sale").get() as { m: number }).m ?? 0) + 1;
-    const anyStaff = (db.prepare("SELECT stuff_id FROM main_stuff LIMIT 1").get() as { stuff_id: number }).stuff_id;
-    const anyService = (db.prepare("SELECT service_id FROM main_service LIMIT 1").get() as { service_id: number }).service_id;
+  it("Fix #1 & #3: saving a memo never overwrites older customer dues, applies discounts, and tracks partial dues", async () => {
+    const maxRow = await db.get<{ m: number | null }>("SELECT MAX(memo_id) as m FROM main_sale");
+    const nextMemo = (maxRow?.m ?? 0) + 1;
+    const anyStaff = (await db.get<{ stuff_id: number }>("SELECT stuff_id FROM main_stuff LIMIT 1"))!.stuff_id;
+    const anyService = (await db.get<{ service_id: number }>("SELECT service_id FROM main_service LIMIT 1"))!.service_id;
 
-    // Ensure a sale exists with sale_id = nextMemo or check an existing due doesn't change
-    const beforeDues = db
-      .prepare("SELECT due_id, due_total FROM main_dues ORDER BY due_id ASC")
-      .all() as Array<{ due_id: number; due_total: number }>;
+    const beforeDues = await db.all<{ due_id: number; due_total: number }>(
+      "SELECT due_id, due_total FROM main_dues ORDER BY due_id ASC"
+    );
 
-    const result = createSaleMemo(db, {
+    const result = await createSaleMemo(db, {
       saleDate: "2026-12-17",
       rows: [
-        // 10% discount on 1000 unpaid -> due must be 900.00 (not 1000.00!)
         {
           staffId: anyStaff,
           customerMobile: "01711000001",
@@ -174,7 +170,6 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
           amountPaid: 0,
           paymentStatus: "unpaid",
         },
-        // Partial payment on bKash: 800 paid of 1000 -> due must be 200.00!
         {
           staffId: anyStaff,
           customerMobile: "01711000002",
@@ -195,20 +190,20 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     expect(result.grandDue).toBe("1100.00");
     expect(result.dueIds).toHaveLength(2);
 
-    // Every pre-existing due must remain completely untouched
     for (const old of beforeDues) {
-      const after = db
-        .prepare("SELECT due_total FROM main_dues WHERE due_id = ?")
-        .get(old.due_id) as { due_total: number };
+      const after = (await db.get<{ due_total: number }>(
+        "SELECT due_total FROM main_dues WHERE due_id = ?",
+        old.due_id
+      ))!;
       expect(after.due_total).toBe(old.due_total);
     }
   });
 
-  it("Fix #4 & #13: due collections validate bounds and attribute partial payments to exact payment dates", () => {
-    const anyStaff = (db.prepare("SELECT stuff_id FROM main_stuff LIMIT 1").get() as { stuff_id: number }).stuff_id;
-    const anyService = (db.prepare("SELECT service_id FROM main_service LIMIT 1").get() as { service_id: number }).service_id;
+  it("Fix #4 & #13: due collections validate bounds and attribute partial payments to exact payment dates", async () => {
+    const anyStaff = (await db.get<{ stuff_id: number }>("SELECT stuff_id FROM main_stuff LIMIT 1"))!.stuff_id;
+    const anyService = (await db.get<{ service_id: number }>("SELECT service_id FROM main_service LIMIT 1"))!.service_id;
 
-    const memo = createSaleMemo(db, {
+    const memo = await createSaleMemo(db, {
       saleDate: "2027-01-20",
       rows: [
         {
@@ -227,20 +222,18 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     });
     const dueId = memo.dueIds[0]!;
 
-    // Negative and overpayment rejected
-    expect(collectDuePayment(db, { dueId, amount: -50, today: "2027-01-31" }).ok).toBe(false);
-    expect(collectDuePayment(db, { dueId, amount: 1500, today: "2027-01-31" }).ok).toBe(false);
+    expect((await collectDuePayment(db, { dueId, amount: -50, today: "2027-01-31" })).ok).toBe(false);
+    expect((await collectDuePayment(db, { dueId, amount: 1500, today: "2027-01-31" })).ok).toBe(false);
 
-    // Collect 400 on Jan 31 and 600 on Feb 02
-    expect(collectDuePayment(db, { dueId, amount: 400, today: "2027-01-31" }).ok).toBe(true);
-    expect(collectDuePayment(db, { dueId, amount: 600, today: "2027-02-02" }).ok).toBe(true);
+    expect((await collectDuePayment(db, { dueId, amount: 400, today: "2027-01-31" })).ok).toBe(true);
+    expect((await collectDuePayment(db, { dueId, amount: 600, today: "2027-02-02" })).ok).toBe(true);
 
-    const janStmt = getMonthlyStatement(db, {
+    const janStmt = await getMonthlyStatement(db, {
       startDate: "2027-01-01",
       endDate: "2027-01-31",
       today: "2027-02-02",
     });
-    const febStmt = getMonthlyStatement(db, {
+    const febStmt = await getMonthlyStatement(db, {
       startDate: "2027-02-01",
       endDate: "2027-02-28",
       today: "2027-02-02",
@@ -248,46 +241,42 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     expect(janStmt.grandDueReceivedTotal).toBe("400.00");
     expect(febStmt.grandDueReceivedTotal).toBe("600.00");
 
-    // Fully paid due no longer appears in outstanding list
-    const remainingList = listDues(db, { query: "01812345678" });
+    const remainingList = await listDues(db, { query: "01812345678" });
     expect(remainingList.items).toHaveLength(0);
   });
 
-  it("Fix #2: blocks cascading delete of staff/service with history and supports archival", () => {
-    const usedStaff = db
-      .prepare("SELECT stuff_id FROM main_sale LIMIT 1")
-      .get() as { stuff_id: number };
-    const staffDel = deleteStaffSafe(db, usedStaff.stuff_id);
+  it("Fix #2: blocks cascading delete of staff/service with history and supports archival", async () => {
+    const usedStaff = (await db.get<{ stuff_id: number }>("SELECT stuff_id FROM main_sale LIMIT 1"))!;
+    const staffDel = await deleteStaffSafe(db, usedStaff.stuff_id);
     expect(staffDel.ok).toBe(false);
-    setStaffArchived(db, usedStaff.stuff_id, true);
+    await setStaffArchived(db, usedStaff.stuff_id, true);
 
-    const usedSvc = db
-      .prepare("SELECT service_id FROM main_sale WHERE service_id IS NOT NULL LIMIT 1")
-      .get() as { service_id: number };
-    const svcDel = deleteServiceSafe(db, usedSvc.service_id);
+    const usedSvc = (await db.get<{ service_id: number }>(
+      "SELECT service_id FROM main_sale WHERE service_id IS NOT NULL LIMIT 1"
+    ))!;
+    const svcDel = await deleteServiceSafe(db, usedSvc.service_id);
     expect(svcDel.ok).toBe(false);
-    setServiceArchived(db, usedSvc.service_id, true);
+    await setServiceArchived(db, usedSvc.service_id, true);
   });
 
-  it("Fix #7 & #8: stock sell deducts quantity, prevents negative stock, and search works", () => {
-    const itemId = createItem(db, { itemName: "Brake Pad Set", itemCost: 1200, itemCharge: 1800 });
-    expect(buyStock(db, { itemId, quantity: 5 })).toEqual({ ok: true, newQty: 5 });
-    expect(sellStock(db, { itemId, quantity: 2 })).toEqual({ ok: true, newQty: 3 });
-    expect(sellStock(db, { itemId, quantity: 10 }).ok).toBe(false);
+  it("Fix #7 & #8: stock sell deducts quantity, prevents negative stock, and search works", async () => {
+    const itemId = await createItem(db, { itemName: "Brake Pad Set", itemCost: 1200, itemCharge: 1800 });
+    expect(await buyStock(db, { itemId, quantity: 5 })).toEqual({ ok: true, newQty: 5 });
+    expect(await sellStock(db, { itemId, quantity: 2 })).toEqual({ ok: true, newQty: 3 });
+    expect((await sellStock(db, { itemId, quantity: 10 })).ok).toBe(false);
 
-    const searchRes = listStocks(db, { search: "Brake Pad" });
+    const searchRes = await listStocks(db, { search: "Brake Pad" });
     expect(searchRes.items).toHaveLength(1);
     expect(searchRes.items[0]?.qty).toBe(3);
   });
 
-  it("Fix #9 & #10: salary paid status uses selected period and edit does not double-count", () => {
-    const staff = db
-      .prepare("SELECT stuff_id, CAST(stuff_salary AS REAL) as sal FROM main_stuff WHERE stuff_salary > 0 LIMIT 1")
-      .get() as { stuff_id: number; sal: number };
+  it("Fix #9 & #10: salary paid status uses selected period and edit does not double-count", async () => {
+    const staff = (await db.get<{ stuff_id: number; sal: number }>(
+      "SELECT stuff_id, CAST(stuff_salary AS REAL) as sal FROM main_stuff WHERE stuff_salary > 0 LIMIT 1"
+    ))!;
     const half = staff.sal / 2;
 
-    // Two payments spanning a 15 Jan - 14 Feb period in 2028
-    const p1 = createSalaryPayment(db, {
+    const p1 = await createSalaryPayment(db, {
       staffId: staff.stuff_id,
       salaryDate: "2028-01-20",
       startDate: "2028-01-15",
@@ -296,7 +285,7 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     });
     expect(p1.paidStatus).toBe(false);
 
-    const p2 = createSalaryPayment(db, {
+    const p2 = await createSalaryPayment(db, {
       staffId: staff.stuff_id,
       salaryDate: "2028-02-05",
       startDate: "2028-01-15",
@@ -305,8 +294,7 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     });
     expect(p2.paidStatus).toBe(true);
 
-    // Edit p2 down to 100 -> total in period becomes half + 100 < full salary -> paidStatus must flip to false!
-    const upd = updateSalaryPayment(db, {
+    const upd = await updateSalaryPayment(db, {
       salaryId: p2.salaryId,
       staffId: staff.stuff_id,
       salaryDate: "2028-02-05",
@@ -316,7 +304,7 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     });
     expect(upd.paidStatus).toBe(false);
 
-    const summary = getSalaryPeriodSummary(db, {
+    const summary = await getSalaryPeriodSummary(db, {
       staffId: staff.stuff_id,
       startDate: "2028-01-15",
       endDate: "2028-02-14",
@@ -324,13 +312,13 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
     expect(toDecimal(summary?.received ?? 0).toNumber()).toBe(half + 100);
   });
 
-  it("keeps everything in one file, so copying db.sqlite3 is a complete backup", () => {
-    createItem(db, { itemName: "Backup check", itemCost: 1, itemCharge: 1 });
+  it("keeps everything in one file, so copying db.sqlite3 is a complete backup", async () => {
+    await createItem(db, { itemName: "Backup check", itemCost: 1, itemCharge: 1 });
     expect(fs.existsSync(`${dbPath}-wal`)).toBe(false);
   });
 
-  it("creates and reads full workshop job cards with requests, diagnoses, and materials", () => {
-    const created = createJobcard(db, {
+  it("creates and reads full workshop job cards with requests, diagnoses, and materials", async () => {
+    const created = await createJobcard(db, {
       orderDate: "2026-12-17",
       customerName: "Rahim Uddin",
       customerAddress: "Agrabad, Chattogram",
@@ -361,7 +349,7 @@ describe("Golden-Master Parity & Approved Fixes (on isolated copy of db.anon.sql
       ],
     });
 
-    const detail = getJobcardDetail(db, created.orderId);
+    const detail = await getJobcardDetail(db, created.orderId);
     expect(detail).not.toBeNull();
     expect(detail?.laborTotal).toBe("2200.00");
     expect(detail?.requests).toHaveLength(2);

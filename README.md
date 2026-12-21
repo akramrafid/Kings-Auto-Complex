@@ -11,7 +11,18 @@ The shop's counter app: sale memos, dues, job cards, estimates, expenses, salari
 - **Back up:** double-click `backup.bat`. A checked copy goes into `backups/`. Copy that folder to a USB drive too, because a backup on the same disk is lost with the disk.
 
 ## Settings
-`web/.env.local` holds one setting, `DATABASE_PATH`: the database file, absolute or relative to `web/` (see `web/.env.example`).
+`web/.env.local` holds either:
+- **Cloud (Vercel + Turso):** `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (and optional `ALLOWED_HOSTS`).
+- **Local shop PC:** `DATABASE_PATH` — the SQLite file, absolute or relative to `web/` (see `web/.env.example`).
+
+## Deploy on Vercel + Turso (online)
+1. Create a free database on https://turso.tech and copy its `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
+2. Add both to `web/.env.local` (or set them in your terminal), then upload the shop database and create the client login:
+   ```
+   npm run turso:upload      # uploads kingsapp/db.sqlite3 read-only and verifies all row counts
+   npm run owner:create      # creates the client's username and password on Turso
+   ```
+3. In Vercel, import **only** the `web` folder (**Import single project → `web`**), add `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` under **Environment Variables**, and click **Deploy**.
 
 ## Owner password
 Change it in the app under Account; every other browser is signed out. If it's forgotten, run `npm run owner:create` in `web/` and enter the same username.

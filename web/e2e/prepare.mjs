@@ -9,7 +9,7 @@ fs.copyFileSync("../golden/anon/db.anon.sqlite3", database);
 
 for (const username of ["e2e", "e2e-password"]) {
   const answers = ["e2e-only-password", "Test Owner"];
-  const script = spawn(process.execPath, ["--no-warnings", "scripts/create-owner.mjs", "--username", username], {
+  const script = spawn(process.execPath, ["--no-warnings", "scripts/create-owner.mjs", "--local", "--username", username], {
     stdio: ["pipe", "pipe", "inherit"],
   });
   script.stdout.on("data", (text) => {

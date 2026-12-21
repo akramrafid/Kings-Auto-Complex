@@ -29,8 +29,8 @@ export async function GET(
     return NextResponse.json({ error: "Invalid date format (YYYY-MM-DD required)" }, { status: 400 });
   }
 
-  const db = getDb();
-  const summary = getSalaryPeriodSummary(db, {
+  const db = await getDb();
+  const summary = await getSalaryPeriodSummary(db, {
     staffId,
     startDate,
     endDate,

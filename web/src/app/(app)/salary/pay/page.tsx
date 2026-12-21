@@ -17,10 +17,10 @@ export default async function PaySalaryPage({
 }) {
   await requirePageSession();
   const params = await searchParams;
-  const db = getDb();
+  const db = await getDb();
   const today = todayInDhaka();
   const period = defaultSalaryPeriod(today);
-  const staff = listStaff(db, { includeArchived: false });
+  const staff = await listStaff(db, { includeArchived: false });
   const initialStaffId = Number(params.staffId) || staff[0]?.staffId || 0;
 
   return (

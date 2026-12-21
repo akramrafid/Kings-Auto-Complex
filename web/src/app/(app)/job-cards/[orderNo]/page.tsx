@@ -23,8 +23,8 @@ export default async function JobcardDetailPage({
   const orderId = Number(orderNo);
   if (!Number.isInteger(orderId) || orderId <= 0) notFound();
 
-  const db = getDb();
-  const card = getJobcardDetail(db, orderId);
+  const db = await getDb();
+  const card = await getJobcardDetail(db, orderId);
   if (!card) notFound();
 
   return (

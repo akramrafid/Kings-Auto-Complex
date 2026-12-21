@@ -34,8 +34,8 @@ export async function createSalaryAction(
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Check salary payment fields." };
   }
   try {
-    const db = getDb();
-    const res = createSalaryPayment(db, parsed.data);
+    const db = await getDb();
+    const res = await createSalaryPayment(db, parsed.data);
     revalidatePath("/");
     revalidatePath("/salary");
     revalidatePath("/salary/staff");
@@ -61,8 +61,8 @@ export async function updateSalaryAction(
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Check salary payment fields." };
   }
   try {
-    const db = getDb();
-    const res = updateSalaryPayment(db, { salaryId, ...parsed.data });
+    const db = await getDb();
+    const res = await updateSalaryPayment(db, { salaryId, ...parsed.data });
     revalidatePath("/");
     revalidatePath("/salary");
     revalidatePath("/salary/staff");
@@ -83,8 +83,8 @@ export async function deleteSalaryAction(
     return { ok: false, error: "Invalid salary ID." };
   }
   try {
-    const db = getDb();
-    deleteSalaryPayment(db, salaryId);
+    const db = await getDb();
+    await deleteSalaryPayment(db, salaryId);
     revalidatePath("/");
     revalidatePath("/salary");
     revalidatePath("/salary/staff");

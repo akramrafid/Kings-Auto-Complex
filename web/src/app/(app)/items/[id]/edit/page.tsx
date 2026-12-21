@@ -17,8 +17,8 @@ export default async function EditItemPage({
   const { id } = await params;
   const itemId = Number(id);
   if (!Number.isInteger(itemId) || itemId <= 0) notFound();
-  const db = getDb();
-  const item = getItemById(db, itemId);
+  const db = await getDb();
+  const item = await getItemById(db, itemId);
   if (!item) notFound();
 
   return (

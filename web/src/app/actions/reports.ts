@@ -26,8 +26,8 @@ export async function saveReportRangeAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid date range." };
   }
-  const db = getDb();
-  saveReportRangePref(db, parsed.data.prefKey, parsed.data.startDate, parsed.data.endDate);
+  const db = await getDb();
+  await saveReportRangePref(db, parsed.data.prefKey, parsed.data.startDate, parsed.data.endDate);
   revalidatePath("/reports/month-to-month");
   revalidatePath("/reports/monthly");
   revalidatePath("/sales");

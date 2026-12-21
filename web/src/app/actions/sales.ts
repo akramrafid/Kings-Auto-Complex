@@ -46,8 +46,8 @@ export async function createSaleMemoAction(
   }
 
   try {
-    const db = getDb();
-    const res = createSaleMemo(db, parsed.data);
+    const db = await getDb();
+    const res = await createSaleMemo(db, parsed.data);
     revalidatePath("/");
     revalidatePath("/sales");
     revalidatePath("/sales/new");
@@ -76,8 +76,8 @@ export async function deleteSaleAction(
     return { ok: false, error: "Invalid sale ID." };
   }
   try {
-    const db = getDb();
-    deleteSale(db, saleId);
+    const db = await getDb();
+    await deleteSale(db, saleId);
     revalidatePath("/");
     revalidatePath("/sales");
     revalidatePath("/dues");

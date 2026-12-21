@@ -17,8 +17,8 @@ export default async function ServicesPage({
   await requirePageSession();
   const params = await searchParams;
   const search = params.search?.trim() ?? "";
-  const db = getDb();
-  const items = listServices(db, { includeArchived: true, search });
+  const db = await getDb();
+  const items = await listServices(db, { includeArchived: true, search });
 
   return (
     <div className="space-y-4">

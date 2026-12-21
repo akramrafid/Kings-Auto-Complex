@@ -1,11 +1,252 @@
-import { DatabaseSync } from "node:sqlite";
+import { createClient, type Client, type InValue, type Row, type Transaction } from "@libsql/client/http";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 
+export type SqlValue = string | number | bigint | Uint8Array | null;
+
+export interface RunResult {
+  changes: number;
+  lastInsertRowid: number;
+}
+
+export interface DbExecutor {
+  get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined>;
+  all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T[]>;
+  run(sql: string, ...args: SqlValue[]): Promise<RunResult>;
+  exec(sql: string): Promise<void>;
+}
+
+export interface Db extends DbExecutor {
+  readonly isRemote: boolean;
+  transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
+
 const globalForDb = globalThis as unknown as {
-  __kacDb?: DatabaseSync;
-  __kacDbPath?: string;
+  __kacDb?: Db;
+  __kacDbKey?: string;
+  __kacInitPromise?: Promise<Db>;
 };
+
+const APP_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS app_user (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT 'Owner',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS app_session (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_app_session_user ON app_session(user_id);
+  CREATE INDEX IF NOT EXISTS idx_app_session_expires ON app_session(expires_at);
+
+  CREATE TABLE IF NOT EXISTS app_login_attempt (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL,
+    attempted_at INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_app_login_attempt_time ON app_login_attempt(attempted_at);
+  CREATE INDEX IF NOT EXISTS idx_app_login_attempt_user ON app_login_attempt(username, attempted_at);
+
+  CREATE TABLE IF NOT EXISTS app_archived_entity (
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('staff', 'service')),
+    entity_id INTEGER NOT NULL,
+    archived_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (entity_type, entity_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS app_due_payment (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    due_id INTEGER NOT NULL REFERENCES main_dues(due_id) ON DELETE CASCADE,
+    amount TEXT NOT NULL,
+    paid_date TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_app_due_payment_date ON app_due_payment(paid_date);
+  CREATE INDEX IF NOT EXISTS idx_app_due_payment_due ON app_due_payment(due_id);
+
+  CREATE TABLE IF NOT EXISTS app_sale_meta (
+    sale_id INTEGER PRIMARY KEY REFERENCES main_sale(sale_id) ON DELETE CASCADE,
+    gross_total TEXT NOT NULL,
+    discount_percent TEXT NOT NULL DEFAULT '0',
+    discount_amount TEXT NOT NULL DEFAULT '0'
+  );
+
+  CREATE TABLE IF NOT EXISTS app_report_prefs (
+    pref_key TEXT PRIMARY KEY,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`;
+
+function toPlainRow<T>(columns: string[], row: Row): T {
+  const obj: Record<string, unknown> = {};
+  for (let i = 0; i < columns.length; i++) {
+    obj[columns[i]!] = row[i];
+  }
+  return obj as T;
+}
+
+function makeLibSqlExecutor(runner: Pick<Client | Transaction, "execute" | "executeMultiple">): DbExecutor {
+  return {
+    async get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> {
+      const res = await runner.execute({ sql, args: args as InValue[] });
+      const first = res.rows[0];
+      return first ? toPlainRow<T>(res.columns, first) : undefined;
+    },
+    async all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T[]> {
+      const res = await runner.execute({ sql, args: args as InValue[] });
+      return res.rows.map((r) => toPlainRow<T>(res.columns, r));
+    },
+    async run(sql: string, ...args: SqlValue[]): Promise<RunResult> {
+      const res = await runner.execute({ sql, args: args as InValue[] });
+      return {
+        changes: res.rowsAffected,
+        lastInsertRowid: Number(res.lastInsertRowid ?? 0),
+      };
+    },
+    async exec(sql: string): Promise<void> {
+      await runner.executeMultiple(sql);
+    },
+  };
+}
+
+class LibSqlDb implements Db {
+  readonly isRemote = true;
+  private readonly client: Client;
+  private readonly execOps: DbExecutor;
+
+  constructor(url: string, authToken?: string) {
+    this.client = createClient({
+      url,
+      authToken: authToken || undefined,
+    });
+    this.execOps = makeLibSqlExecutor(this.client);
+  }
+
+  get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> {
+    return this.execOps.get<T>(sql, ...args);
+  }
+
+  all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T[]> {
+    return this.execOps.all<T>(sql, ...args);
+  }
+
+  run(sql: string, ...args: SqlValue[]): Promise<RunResult> {
+    return this.execOps.run(sql, ...args);
+  }
+
+  exec(sql: string): Promise<void> {
+    return this.execOps.exec(sql);
+  }
+
+  async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    const tx = await this.client.transaction("write");
+    const txExec = makeLibSqlExecutor(tx);
+    try {
+      const result = await fn(txExec);
+      await tx.commit();
+      return result;
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // ignore rollback error when stream is already aborted
+      }
+      throw err;
+    } finally {
+      tx.close();
+    }
+  }
+
+  async close(): Promise<void> {
+    if (globalForDb.__kacDb === this) {
+      globalForDb.__kacDb = undefined;
+      globalForDb.__kacDbKey = undefined;
+      globalForDb.__kacInitPromise = undefined;
+    }
+    this.client.close();
+  }
+}
+
+class LocalSqliteDb implements Db {
+  readonly isRemote = false;
+  private readonly raw: DatabaseSync;
+  private txTail: Promise<void> = Promise.resolve();
+
+  constructor(raw: DatabaseSync) {
+    this.raw = raw;
+  }
+
+  async get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> {
+    return this.raw.prepare(sql).get(...(args as SQLInputValue[])) as T | undefined;
+  }
+
+  async all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T[]> {
+    return this.raw.prepare(sql).all(...(args as SQLInputValue[])) as T[];
+  }
+
+  async run(sql: string, ...args: SqlValue[]): Promise<RunResult> {
+    const info = this.raw.prepare(sql).run(...(args as SQLInputValue[]));
+    return {
+      changes: Number(info.changes),
+      lastInsertRowid: Number(info.lastInsertRowid),
+    };
+  }
+
+  async exec(sql: string): Promise<void> {
+    this.raw.exec(sql);
+  }
+
+  async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    // Serialize concurrent async transactions on the same local SQLite handle.
+    let release!: () => void;
+    const prev = this.txTail;
+    this.txTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      this.raw.exec("BEGIN IMMEDIATE");
+      try {
+        const result = await fn(this);
+        this.raw.exec("COMMIT");
+        return result;
+      } catch (err) {
+        try {
+          this.raw.exec("ROLLBACK");
+        } catch {
+          // already rolled back
+        }
+        throw err;
+      }
+    } finally {
+      release();
+    }
+  }
+
+  async close(): Promise<void> {
+    if (globalForDb.__kacDb === this) {
+      globalForDb.__kacDb = undefined;
+      globalForDb.__kacDbKey = undefined;
+      globalForDb.__kacInitPromise = undefined;
+    }
+    this.raw.close();
+  }
+}
 
 function resolveDatabasePath(): string {
   const configured = process.env.DATABASE_PATH?.trim() || "../data/db.work.sqlite3";
@@ -30,105 +271,94 @@ function resolveDatabasePath(): string {
 /**
  * Ensures additive app-owned tables exist without modifying any Django main_* table.
  */
-export function ensureAppSchema(db: DatabaseSync): void {
-  db.exec(`
-    PRAGMA foreign_keys = ON;
-    PRAGMA journal_mode = DELETE; -- one file: WAL would leave recent sales in a -wal file that a copied backup misses
-    PRAGMA busy_timeout = 5000;
-
-    CREATE TABLE IF NOT EXISTS app_user (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      username TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      display_name TEXT NOT NULL DEFAULT 'Owner',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS app_session (
-      token_hash TEXT PRIMARY KEY,
-      user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-      expires_at TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_app_session_user ON app_session(user_id);
-    CREATE INDEX IF NOT EXISTS idx_app_session_expires ON app_session(expires_at);
-
-    CREATE TABLE IF NOT EXISTS app_archived_entity (
-      entity_type TEXT NOT NULL CHECK (entity_type IN ('staff', 'service')),
-      entity_id INTEGER NOT NULL,
-      archived_at TEXT NOT NULL DEFAULT (datetime('now')),
-      PRIMARY KEY (entity_type, entity_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS app_due_payment (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      due_id INTEGER NOT NULL REFERENCES main_dues(due_id) ON DELETE CASCADE,
-      amount TEXT NOT NULL,
-      paid_date TEXT NOT NULL,
-      note TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_app_due_payment_date ON app_due_payment(paid_date);
-    CREATE INDEX IF NOT EXISTS idx_app_due_payment_due ON app_due_payment(due_id);
-
-    CREATE TABLE IF NOT EXISTS app_sale_meta (
-      sale_id INTEGER PRIMARY KEY REFERENCES main_sale(sale_id) ON DELETE CASCADE,
-      gross_total TEXT NOT NULL,
-      discount_percent TEXT NOT NULL DEFAULT '0',
-      discount_amount TEXT NOT NULL DEFAULT '0'
-    );
-
-    CREATE TABLE IF NOT EXISTS app_report_prefs (
-      pref_key TEXT PRIMARY KEY,
-      start_date TEXT NOT NULL,
-      end_date TEXT NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-  `);
+export async function ensureAppSchema(db: Db): Promise<void> {
+  if (!db.isRemote) {
+    // Local file pragmas: DELETE keeps everything in one file so copying db.sqlite3 is a complete backup.
+    await db.exec(`
+      PRAGMA foreign_keys = ON;
+      PRAGMA journal_mode = DELETE;
+      PRAGMA busy_timeout = 5000;
+    `);
+  }
+  await db.exec(APP_SCHEMA_SQL);
 }
 
-export function openDatabaseAt(dbPath: string): DatabaseSync {
-  const db = new DatabaseSync(dbPath);
-  ensureAppSchema(db);
+/**
+ * Opens a local SQLite file (used for local shop PC mode and Vitest/Playwright tests).
+ */
+export async function openDatabaseAt(dbPath: string): Promise<Db> {
+  const { DatabaseSync: NodeDatabaseSync } = await import("node:sqlite");
+  const raw = new NodeDatabaseSync(dbPath);
+  const db = new LocalSqliteDb(raw);
+  await ensureAppSchema(db);
   return db;
 }
 
-export function getDb(): DatabaseSync {
-  const dbPath = resolveDatabasePath();
-  if (!globalForDb.__kacDb || globalForDb.__kacDbPath !== dbPath) {
-    if (globalForDb.__kacDb) {
-      try {
-        globalForDb.__kacDb.close();
-      } catch {
-        // ignore close error on hot reload
-      }
-    }
-    if (!fs.existsSync(/*turbopackIgnore: true*/ dbPath)) {
-      throw new Error(
-        `SQLite database not found at "${dbPath}". Set DATABASE_PATH in web/.env.local.`
-      );
-    }
-    globalForDb.__kacDb = openDatabaseAt(dbPath);
-    globalForDb.__kacDbPath = dbPath;
-  }
-  return globalForDb.__kacDb;
+/**
+ * Opens a remote Turso / libSQL database over HTTPS.
+ */
+export async function openTursoDatabase(url: string, authToken?: string): Promise<Db> {
+  const db = new LibSqlDb(url, authToken);
+  await ensureAppSchema(db);
+  return db;
 }
 
-export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = fn();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    try {
-      db.exec("ROLLBACK");
-    } catch {
-      // already rolled back
-    }
-    throw error;
+export async function getDb(): Promise<Db> {
+  const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
+  const tursoToken = process.env.TURSO_AUTH_TOKEN?.trim();
+  const dbKey = tursoUrl
+    ? `turso:${tursoUrl}:${tursoToken ? "auth" : "noauth"}`
+    : `file:${resolveDatabasePath()}`;
+
+  if (globalForDb.__kacDb && globalForDb.__kacDbKey === dbKey) {
+    return globalForDb.__kacDb;
   }
+
+  if (globalForDb.__kacInitPromise && globalForDb.__kacDbKey === dbKey) {
+    return globalForDb.__kacInitPromise;
+  }
+
+  if (globalForDb.__kacDb) {
+    const old = globalForDb.__kacDb;
+    globalForDb.__kacDb = undefined;
+    try {
+      await old.close();
+    } catch {
+      // ignore close error on hot reload
+    }
+  }
+
+  globalForDb.__kacDbKey = dbKey;
+  const initPromise = (async () => {
+    if (tursoUrl) {
+      const db = await openTursoDatabase(tursoUrl, tursoToken);
+      globalForDb.__kacDb = db;
+      return db;
+    }
+
+    const dbPath = resolveDatabasePath();
+    if (!fs.existsSync(/*turbopackIgnore: true*/ dbPath)) {
+      throw new Error(
+        `SQLite database not found at "${dbPath}". Set TURSO_DATABASE_URL (cloud) or DATABASE_PATH (local) in environment variables.`
+      );
+    }
+    const db = await openDatabaseAt(dbPath);
+    globalForDb.__kacDb = db;
+    return db;
+  })();
+
+  globalForDb.__kacInitPromise = initPromise;
+  try {
+    return await initPromise;
+  } catch (err) {
+    if (globalForDb.__kacInitPromise === initPromise) {
+      globalForDb.__kacInitPromise = undefined;
+      globalForDb.__kacDbKey = undefined;
+    }
+    throw err;
+  }
+}
+
+export async function runTransaction<T>(db: Db, fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+  return db.transaction(fn);
 }

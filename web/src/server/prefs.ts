@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Db } from "@/lib/db";
 import { isValidIsoDate } from "@/lib/dates";
 
 export interface DateRange {
@@ -6,17 +6,16 @@ export interface DateRange {
   endDate: string;
 }
 
-export function getReportRangePref(
-  db: DatabaseSync,
+export async function getReportRangePref(
+  db: Db,
   prefKey: string,
   fallback: DateRange
-): DateRange {
-  const row = db
-    .prepare(
-      `SELECT start_date, end_date FROM app_report_prefs
-       WHERE pref_key = ? AND updated_at > datetime('now', '-14 days')` // forgotten after two weeks, like the old app
-    )
-    .get(prefKey) as { start_date: string; end_date: string } | undefined;
+): Promise<DateRange> {
+  const row = await db.get<{ start_date: string; end_date: string }>(
+    `SELECT start_date, end_date FROM app_report_prefs
+     WHERE pref_key = ? AND updated_at > datetime('now', '-14 days')`, // forgotten after two weeks, like the old app
+    prefKey
+  );
 
   if (
     row &&
@@ -29,21 +28,24 @@ export function getReportRangePref(
   return fallback;
 }
 
-export function saveReportRangePref(
-  db: DatabaseSync,
+export async function saveReportRangePref(
+  db: Db,
   prefKey: string,
   startDate: string,
   endDate: string
-): void {
+): Promise<void> {
   if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate) || startDate > endDate) {
     return;
   }
-  db.prepare(
+  await db.run(
     `INSERT INTO app_report_prefs (pref_key, start_date, end_date, updated_at)
      VALUES (?, ?, ?, datetime('now'))
      ON CONFLICT(pref_key) DO UPDATE SET
        start_date = excluded.start_date,
        end_date = excluded.end_date,
-       updated_at = datetime('now')`
-  ).run(prefKey, startDate, endDate);
+       updated_at = datetime('now')`,
+    prefKey,
+    startDate,
+    endDate
+  );
 }

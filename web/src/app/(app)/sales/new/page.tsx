@@ -13,11 +13,13 @@ export const metadata = { title: "New Sale Memo" };
 
 export default async function NewSaleMemoPage() {
   await requirePageSession();
-  const db = getDb();
+  const db = await getDb();
   const today = todayInDhaka();
-  const nextMemoId = getNextMemoId(db);
-  const staff = listStaff(db, { includeArchived: false });
-  const services = listServices(db, { includeArchived: false });
+  const [nextMemoId, staff, services] = await Promise.all([
+    getNextMemoId(db),
+    listStaff(db, { includeArchived: false }),
+    listServices(db, { includeArchived: false }),
+  ]);
 
   return (
     <div>

@@ -19,8 +19,8 @@ export default async function EditExpensePage({
   const costId = Number(id);
   if (!Number.isInteger(costId) || costId <= 0) notFound();
 
-  const db = getDb();
-  const cost = getExpenseById(db, costId);
+  const db = await getDb();
+  const cost = await getExpenseById(db, costId);
   if (!cost) notFound();
 
   return (

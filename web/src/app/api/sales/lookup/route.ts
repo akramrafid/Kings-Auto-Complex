@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
   }
 
   const mobile = request.nextUrl.searchParams.get("mobile") ?? "";
-  const db = getDb();
-  const match = lookupVehicleByMobile(db, mobile);
+  const db = await getDb();
+  const match = await lookupVehicleByMobile(db, mobile);
   return NextResponse.json({ match });
 }

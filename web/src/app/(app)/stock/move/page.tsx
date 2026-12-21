@@ -11,8 +11,8 @@ export const metadata = { title: "Buy / Sell Stock" };
 
 export default async function StockMovePage() {
   await requirePageSession();
-  const db = getDb();
-  const items = listItems(db);
+  const db = await getDb();
+  const items = await listItems(db);
 
   return (
     <div>

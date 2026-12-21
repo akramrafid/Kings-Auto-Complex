@@ -1,6 +1,5 @@
-import type { DatabaseSync } from "node:sqlite";
 import Decimal from "decimal.js";
-import { runTransaction } from "@/lib/db";
+import { runTransaction, type Db } from "@/lib/db";
 import { subMoney, toDecimal, toMoneyNumber, toMoneyString } from "@/lib/money";
 
 export interface DuePaymentLog {
@@ -26,17 +25,29 @@ export interface DueRecord {
   payments: DuePaymentLog[];
 }
 
-export function listDues(
-  db: DatabaseSync,
+export async function listDues(
+  db: Db,
   options?: { query?: string; pendingOnly?: boolean }
-): { items: DueRecord[]; totalOutstanding: string; totalCount: number } {
+): Promise<{ items: DueRecord[]; totalOutstanding: string; totalCount: number }> {
   const query = options?.query?.trim() ?? "";
   const pendingClause = options?.pendingOnly
     ? "CAST(d.due_total AS REAL) > 0 AND CAST(d.due_received AS REAL) < CAST(d.due_total AS REAL)"
     : "CAST(d.due_total AS REAL) > CAST(d.due_received AS REAL)";
 
-  const rows = db
-    .prepare(
+  const [rows, paymentRows] = await Promise.all([
+    db.all<{
+      due_id: number;
+      sale_id: number;
+      memo_id: number;
+      due_date: string;
+      due_received_date: string | null;
+      customer_name: string;
+      car_name: string;
+      car_reg: string;
+      service_name: string;
+      due_total: string;
+      due_received: string;
+    }>(
       `SELECT
          d.due_id,
          d.memo_id_id AS sale_id,
@@ -60,25 +71,17 @@ export function listDues(
            OR COALESCE(s.car_reg, '') LIKE '%' || ? || '%'
            OR CAST(s.memo_id AS TEXT) LIKE '%' || ? || '%'
          )
-       ORDER BY s.memo_id DESC, d.due_id DESC`
-    )
-    .all(query, query, query, query, query) as Array<{
-    due_id: number;
-    sale_id: number;
-    memo_id: number;
-    due_date: string;
-    due_received_date: string | null;
-    customer_name: string;
-    car_name: string;
-    car_reg: string;
-    service_name: string;
-    due_total: string;
-    due_received: string;
-  }>;
-
-  const paymentRows = db
-    .prepare("SELECT id, due_id, amount, paid_date, COALESCE(note, '') AS note FROM app_due_payment ORDER BY paid_date DESC, id DESC")
-    .all() as Array<{ id: number; due_id: number; amount: string; paid_date: string; note: string }>;
+       ORDER BY s.memo_id DESC, d.due_id DESC`,
+      query,
+      query,
+      query,
+      query,
+      query
+    ),
+    db.all<{ id: number; due_id: number; amount: string; paid_date: string; note: string }>(
+      "SELECT id, due_id, amount, paid_date, COALESCE(note, '') AS note FROM app_due_payment ORDER BY paid_date DESC, id DESC"
+    ),
+  ]);
 
   const paymentsByDue = new Map<number, DuePaymentLog[]>();
   for (const p of paymentRows) {
@@ -128,23 +131,20 @@ export function listDues(
  *    each collection to the exact day it was received, while also updating main_dues
  *    for full legacy rollback compatibility.
  */
-export function collectDuePayment(
-  db: DatabaseSync,
+export async function collectDuePayment(
+  db: Db,
   input: { dueId: number; amount: string | number; today: string; note?: string }
-): { ok: true; newReceived: string; newRemaining: string } | { ok: false; error: string } {
+): Promise<{ ok: true; newReceived: string; newRemaining: string } | { ok: false; error: string }> {
   const receiveAmt = toDecimal(input.amount).toDecimalPlaces(2);
   if (receiveAmt.lte(0)) {
     return { ok: false, error: "Payment amount must be greater than ৳ 0.00." };
   }
 
-  return runTransaction(db, () => {
-    const row = db
-      .prepare(
-        "SELECT due_id, CAST(due_total AS TEXT) AS due_total, CAST(due_received AS TEXT) AS due_received FROM main_dues WHERE due_id = ?"
-      )
-      .get(input.dueId) as
-      | { due_id: number; due_total: string; due_received: string }
-      | undefined;
+  return runTransaction(db, async (tx) => {
+    const row = await tx.get<{ due_id: number; due_total: string; due_received: string }>(
+      "SELECT due_id, CAST(due_total AS TEXT) AS due_total, CAST(due_received AS TEXT) AS due_received FROM main_dues WHERE due_id = ?",
+      input.dueId
+    );
 
     if (!row) {
       return { ok: false as const, error: "Due record not found." };
@@ -168,13 +168,20 @@ export function collectDuePayment(
     const newReceived = prevReceived.plus(receiveAmt).toDecimalPlaces(2);
     const newRemaining = total.minus(newReceived).toDecimalPlaces(2);
 
-    db.prepare(
-      "INSERT INTO app_due_payment (due_id, amount, paid_date, note) VALUES (?, ?, ?, ?)"
-    ).run(input.dueId, toMoneyString(receiveAmt), input.today, input.note?.trim() ?? "");
+    await tx.run(
+      "INSERT INTO app_due_payment (due_id, amount, paid_date, note) VALUES (?, ?, ?, ?)",
+      input.dueId,
+      toMoneyString(receiveAmt),
+      input.today,
+      input.note?.trim() ?? ""
+    );
 
-    db.prepare(
-      "UPDATE main_dues SET due_received = ?, due_received_date = ? WHERE due_id = ?"
-    ).run(toMoneyNumber(newReceived), input.today, input.dueId);
+    await tx.run(
+      "UPDATE main_dues SET due_received = ?, due_received_date = ? WHERE due_id = ?",
+      toMoneyNumber(newReceived),
+      input.today,
+      input.dueId
+    );
 
     return {
       ok: true as const,

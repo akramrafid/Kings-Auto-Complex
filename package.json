@@ -11,6 +11,7 @@
     "typecheck": "npm --prefix web run typecheck",
     "test": "npm --prefix web run test",
     "owner:create": "npm --prefix web run owner:create",
+    "turso:upload": "npm --prefix web run turso:upload",
     "install:web": "npm --prefix web install"
   }
 }

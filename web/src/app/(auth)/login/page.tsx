@@ -18,6 +18,8 @@ export default async function LoginPage({
   }
 
   const params = await searchParams;
+  const db = await getDb();
+  const hasOwner = await hasAnyOwnerAccount(db);
 
   return (
     <main className="min-h-screen grid grid-cols-1 lg:grid-cols-12">
@@ -78,7 +80,7 @@ export default async function LoginPage({
             className="mt-8 pt-4 border-t text-xs leading-relaxed"
             style={{ borderColor: "var(--border-subtle)", color: "var(--fg-muted)" }}
           >
-            {hasAnyOwnerAccount(getDb()) ? "Forgot the password?" : "No login has been created yet."} In the{" "}
+            {hasOwner ? "Forgot the password?" : "No login has been created yet."} In the{" "}
             <code className="font-mono font-semibold">web</code> folder, run{" "}
             <code className="font-mono font-semibold">npm run owner:create</code>.
           </div>

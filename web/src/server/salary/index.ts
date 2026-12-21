@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Db } from "@/lib/db";
 import { PAGE_SIZE } from "@/lib/constants";
 import { subMoney, toDecimal, toMoneyNumber, toMoneyString } from "@/lib/money";
 
@@ -37,37 +37,37 @@ export interface StaffSalaryOverviewRow {
  * Computes exact salary paid/remaining for a staff member in a date range.
  * Supports excludeSalaryId so editing an existing payment never double-counts it (Approved Fix #10).
  */
-export function getSalaryPeriodSummary(
-  db: DatabaseSync,
+export async function getSalaryPeriodSummary(
+  db: Db,
   input: { staffId: number; startDate: string; endDate: string; excludeSalaryId?: number }
-): SalaryPeriodSummary | null {
-  const staff = db
-    .prepare(
-      "SELECT stuff_id, COALESCE(stuff_name, '') AS stuff_name, CAST(stuff_salary AS TEXT) AS stuff_salary FROM main_stuff WHERE stuff_id = ?"
-    )
-    .get(input.staffId) as
-    | { stuff_id: number; stuff_name: string; stuff_salary: string }
-    | undefined;
-
-  if (!staff) return null;
-
+): Promise<SalaryPeriodSummary | null> {
   const excludeId = input.excludeSalaryId ?? -1;
-  const rows = db
-    .prepare(
+  const [staff, rows] = await Promise.all([
+    db.get<{ stuff_id: number; stuff_name: string; stuff_salary: string }>(
+      "SELECT stuff_id, COALESCE(stuff_name, '') AS stuff_name, CAST(stuff_salary AS TEXT) AS stuff_salary FROM main_stuff WHERE stuff_id = ?",
+      input.staffId
+    ),
+    db.all<{
+      salary_id: number;
+      salary_date: string;
+      stuff_id: number;
+      total: string;
+      paid_status: number;
+    }>(
       `SELECT salary_id, salary_date, stuff_id, CAST(total AS TEXT) AS total, paid_status
        FROM main_salary
        WHERE stuff_id = ?
          AND salary_date BETWEEN ? AND ?
          AND salary_id != ?
-       ORDER BY salary_date DESC, salary_id DESC`
-    )
-    .all(input.staffId, input.startDate, input.endDate, excludeId) as Array<{
-    salary_id: number;
-    salary_date: string;
-    stuff_id: number;
-    total: string;
-    paid_status: number;
-  }>;
+       ORDER BY salary_date DESC, salary_id DESC`,
+      input.staffId,
+      input.startDate,
+      input.endDate,
+      excludeId
+    ),
+  ]);
+
+  if (!staff) return null;
 
   const totalSalary = toDecimal(staff.stuff_salary);
   const received = rows.reduce((acc, r) => acc.plus(toDecimal(r.total)), toDecimal(0));
@@ -96,8 +96,8 @@ export function getSalaryPeriodSummary(
 /**
  * Records a salary payment using the selected payroll period (Approved Fix #9).
  */
-export function createSalaryPayment(
-  db: DatabaseSync,
+export async function createSalaryPayment(
+  db: Db,
   input: {
     staffId: number;
     salaryDate: string;
@@ -105,8 +105,8 @@ export function createSalaryPayment(
     endDate: string;
     amount: string | number;
   }
-): { salaryId: number; paidStatus: boolean } {
-  const summary = getSalaryPeriodSummary(db, {
+): Promise<{ salaryId: number; paidStatus: boolean }> {
+  const summary = await getSalaryPeriodSummary(db, {
     staffId: input.staffId,
     startDate: input.startDate,
     endDate: input.endDate,
@@ -123,14 +123,16 @@ export function createSalaryPayment(
   const totalReceivedAfter = toDecimal(summary.received).plus(payAmount);
   const paidStatus = totalReceivedAfter.gte(toDecimal(summary.monthlySalary));
 
-  const info = db
-    .prepare(
-      "INSERT INTO main_salary (salary_date, stuff_id, total, paid_status) VALUES (?, ?, ?, ?)"
-    )
-    .run(input.salaryDate, input.staffId, toMoneyNumber(payAmount), paidStatus ? 1 : 0);
+  const info = await db.run(
+    "INSERT INTO main_salary (salary_date, stuff_id, total, paid_status) VALUES (?, ?, ?, ?)",
+    input.salaryDate,
+    input.staffId,
+    toMoneyNumber(payAmount),
+    paidStatus ? 1 : 0
+  );
 
   return {
-    salaryId: Number(info.lastInsertRowid),
+    salaryId: info.lastInsertRowid,
     paidStatus,
   };
 }
@@ -138,8 +140,8 @@ export function createSalaryPayment(
 /**
  * Updates an existing salary payment without double-counting its previous amount (Approved Fix #10).
  */
-export function updateSalaryPayment(
-  db: DatabaseSync,
+export async function updateSalaryPayment(
+  db: Db,
   input: {
     salaryId: number;
     staffId: number;
@@ -148,8 +150,8 @@ export function updateSalaryPayment(
     endDate: string;
     amount: string | number;
   }
-): { paidStatus: boolean } {
-  const summaryExcludingSelf = getSalaryPeriodSummary(db, {
+): Promise<{ paidStatus: boolean }> {
+  const summaryExcludingSelf = await getSalaryPeriodSummary(db, {
     staffId: input.staffId,
     startDate: input.startDate,
     endDate: input.endDate,
@@ -168,9 +170,8 @@ export function updateSalaryPayment(
   const totalReceivedAfter = toDecimal(summaryExcludingSelf.received).plus(newAmount);
   const paidStatus = totalReceivedAfter.gte(toDecimal(summaryExcludingSelf.monthlySalary));
 
-  db.prepare(
-    "UPDATE main_salary SET salary_date = ?, stuff_id = ?, total = ?, paid_status = ? WHERE salary_id = ?"
-  ).run(
+  await db.run(
+    "UPDATE main_salary SET salary_date = ?, stuff_id = ?, total = ?, paid_status = ? WHERE salary_id = ?",
     input.salaryDate,
     input.staffId,
     toMoneyNumber(newAmount),
@@ -181,42 +182,45 @@ export function updateSalaryPayment(
   return { paidStatus };
 }
 
-export function listSalaries(
-  db: DatabaseSync,
+export async function listSalaries(
+  db: Db,
   options?: { query?: string; page?: number }
-): { items: SalaryRecord[]; page: number; totalPages: number; totalCount: number } {
+): Promise<{ items: SalaryRecord[]; page: number; totalPages: number; totalCount: number }> {
   const q = options?.query?.trim() ?? "";
-  const { c: totalCount } = db
-    .prepare(
-      `SELECT COUNT(*) AS c FROM main_salary sal JOIN main_stuff st ON st.stuff_id = sal.stuff_id
-       WHERE (? = '' OR COALESCE(st.stuff_name, '') LIKE '%' || ? || '%')`
-    )
-    .get(q, q) as { c: number };
+  const countRow = (await db.get<{ c: number }>(
+    `SELECT COUNT(*) AS c FROM main_salary sal JOIN main_stuff st ON st.stuff_id = sal.stuff_id
+     WHERE (? = '' OR COALESCE(st.stuff_name, '') LIKE '%' || ? || '%')`,
+    q,
+    q
+  )) ?? { c: 0 };
+  const totalCount = countRow.c;
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
   const page = Math.min(Math.max(1, Math.floor(options?.page ?? 1)), totalPages);
-  const rows = db
-    .prepare(
-      `SELECT
-         sal.salary_id,
-         sal.salary_date,
-         sal.stuff_id,
-         COALESCE(st.stuff_name, '—') AS stuff_name,
-         CAST(sal.total AS TEXT) AS total,
-         sal.paid_status
-       FROM main_salary sal
-       JOIN main_stuff st ON st.stuff_id = sal.stuff_id
-       WHERE (? = '' OR COALESCE(st.stuff_name, '') LIKE '%' || ? || '%')
-       ORDER BY sal.salary_date DESC, sal.salary_id DESC
-       LIMIT ? OFFSET ?`
-    )
-    .all(q, q, PAGE_SIZE, (page - 1) * PAGE_SIZE) as Array<{
+  const rows = await db.all<{
     salary_id: number;
     salary_date: string;
     stuff_id: number;
     stuff_name: string;
     total: string;
     paid_status: number;
-  }>;
+  }>(
+    `SELECT
+       sal.salary_id,
+       sal.salary_date,
+       sal.stuff_id,
+       COALESCE(st.stuff_name, '—') AS stuff_name,
+       CAST(sal.total AS TEXT) AS total,
+       sal.paid_status
+     FROM main_salary sal
+     JOIN main_stuff st ON st.stuff_id = sal.stuff_id
+     WHERE (? = '' OR COALESCE(st.stuff_name, '') LIKE '%' || ? || '%')
+     ORDER BY sal.salary_date DESC, sal.salary_id DESC
+     LIMIT ? OFFSET ?`,
+    q,
+    q,
+    PAGE_SIZE,
+    (page - 1) * PAGE_SIZE
+  );
 
   const items = rows.map((r) => ({
     salaryId: r.salary_id,
@@ -229,30 +233,27 @@ export function listSalaries(
   return { items, page, totalPages, totalCount };
 }
 
-export function getSalaryById(db: DatabaseSync, salaryId: number): SalaryRecord | null {
-  const r = db
-    .prepare(
-      `SELECT
-         sal.salary_id,
-         sal.salary_date,
-         sal.stuff_id,
-         COALESCE(st.stuff_name, '—') AS stuff_name,
-         CAST(sal.total AS TEXT) AS total,
-         sal.paid_status
-       FROM main_salary sal
-       JOIN main_stuff st ON st.stuff_id = sal.stuff_id
-       WHERE sal.salary_id = ?`
-    )
-    .get(salaryId) as
-    | {
-        salary_id: number;
-        salary_date: string;
-        stuff_id: number;
-        stuff_name: string;
-        total: string;
-        paid_status: number;
-      }
-    | undefined;
+export async function getSalaryById(db: Db, salaryId: number): Promise<SalaryRecord | null> {
+  const r = await db.get<{
+    salary_id: number;
+    salary_date: string;
+    stuff_id: number;
+    stuff_name: string;
+    total: string;
+    paid_status: number;
+  }>(
+    `SELECT
+       sal.salary_id,
+       sal.salary_date,
+       sal.stuff_id,
+       COALESCE(st.stuff_name, '—') AS stuff_name,
+       CAST(sal.total AS TEXT) AS total,
+       sal.paid_status
+     FROM main_salary sal
+     JOIN main_stuff st ON st.stuff_id = sal.stuff_id
+     WHERE sal.salary_id = ?`,
+    salaryId
+  );
 
   if (!r) return null;
   return {
@@ -265,40 +266,40 @@ export function getSalaryById(db: DatabaseSync, salaryId: number): SalaryRecord 
   };
 }
 
-export function deleteSalaryPayment(db: DatabaseSync, salaryId: number): void {
-  db.prepare("DELETE FROM main_salary WHERE salary_id = ?").run(salaryId);
+export async function deleteSalaryPayment(db: Db, salaryId: number): Promise<void> {
+  await db.run("DELETE FROM main_salary WHERE salary_id = ?", salaryId);
 }
 
-export function listStaffSalaryOverview(
-  db: DatabaseSync,
+export async function listStaffSalaryOverview(
+  db: Db,
   options: { startDate: string; endDate: string }
-): StaffSalaryOverviewRow[] {
-  const rows = db
-    .prepare(
-      `SELECT
-         st.stuff_id,
-         COALESCE(st.stuff_name, '—') AS stuff_name,
-         CAST(st.stuff_salary AS TEXT) AS stuff_salary,
-         COALESCE(
-           (SELECT SUM(sal.total)
-            FROM main_salary sal
-            WHERE sal.stuff_id = st.stuff_id
-              AND sal.salary_date BETWEEN ? AND ?),
-           0
-         ) AS received,
-         CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
-       FROM main_stuff st
-       LEFT JOIN app_archived_entity a
-         ON a.entity_type = 'staff' AND a.entity_id = st.stuff_id
-       ORDER BY is_archived ASC, st.stuff_id ASC`
-    )
-    .all(options.startDate, options.endDate) as Array<{
+): Promise<StaffSalaryOverviewRow[]> {
+  const rows = await db.all<{
     stuff_id: number;
     stuff_name: string;
     stuff_salary: string;
     received: number | string;
     is_archived: number;
-  }>;
+  }>(
+    `SELECT
+       st.stuff_id,
+       COALESCE(st.stuff_name, '—') AS stuff_name,
+       CAST(st.stuff_salary AS TEXT) AS stuff_salary,
+       COALESCE(
+         (SELECT SUM(sal.total)
+          FROM main_salary sal
+          WHERE sal.stuff_id = st.stuff_id
+            AND sal.salary_date BETWEEN ? AND ?),
+         0
+       ) AS received,
+       CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
+     FROM main_stuff st
+     LEFT JOIN app_archived_entity a
+       ON a.entity_type = 'staff' AND a.entity_id = st.stuff_id
+     ORDER BY is_archived ASC, st.stuff_id ASC`,
+    options.startDate,
+    options.endDate
+  );
 
   return rows.map((r) => {
     const monthly = toDecimal(r.stuff_salary);

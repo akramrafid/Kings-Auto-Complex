@@ -18,9 +18,9 @@ function formatMobileDisplay(raw: string): string {
 
 export default async function DashboardPage() {
   await requirePageSession();
-  const db = getDb();
+  const db = await getDb();
   const today = todayInDhaka();
-  const data = getDashboardData(db, today);
+  const data = await getDashboardData(db, today);
 
   const todayProfitDec = toDecimal(data.todayProfit);
   const monthProfitDec = toDecimal(data.monthProfit);

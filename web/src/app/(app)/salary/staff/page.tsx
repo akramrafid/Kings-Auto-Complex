@@ -24,7 +24,7 @@ export default async function SalaryStaffOverviewPage({
 }) {
   await requirePageSession();
   const params = await searchParams;
-  const db = getDb();
+  const db = await getDb();
   const today = todayInDhaka();
   const fallback = defaultSalaryPeriod(today);
   const startDate =
@@ -34,7 +34,7 @@ export default async function SalaryStaffOverviewPage({
   const endDate =
     isValidIsoDate(params.end) && params.end >= startDate ? params.end : fallback.endDate;
 
-  const rows = listStaffSalaryOverview(db, { startDate, endDate });
+  const rows = await listStaffSalaryOverview(db, { startDate, endDate });
 
   return (
     <div>

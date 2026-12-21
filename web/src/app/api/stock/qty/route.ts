@@ -15,8 +15,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Item ID is required" }, { status: 400 });
   }
 
-  const db = getDb();
-  const info = getItemStockInfo(db, itemId);
+  const db = await getDb();
+  const info = await getItemStockInfo(db, itemId);
   if (!info) {
     return NextResponse.json({ error: "Item not found" }, { status: 404 });
   }

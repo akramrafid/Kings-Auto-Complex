@@ -17,8 +17,8 @@ export default async function JobcardsListPage({
   await requirePageSession();
   const params = await searchParams;
   const query = params.q?.trim() ?? "";
-  const db = getDb();
-  const items = listJobcards(db, query);
+  const db = await getDb();
+  const items = await listJobcards(db, query);
 
   return (
     <div className="space-y-4">

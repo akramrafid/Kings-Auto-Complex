@@ -19,8 +19,8 @@ export default async function StockListPage({
   const search = params.search?.trim() ?? "";
   const showOrphans = params.legacy === "show";
 
-  const db = getDb();
-  const { items, orphanCount } = listStocks(db, { search, showOrphans });
+  const db = await getDb();
+  const { items, orphanCount } = await listStocks(db, { search, showOrphans });
 
   return (
     <div className="space-y-4">

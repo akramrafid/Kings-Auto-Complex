@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
   }
 
   const q = request.nextUrl.searchParams.get("q") ?? "";
-  const db = getDb();
-  const results = globalSearch(db, q);
+  const db = await getDb();
+  const results = await globalSearch(db, q);
   return NextResponse.json(results);
 }

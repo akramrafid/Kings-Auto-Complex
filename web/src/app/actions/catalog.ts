@@ -35,8 +35,8 @@ export async function createServiceAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid service." };
   }
-  const db = getDb();
-  const serviceId = createService(db, parsed.data);
+  const db = await getDb();
+  const serviceId = await createService(db, parsed.data);
   revalidatePath("/services");
   revalidatePath("/sales/new");
   return { ok: true, serviceId };
@@ -51,8 +51,8 @@ export async function updateServiceAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid service." };
   }
-  const db = getDb();
-  updateService(db, serviceId, parsed.data);
+  const db = await getDb();
+  await updateService(db, serviceId, parsed.data);
   revalidatePath("/services");
   revalidatePath("/sales/new");
   return { ok: true };
@@ -62,8 +62,8 @@ export async function deleteServiceAction(
   serviceId: number
 ): Promise<{ ok: true } | { ok: false; error: string; canArchive?: boolean }> {
   await requireActionSession();
-  const db = getDb();
-  const res = deleteServiceSafe(db, serviceId);
+  const db = await getDb();
+  const res = await deleteServiceSafe(db, serviceId);
   if (!res.ok) {
     return { ok: false, error: res.error, canArchive: true };
   }
@@ -77,8 +77,8 @@ export async function toggleServiceArchiveAction(
   archived: boolean
 ): Promise<{ ok: true }> {
   await requireActionSession();
-  const db = getDb();
-  setServiceArchived(db, serviceId, archived);
+  const db = await getDb();
+  await setServiceArchived(db, serviceId, archived);
   revalidatePath("/services");
   revalidatePath("/sales/new");
   return { ok: true };
@@ -104,8 +104,8 @@ export async function createStaffAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid staff details." };
   }
-  const db = getDb();
-  const staffId = createStaff(db, parsed.data);
+  const db = await getDb();
+  const staffId = await createStaff(db, parsed.data);
   revalidatePath("/staff");
   revalidatePath("/sales/new");
   revalidatePath("/salary");
@@ -123,8 +123,8 @@ export async function updateStaffAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid staff details." };
   }
-  const db = getDb();
-  updateStaff(db, staffId, parsed.data);
+  const db = await getDb();
+  await updateStaff(db, staffId, parsed.data);
   revalidatePath("/staff");
   revalidatePath("/sales/new");
   revalidatePath("/salary");
@@ -137,8 +137,8 @@ export async function deleteStaffAction(
   staffId: number
 ): Promise<{ ok: true } | { ok: false; error: string; canArchive?: boolean }> {
   await requireActionSession();
-  const db = getDb();
-  const res = deleteStaffSafe(db, staffId);
+  const db = await getDb();
+  const res = await deleteStaffSafe(db, staffId);
   if (!res.ok) {
     return { ok: false, error: res.error, canArchive: true };
   }
@@ -154,8 +154,8 @@ export async function toggleStaffArchiveAction(
   archived: boolean
 ): Promise<{ ok: true }> {
   await requireActionSession();
-  const db = getDb();
-  setStaffArchived(db, staffId, archived);
+  const db = await getDb();
+  await setStaffArchived(db, staffId, archived);
   revalidatePath("/staff");
   revalidatePath("/sales/new");
   revalidatePath("/salary/pay");
@@ -178,8 +178,8 @@ export async function createItemAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid item." };
   }
-  const db = getDb();
-  const itemId = createItem(db, parsed.data);
+  const db = await getDb();
+  const itemId = await createItem(db, parsed.data);
   revalidatePath("/items");
   revalidatePath("/stock");
   revalidatePath("/stock/move");
@@ -195,8 +195,8 @@ export async function updateItemAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid item." };
   }
-  const db = getDb();
-  updateItem(db, itemId, parsed.data);
+  const db = await getDb();
+  await updateItem(db, itemId, parsed.data);
   revalidatePath("/items");
   revalidatePath("/stock");
   revalidatePath("/stock/move");
@@ -205,8 +205,8 @@ export async function updateItemAction(
 
 export async function deleteItemAction(itemId: number): Promise<{ ok: true }> {
   await requireActionSession();
-  const db = getDb();
-  deleteItem(db, itemId);
+  const db = await getDb();
+  await deleteItem(db, itemId);
   revalidatePath("/items");
   revalidatePath("/stock");
   revalidatePath("/stock/move");
@@ -227,8 +227,8 @@ export async function createCarAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid car." };
   }
-  const db = getDb();
-  const carId = createCar(db, parsed.data);
+  const db = await getDb();
+  const carId = await createCar(db, parsed.data);
   revalidatePath("/cars");
   return { ok: true, carId };
 }
@@ -242,16 +242,16 @@ export async function updateCarAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid car." };
   }
-  const db = getDb();
-  updateCar(db, carId, parsed.data);
+  const db = await getDb();
+  await updateCar(db, carId, parsed.data);
   revalidatePath("/cars");
   return { ok: true };
 }
 
 export async function deleteCarAction(carId: number): Promise<{ ok: true }> {
   await requireActionSession();
-  const db = getDb();
-  deleteCar(db, carId);
+  const db = await getDb();
+  await deleteCar(db, carId);
   revalidatePath("/cars");
   return { ok: true };
 }

@@ -17,8 +17,8 @@ export default async function CarsPage({
   await requirePageSession();
   const params = await searchParams;
   const search = params.search?.trim() ?? "";
-  const db = getDb();
-  const items = listCars(db, search);
+  const db = await getDb();
+  const items = await listCars(db, search);
 
   return (
     <div className="space-y-4">

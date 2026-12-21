@@ -17,8 +17,8 @@ export default async function ItemsListPage({
   await requirePageSession();
   const params = await searchParams;
   const search = params.search?.trim() ?? "";
-  const db = getDb();
-  const items = listItems(db, search);
+  const db = await getDb();
+  const items = await listItems(db, search);
 
   return (
     <div className="space-y-4">

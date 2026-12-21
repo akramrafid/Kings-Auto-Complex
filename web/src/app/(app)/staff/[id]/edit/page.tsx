@@ -17,8 +17,8 @@ export default async function EditStaffPage({
   const { id } = await params;
   const staffId = Number(id);
   if (!Number.isInteger(staffId) || staffId <= 0) notFound();
-  const db = getDb();
-  const st = getStaffById(db, staffId);
+  const db = await getDb();
+  const st = await getStaffById(db, staffId);
   if (!st) notFound();
 
   return (

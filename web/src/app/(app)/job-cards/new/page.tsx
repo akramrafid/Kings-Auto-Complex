@@ -12,8 +12,8 @@ export const metadata = { title: "New Job Card" };
 
 export default async function NewJobcardPage() {
   await requirePageSession();
-  const db = getDb();
-  const nextOrderId = getNextJobcardOrderId(db);
+  const db = await getDb();
+  const nextOrderId = await getNextJobcardOrderId(db);
   const today = todayInDhaka();
 
   return (

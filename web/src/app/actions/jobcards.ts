@@ -59,8 +59,8 @@ export async function createJobcardAction(
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Check job card fields." };
   }
   try {
-    const db = getDb();
-    const res = createJobcard(db, parsed.data);
+    const db = await getDb();
+    const res = await createJobcard(db, parsed.data);
     revalidatePath("/");
     revalidatePath("/job-cards");
     revalidatePath("/job-cards/new");
@@ -77,8 +77,8 @@ export async function deleteJobcardAction(
   if (!Number.isInteger(orderId) || orderId <= 0) {
     return { ok: false, error: "Invalid order ID." };
   }
-  const db = getDb();
-  deleteJobcard(db, orderId);
+  const db = await getDb();
+  await deleteJobcard(db, orderId);
   revalidatePath("/");
   revalidatePath("/job-cards");
   return { ok: true };

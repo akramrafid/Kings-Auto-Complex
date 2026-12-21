@@ -1,16 +1,13 @@
 import crypto from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { getDb, runTransaction } from "@/lib/db";
+import { getDb, runTransaction, type Db } from "@/lib/db";
 
 export const SESSION_COOKIE_NAME = "kac_session";
 const SESSION_TTL_DAYS = 30;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const RATE_LIMIT_PER_USER = 8;
 const RATE_LIMIT_TOTAL = 40; // across all usernames, so trying many names doesn't get round the per-user limit
-
-const loginAttempts = new Map<string, number[]>();
 
 export interface SessionUser {
   id: number;
@@ -47,39 +44,64 @@ function hashSessionToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
-function recentAttempts(key: string, now: number): number[] {
-  return (loginAttempts.get(key) ?? []).filter((ts) => ts > now - RATE_LIMIT_WINDOW_MS);
-}
-
-export function checkLoginRateLimit(username: string): { allowed: boolean; retryAfterSeconds: number } {
+export async function checkLoginRateLimit(
+  db: Db,
+  username: string
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
   const now = Date.now();
-  const limits: Array<[string, number]> = [
-    [`user:${username}`, RATE_LIMIT_PER_USER],
-    ["all", RATE_LIMIT_TOTAL],
-  ];
-  for (const [key, max] of limits) {
-    const recent = recentAttempts(key, now);
-    if (recent.length >= max) {
-      const oldest = recent[0] ?? now;
-      const retryAfterSeconds = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
-      return { allowed: false, retryAfterSeconds };
-    }
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const cleanUser = username.trim().toLowerCase();
+
+  const [userAgg, totalAgg] = await Promise.all([
+    db.get<{ c: number; oldest: number | null }>(
+      `SELECT COUNT(*) AS c, MIN(attempted_at) AS oldest
+       FROM app_login_attempt
+       WHERE username = ? AND attempted_at > ?`,
+      cleanUser,
+      cutoff
+    ),
+    db.get<{ c: number; oldest: number | null }>(
+      `SELECT COUNT(*) AS c, MIN(attempted_at) AS oldest
+       FROM app_login_attempt
+       WHERE attempted_at > ?`,
+      cutoff
+    ),
+  ]);
+
+  if ((userAgg?.c ?? 0) >= RATE_LIMIT_PER_USER) {
+    const oldest = userAgg?.oldest ?? now;
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000)),
+    };
   }
+
+  if ((totalAgg?.c ?? 0) >= RATE_LIMIT_TOTAL) {
+    const oldest = totalAgg?.oldest ?? now;
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000)),
+    };
+  }
+
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-export function recordFailedLogin(username: string): void {
+export async function recordFailedLogin(db: Db, username: string): Promise<void> {
   const now = Date.now();
-  for (const key of [...loginAttempts.keys()]) {
-    if (recentAttempts(key, now).length === 0) loginAttempts.delete(key);
-  }
-  for (const key of [`user:${username}`, "all"]) {
-    loginAttempts.set(key, [...recentAttempts(key, now), now]);
-  }
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const cleanUser = username.trim().toLowerCase();
+  await db.run("DELETE FROM app_login_attempt WHERE attempted_at <= ?", cutoff);
+  await db.run(
+    "INSERT INTO app_login_attempt (username, attempted_at) VALUES (?, ?)",
+    cleanUser,
+    now
+  );
 }
 
-export function clearLoginRateLimit(username: string): void {
-  loginAttempts.delete(`user:${username}`);
+export async function clearLoginRateLimit(db: Db, username: string): Promise<void> {
+  const cleanUser = username.trim().toLowerCase();
+  await db.run("DELETE FROM app_login_attempt WHERE username = ?", cleanUser);
 }
 
 /** The login's `next` target, or "/" unless it is a path on this site. */
@@ -91,17 +113,18 @@ export function safeNextPath(next: string | undefined): string {
   return url.pathname + url.search;
 }
 
-export function authenticateCredentials(
-  db: DatabaseSync,
+export async function authenticateCredentials(
+  db: Db,
   username: string,
   password: string
-): SessionUser | null {
+): Promise<SessionUser | null> {
   const cleanUsername = username.trim().toLowerCase();
-  const row = db
-    .prepare("SELECT id, username, password_hash, display_name FROM app_user WHERE username = ?")
-    .get(cleanUsername) as
-    | { id: number; username: string; password_hash: string; display_name: string }
-    | undefined;
+  const row = await db.get<{
+    id: number;
+    username: string;
+    password_hash: string;
+    display_name: string;
+  }>("SELECT id, username, password_hash, display_name FROM app_user WHERE username = ?", cleanUsername);
 
   if (!row) return null;
   if (!verifyPassword(password, row.password_hash)) return null;
@@ -112,14 +135,18 @@ export function authenticateCredentials(
   };
 }
 
-export function createSessionRecord(db: DatabaseSync, userId: number): { token: string; expiresAt: Date } {
+export async function createSessionRecord(
+  db: Db,
+  userId: number
+): Promise<{ token: string; expiresAt: Date }> {
   const token = crypto.randomBytes(32).toString("hex");
   const tokenHash = hashSessionToken(token);
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
 
   // Prune expired sessions opportunistically
-  db.prepare("DELETE FROM app_session WHERE expires_at <= ?").run(new Date().toISOString());
-  db.prepare("INSERT INTO app_session (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(
+  await db.run("DELETE FROM app_session WHERE expires_at <= ?", new Date().toISOString());
+  await db.run(
+    "INSERT INTO app_session (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
     tokenHash,
     userId,
     expiresAt.toISOString()
@@ -128,28 +155,30 @@ export function createSessionRecord(db: DatabaseSync, userId: number): { token: 
   return { token, expiresAt };
 }
 
-export function deleteSessionByToken(db: DatabaseSync, token: string): void {
+export async function deleteSessionByToken(db: Db, token: string): Promise<void> {
   const tokenHash = hashSessionToken(token);
-  db.prepare("DELETE FROM app_session WHERE token_hash = ?").run(tokenHash);
+  await db.run("DELETE FROM app_session WHERE token_hash = ?", tokenHash);
 }
 
-export function validateSessionToken(db: DatabaseSync, token: string): SessionUser | null {
+export async function validateSessionToken(db: Db, token: string): Promise<SessionUser | null> {
   if (!token || token.length < 32) return null;
   const tokenHash = hashSessionToken(token);
-  const row = db
-    .prepare(
-      `SELECT u.id, u.username, u.display_name, s.expires_at
-       FROM app_session s
-       JOIN app_user u ON u.id = s.user_id
-       WHERE s.token_hash = ?`
-    )
-    .get(tokenHash) as
-    | { id: number; username: string; display_name: string; expires_at: string }
-    | undefined;
+  const row = await db.get<{
+    id: number;
+    username: string;
+    display_name: string;
+    expires_at: string;
+  }>(
+    `SELECT u.id, u.username, u.display_name, s.expires_at
+     FROM app_session s
+     JOIN app_user u ON u.id = s.user_id
+     WHERE s.token_hash = ?`,
+    tokenHash
+  );
 
   if (!row) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) {
-    db.prepare("DELETE FROM app_session WHERE token_hash = ?").run(tokenHash);
+    await db.run("DELETE FROM app_session WHERE token_hash = ?", tokenHash);
     return null;
   }
 
@@ -160,15 +189,16 @@ export function validateSessionToken(db: DatabaseSync, token: string): SessionUs
   };
 }
 
-export function changeUserPassword(
-  db: DatabaseSync,
+export async function changeUserPassword(
+  db: Db,
   userId: number,
   currentPassword: string,
   newPassword: string
-): { ok: true } | { ok: false; error: string } {
-  const row = db
-    .prepare("SELECT password_hash FROM app_user WHERE id = ?")
-    .get(userId) as { password_hash: string } | undefined;
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const row = await db.get<{ password_hash: string }>(
+    "SELECT password_hash FROM app_user WHERE id = ?",
+    userId
+  );
   if (!row) {
     return { ok: false, error: "Account not found." };
   }
@@ -179,11 +209,13 @@ export function changeUserPassword(
     return { ok: false, error: "New password must be at least 8 characters long." };
   }
   const newHash = hashPassword(newPassword);
-  runTransaction(db, () => {
-    db.prepare(
-      "UPDATE app_user SET password_hash = ?, updated_at = datetime('now') WHERE id = ?"
-    ).run(newHash, userId);
-    db.prepare("DELETE FROM app_session WHERE user_id = ?").run(userId); // sign out every browser
+  await runTransaction(db, async (tx) => {
+    await tx.run(
+      "UPDATE app_user SET password_hash = ?, updated_at = datetime('now') WHERE id = ?",
+      newHash,
+      userId
+    );
+    await tx.run("DELETE FROM app_session WHERE user_id = ?", userId); // sign out every browser
   });
   return { ok: true };
 }
@@ -192,7 +224,7 @@ export async function getSession(): Promise<SessionUser | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
-  const db = getDb();
+  const db = await getDb();
   return validateSessionToken(db, token);
 }
 
@@ -220,10 +252,14 @@ export async function requireActionSession(): Promise<SessionUser> {
 
 export async function setSessionCookie(token: string, expiresAt: Date): Promise<void> {
   const cookieStore = await cookies();
+  const isSecure =
+    process.env.COOKIE_SECURE === "true" ||
+    (process.env.VERCEL === "1" && process.env.COOKIE_SECURE !== "false");
+
   cookieStore.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production" && process.env.COOKIE_SECURE === "true",
+    secure: isSecure,
     path: "/",
     expires: expiresAt,
   });
@@ -233,13 +269,13 @@ export async function clearSessionCookie(): Promise<void> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (token) {
-    const db = getDb();
-    deleteSessionByToken(db, token);
+    const db = await getDb();
+    await deleteSessionByToken(db, token);
   }
   cookieStore.delete(SESSION_COOKIE_NAME);
 }
 
-export function hasAnyOwnerAccount(db: DatabaseSync): boolean {
-  const row = db.prepare("SELECT COUNT(*) as c FROM app_user").get() as { c: number };
-  return row.c > 0;
+export async function hasAnyOwnerAccount(db: Db): Promise<boolean> {
+  const row = await db.get<{ c: number }>("SELECT COUNT(*) as c FROM app_user");
+  return (row?.c ?? 0) > 0;
 }

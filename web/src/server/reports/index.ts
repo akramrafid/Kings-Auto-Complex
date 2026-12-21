@@ -1,5 +1,5 @@
-import type { DatabaseSync } from "node:sqlite";
 import Decimal from "decimal.js";
+import type { Db } from "@/lib/db";
 import {
   currentMonthToDateRange,
   endOfMonth,
@@ -121,30 +121,31 @@ export interface GlobalSearchResult {
  * Sums due collections by date using app_due_payment (per-payment accurate dating),
  * plus any legacy main_dues records that were collected prior to app_due_payment.
  */
-function getDailyDuesReceived(
-  db: DatabaseSync,
+async function getDailyDuesReceived(
+  db: Db,
   startDate: string,
   endDate: string
-): Array<{ date: string; total: Decimal }> {
-  const newRows = db
-    .prepare(
+): Promise<Array<{ date: string; total: Decimal }>> {
+  const [newRows, legacyRows] = await Promise.all([
+    db.all<{ d: string; total: number | string }>(
       `SELECT paid_date AS d, SUM(CAST(amount AS REAL)) AS total
        FROM app_due_payment
        WHERE paid_date BETWEEN ? AND ?
-       GROUP BY paid_date`
-    )
-    .all(startDate, endDate) as Array<{ d: string; total: number | string }>;
-
-  const legacyRows = db
-    .prepare(
+       GROUP BY paid_date`,
+      startDate,
+      endDate
+    ),
+    db.all<{ d: string; total: number | string }>(
       `SELECT d.due_received_date AS d, SUM(d.due_received) AS total
        FROM main_dues d
        WHERE d.due_received_date BETWEEN ? AND ?
          AND d.due_received > 0
          AND NOT EXISTS (SELECT 1 FROM app_due_payment p WHERE p.due_id = d.due_id)
-       GROUP BY d.due_received_date`
-    )
-    .all(startDate, endDate) as Array<{ d: string; total: number | string }>;
+       GROUP BY d.due_received_date`,
+      startDate,
+      endDate
+    ),
+  ]);
 
   const map = new Map<string, Decimal>();
   for (const r of [...newRows, ...legacyRows]) {
@@ -156,20 +157,19 @@ function getDailyDuesReceived(
   return Array.from(map.entries()).map(([date, total]) => ({ date, total }));
 }
 
-function sumDuesReceivedInRange(db: DatabaseSync, startDate: string, endDate: string): Decimal {
-  const daily = getDailyDuesReceived(db, startDate, endDate);
+async function sumDuesReceivedInRange(db: Db, startDate: string, endDate: string): Promise<Decimal> {
+  const daily = await getDailyDuesReceived(db, startDate, endDate);
   return daily.reduce((acc, r) => acc.plus(r.total), new Decimal(0));
 }
 
-export function getTodayPaymentBreakdown(db: DatabaseSync, today: string): PaymentStatusTotals {
-  const rows = db
-    .prepare(
-      `SELECT payment_status, COALESCE(SUM(sale_total), 0) AS total
-       FROM main_sale
-       WHERE sale_date = ?
-       GROUP BY payment_status`
-    )
-    .all(today) as Array<{ payment_status: string; total: number | string }>;
+export async function getTodayPaymentBreakdown(db: Db, today: string): Promise<PaymentStatusTotals> {
+  const rows = await db.all<{ payment_status: string; total: number | string }>(
+    `SELECT payment_status, COALESCE(SUM(sale_total), 0) AS total
+     FROM main_sale
+     WHERE sale_date = ?
+     GROUP BY payment_status`,
+    today
+  );
 
   const map = new Map<string, Decimal>();
   for (const r of rows) {
@@ -185,70 +185,78 @@ export function getTodayPaymentBreakdown(db: DatabaseSync, today: string): Payme
   };
 }
 
-export function calculatePeriodFinancials(
-  db: DatabaseSync,
+export async function calculatePeriodFinancials(
+  db: Db,
   startDate: string,
   endDate: string
-): {
+): Promise<{
   sales: Decimal;
   duesReceived: Decimal;
   costs: Decimal;
   salaries: Decimal;
   profit: Decimal;
-} {
-  const saleRow = db
-    .prepare("SELECT COALESCE(SUM(sale_total), 0) AS t FROM main_sale WHERE sale_date BETWEEN ? AND ?")
-    .get(startDate, endDate) as { t: number | string };
-  const costRow = db
-    .prepare("SELECT COALESCE(SUM(cost_amount), 0) AS t FROM main_cost WHERE cost_date BETWEEN ? AND ?")
-    .get(startDate, endDate) as { t: number | string };
-  const salRow = db
-    .prepare("SELECT COALESCE(SUM(total), 0) AS t FROM main_salary WHERE salary_date BETWEEN ? AND ?")
-    .get(startDate, endDate) as { t: number | string };
+}> {
+  const [saleRow, costRow, salRow, duesReceived] = await Promise.all([
+    db.get<{ t: number | string }>(
+      "SELECT COALESCE(SUM(sale_total), 0) AS t FROM main_sale WHERE sale_date BETWEEN ? AND ?",
+      startDate,
+      endDate
+    ),
+    db.get<{ t: number | string }>(
+      "SELECT COALESCE(SUM(cost_amount), 0) AS t FROM main_cost WHERE cost_date BETWEEN ? AND ?",
+      startDate,
+      endDate
+    ),
+    db.get<{ t: number | string }>(
+      "SELECT COALESCE(SUM(total), 0) AS t FROM main_salary WHERE salary_date BETWEEN ? AND ?",
+      startDate,
+      endDate
+    ),
+    sumDuesReceivedInRange(db, startDate, endDate),
+  ]);
 
-  const sales = toDecimal(saleRow.t);
-  const costs = toDecimal(costRow.t);
-  const salaries = toDecimal(salRow.t);
-  const duesReceived = sumDuesReceivedInRange(db, startDate, endDate);
+  const sales = toDecimal(saleRow?.t ?? 0);
+  const costs = toDecimal(costRow?.t ?? 0);
+  const salaries = toDecimal(salRow?.t ?? 0);
   const profit = sales.plus(duesReceived).minus(costs).minus(salaries);
 
   return { sales, duesReceived, costs, salaries, profit };
 }
 
-export function getMonthlyStatement(
-  db: DatabaseSync,
+export async function getMonthlyStatement(
+  db: Db,
   options: { startDate: string; endDate: string; today: string }
-): MonthlyStatementResult {
+): Promise<MonthlyStatementResult> {
   const { startDate, endDate, today } = options;
 
-  const sales = db
-    .prepare(
+  const [sales, costs, salaries, dues, todayByStatus] = await Promise.all([
+    db.all<{ d: string; total: number | string }>(
       `SELECT sale_date AS d, SUM(sale_total) AS total
        FROM main_sale
        WHERE sale_date BETWEEN ? AND ?
-       GROUP BY sale_date`
-    )
-    .all(startDate, endDate) as Array<{ d: string; total: number | string }>;
-
-  const costs = db
-    .prepare(
+       GROUP BY sale_date`,
+      startDate,
+      endDate
+    ),
+    db.all<{ d: string; total: number | string }>(
       `SELECT cost_date AS d, SUM(cost_amount) AS total
        FROM main_cost
        WHERE cost_date BETWEEN ? AND ?
-       GROUP BY cost_date`
-    )
-    .all(startDate, endDate) as Array<{ d: string; total: number | string }>;
-
-  const salaries = db
-    .prepare(
+       GROUP BY cost_date`,
+      startDate,
+      endDate
+    ),
+    db.all<{ d: string; total: number | string }>(
       `SELECT salary_date AS d, SUM(total) AS total
        FROM main_salary
        WHERE salary_date BETWEEN ? AND ?
-       GROUP BY salary_date`
-    )
-    .all(startDate, endDate) as Array<{ d: string; total: number | string }>;
-
-  const dues = getDailyDuesReceived(db, startDate, endDate);
+       GROUP BY salary_date`,
+      startDate,
+      endDate
+    ),
+    getDailyDuesReceived(db, startDate, endDate),
+    getTodayPaymentBreakdown(db, today),
+  ]);
 
   const byDate = new Map<
     string,
@@ -315,7 +323,7 @@ export function getMonthlyStatement(
   const todayEntry = byDate.get(today);
   const todayProfit = todayEntry
     ? todayEntry.sale.plus(todayEntry.dueReceived).minus(todayEntry.cost).minus(todayEntry.salary)
-    : calculatePeriodFinancials(db, today, today).profit;
+    : (await calculatePeriodFinancials(db, today, today)).profit;
 
   return {
     startDate,
@@ -327,38 +335,39 @@ export function getMonthlyStatement(
     grandDueReceivedTotal: toMoneyString(grandDue),
     monthlyProfit: toMoneyString(monthlyProfit),
     todayProfit: toMoneyString(todayProfit),
-    todayByStatus: getTodayPaymentBreakdown(db, today),
+    todayByStatus,
   };
 }
 
-export function getMonthToMonthStatement(db: DatabaseSync, today: string): MonthToMonthResult {
+export async function getMonthToMonthStatement(db: Db, today: string): Promise<MonthToMonthResult> {
   const { year } = parseIsoParts(today);
-  let grandProfit = new Decimal(0);
 
   // Whole calendar months: the old report ran "Jan-Feb" to 1 Feb inclusive, counting that day twice.
-  const rows: MonthToMonthRow[] = Array.from({ length: 12 }, (_, i) => {
-    const month = i + 1;
-    const startDate = toIsoDate(year, month, 1);
-    const saved = getReportRangePref(db, `m2m_${month}`, {
-      startDate,
-      endDate: endOfMonth(year, month),
-    });
+  const rows = await Promise.all(
+    Array.from({ length: 12 }, async (_, i) => {
+      const month = i + 1;
+      const startDate = toIsoDate(year, month, 1);
+      const saved = await getReportRangePref(db, `m2m_${month}`, {
+        startDate,
+        endDate: endOfMonth(year, month),
+      });
 
-    const fin = calculatePeriodFinancials(db, saved.startDate, saved.endDate);
-    grandProfit = grandProfit.plus(fin.profit);
+      const fin = await calculatePeriodFinancials(db, saved.startDate, saved.endDate);
+      return {
+        key: String(month),
+        name: formatMonthName(startDate),
+        startDate: saved.startDate,
+        endDate: saved.endDate,
+        sales: toMoneyString(fin.sales),
+        duesReceived: toMoneyString(fin.duesReceived),
+        costs: toMoneyString(fin.costs),
+        salaries: toMoneyString(fin.salaries),
+        profit: toMoneyString(fin.profit),
+      };
+    })
+  );
 
-    return {
-      key: String(month),
-      name: formatMonthName(startDate),
-      startDate: saved.startDate,
-      endDate: saved.endDate,
-      sales: toMoneyString(fin.sales),
-      duesReceived: toMoneyString(fin.duesReceived),
-      costs: toMoneyString(fin.costs),
-      salaries: toMoneyString(fin.salaries),
-      profit: toMoneyString(fin.profit),
-    };
-  });
+  const grandProfit = rows.reduce((sum, r) => sum.plus(toDecimal(r.profit)), new Decimal(0));
 
   return {
     rows,
@@ -366,41 +375,53 @@ export function getMonthToMonthStatement(db: DatabaseSync, today: string): Month
   };
 }
 
-export function getDashboardData(db: DatabaseSync, today: string): DashboardData {
-  const todayFin = calculatePeriodFinancials(db, today, today);
-  const todayByStatus = getTodayPaymentBreakdown(db, today);
-
-  const memoCountRow = db
-    .prepare("SELECT COUNT(DISTINCT memo_id) AS c FROM main_sale WHERE sale_date = ?")
-    .get(today) as { c: number };
-
+export async function getDashboardData(db: Db, today: string): Promise<DashboardData> {
   const monthRange = currentMonthToDateRange(today);
-  const monthFin = calculatePeriodFinancials(db, monthRange.startDate, monthRange.endDate);
+  const windows = getLast12MonthWindows(today);
 
-  const dueAgg = db
-    .prepare(
+  const [
+    todayFin,
+    todayByStatus,
+    memoCountRow,
+    monthFin,
+    dueAgg,
+    twelveMonthSeries,
+    latestMemoRows,
+    latestJobcards,
+    zeroStockItems,
+  ] = await Promise.all([
+    calculatePeriodFinancials(db, today, today),
+    getTodayPaymentBreakdown(db, today),
+    db.get<{ c: number }>("SELECT COUNT(DISTINCT memo_id) AS c FROM main_sale WHERE sale_date = ?", today),
+    calculatePeriodFinancials(db, monthRange.startDate, monthRange.endDate),
+    db.get<{ c: number; remaining: number | string }>(
       `SELECT COUNT(*) AS c, COALESCE(SUM(due_total - due_received), 0) AS remaining
        FROM main_dues
        WHERE CAST(due_total AS REAL) > CAST(due_received AS REAL)`
-    )
-    .get() as { c: number; remaining: number | string };
-
-  const windows = getLast12MonthWindows(today);
-  const twelveMonthSeries: DashboardMonthPoint[] = windows.map((w) => {
-    const f = calculatePeriodFinancials(db, w.startDate, w.endDate);
-    return {
-      label: w.label,
-      shortLabel: w.shortLabel,
-      sales: f.sales.toNumber(),
-      duesReceived: f.duesReceived.toNumber(),
-      costs: f.costs.toNumber(),
-      salaries: f.salaries.toNumber(),
-      profit: f.profit.toNumber(),
-    };
-  });
-
-  const latestMemoRows = db
-    .prepare(
+    ),
+    Promise.all(
+      windows.map(async (w) => {
+        const f = await calculatePeriodFinancials(db, w.startDate, w.endDate);
+        return {
+          label: w.label,
+          shortLabel: w.shortLabel,
+          sales: f.sales.toNumber(),
+          duesReceived: f.duesReceived.toNumber(),
+          costs: f.costs.toNumber(),
+          salaries: f.salaries.toNumber(),
+          profit: f.profit.toNumber(),
+        };
+      })
+    ),
+    db.all<{
+      memo_id: number;
+      sale_date: string;
+      car_name: string;
+      customer_name: string;
+      row_count: number;
+      total_paid: number | string;
+      statuses: string | null;
+    }>(
       `SELECT
          memo_id,
          MAX(sale_date) AS sale_date,
@@ -414,19 +435,14 @@ export function getDashboardData(db: DatabaseSync, today: string): DashboardData
        GROUP BY memo_id
        ORDER BY memo_id DESC
        LIMIT 8`
-    )
-    .all() as Array<{
-    memo_id: number;
-    sale_date: string;
-    car_name: string;
-    customer_name: string;
-    row_count: number;
-    total_paid: number | string;
-    statuses: string | null;
-  }>;
-
-  const latestJobcards = db
-    .prepare(
+    ),
+    db.all<{
+      order_id: number;
+      order_date: string;
+      customer_name: string;
+      vehicle: string;
+      reg: string;
+    }>(
       `SELECT order_id, COALESCE(order_date, '') AS order_date,
               COALESCE(customer_name, '') AS customer_name,
               COALESCE(vehicle, '') AS vehicle,
@@ -434,25 +450,16 @@ export function getDashboardData(db: DatabaseSync, today: string): DashboardData
        FROM main_jobcard
        ORDER BY order_id DESC
        LIMIT 5`
-    )
-    .all() as Array<{
-    order_id: number;
-    order_date: string;
-    customer_name: string;
-    vehicle: string;
-    reg: string;
-  }>;
-
-  const zeroStockItems = db
-    .prepare(
+    ),
+    db.all<{ item_id: number; item_name: string; qty: number }>(
       `SELECT i.item_id, i.item_name, COALESCE(st.qty, 0) AS qty
        FROM main_item i
        LEFT JOIN main_stock st ON st.item_id = i.item_id
        WHERE COALESCE(st.qty, 0) <= 0
        ORDER BY i.item_id DESC
        LIMIT 8`
-    )
-    .all() as Array<{ item_id: number; item_name: string; qty: number }>;
+    ),
+  ]);
 
   return {
     today,
@@ -462,15 +469,15 @@ export function getDashboardData(db: DatabaseSync, today: string): DashboardData
     todaySalaries: toMoneyString(todayFin.salaries),
     todayProfit: toMoneyString(todayFin.profit),
     todayByStatus,
-    todayMemoCount: memoCountRow.c,
+    todayMemoCount: memoCountRow?.c ?? 0,
     monthRange,
     monthSales: toMoneyString(monthFin.sales),
     monthExpenses: toMoneyString(monthFin.costs),
     monthSalaries: toMoneyString(monthFin.salaries),
     monthDuesReceived: toMoneyString(monthFin.duesReceived),
     monthProfit: toMoneyString(monthFin.profit),
-    outstandingDuesTotal: toMoneyString(dueAgg.remaining),
-    outstandingDuesCount: dueAgg.c,
+    outstandingDuesTotal: toMoneyString(dueAgg?.remaining ?? 0),
+    outstandingDuesCount: dueAgg?.c ?? 0,
     twelveMonthSeries,
     latestMemos: latestMemoRows.map((m) => ({
       memoId: m.memo_id,
@@ -496,14 +503,21 @@ export function getDashboardData(db: DatabaseSync, today: string): DashboardData
   };
 }
 
-export function globalSearch(db: DatabaseSync, rawQuery: string): GlobalSearchResult {
+export async function globalSearch(db: Db, rawQuery: string): Promise<GlobalSearchResult> {
   const q = rawQuery.trim();
   if (!q) {
     return { memos: [], jobcards: [], staff: [], services: [], items: [] };
   }
 
-  const memos = db
-    .prepare(
+  const [memos, jobcards, staff, services, items] = await Promise.all([
+    db.all<{
+      memo_id: number;
+      sale_date: string;
+      car_name: string;
+      customer_name: string;
+      car_reg: string;
+      total_paid: number | string;
+    }>(
       `SELECT
          memo_id,
          MAX(sale_date) AS sale_date,
@@ -518,19 +532,19 @@ export function globalSearch(db: DatabaseSync, rawQuery: string): GlobalSearchRe
           OR COALESCE(car_name, '') LIKE '%' || ? || '%'
        GROUP BY memo_id
        ORDER BY memo_id DESC
-       LIMIT 6`
-    )
-    .all(q, q, q, q) as Array<{
-    memo_id: number;
-    sale_date: string;
-    car_name: string;
-    customer_name: string;
-    car_reg: string;
-    total_paid: number | string;
-  }>;
-
-  const jobcards = db
-    .prepare(
+       LIMIT 6`,
+      q,
+      q,
+      q,
+      q
+    ),
+    db.all<{
+      order_id: number;
+      order_date: string;
+      customer_name: string;
+      vehicle: string;
+      reg: string;
+    }>(
       `SELECT order_id, COALESCE(order_date, '') AS order_date,
               COALESCE(customer_name, '') AS customer_name,
               COALESCE(vehicle, '') AS vehicle,
@@ -541,44 +555,37 @@ export function globalSearch(db: DatabaseSync, rawQuery: string): GlobalSearchRe
           OR COALESCE(reg, '') LIKE '%' || ? || '%'
           OR COALESCE(customer_phone, '') LIKE '%' || ? || '%'
        ORDER BY order_id DESC
-       LIMIT 5`
-    )
-    .all(q, q, q, q) as Array<{
-    order_id: number;
-    order_date: string;
-    customer_name: string;
-    vehicle: string;
-    reg: string;
-  }>;
-
-  const staff = db
-    .prepare(
+       LIMIT 5`,
+      q,
+      q,
+      q,
+      q
+    ),
+    db.all<{ stuff_id: number; stuff_name: string; stuff_mobile: string }>(
       `SELECT stuff_id, COALESCE(stuff_name, '') AS stuff_name, COALESCE(stuff_mobile, '') AS stuff_mobile
        FROM main_stuff
        WHERE COALESCE(stuff_name, '') LIKE '%' || ? || '%'
           OR COALESCE(stuff_mobile, '') LIKE '%' || ? || '%'
-       LIMIT 5`
-    )
-    .all(q, q) as Array<{ stuff_id: number; stuff_name: string; stuff_mobile: string }>;
-
-  const services = db
-    .prepare(
+       LIMIT 5`,
+      q,
+      q
+    ),
+    db.all<{ service_id: number; service_name: string; service_charge: string }>(
       `SELECT service_id, service_name, CAST(service_charge AS TEXT) AS service_charge
        FROM main_service
        WHERE service_name LIKE '%' || ? || '%'
-       LIMIT 5`
-    )
-    .all(q) as Array<{ service_id: number; service_name: string; service_charge: string }>;
-
-  const items = db
-    .prepare(
+       LIMIT 5`,
+      q
+    ),
+    db.all<{ item_id: number; item_name: string; qty: number }>(
       `SELECT i.item_id, i.item_name, COALESCE(st.qty, 0) AS qty
        FROM main_item i
        LEFT JOIN main_stock st ON st.item_id = i.item_id
        WHERE i.item_name LIKE '%' || ? || '%'
-       LIMIT 5`
-    )
-    .all(q) as Array<{ item_id: number; item_name: string; qty: number }>;
+       LIMIT 5`,
+      q
+    ),
+  ]);
 
   return {
     memos: memos.map((m) => ({

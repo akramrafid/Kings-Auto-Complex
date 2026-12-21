@@ -17,8 +17,8 @@ export default async function EditServicePage({
   const { id } = await params;
   const serviceId = Number(id);
   if (!Number.isInteger(serviceId) || serviceId <= 0) notFound();
-  const db = getDb();
-  const svc = getServiceById(db, serviceId);
+  const db = await getDb();
+  const svc = await getServiceById(db, serviceId);
   if (!svc) notFound();
 
   return (

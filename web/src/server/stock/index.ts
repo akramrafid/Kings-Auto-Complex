@@ -1,5 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
-import { runTransaction } from "@/lib/db";
+import { runTransaction, type Db } from "@/lib/db";
 import { toMoneyString } from "@/lib/money";
 
 export interface StockRecord {
@@ -23,19 +22,23 @@ export interface ItemStockInfo {
 /**
  * Lists stock entries joined with main_item (fixes legacy crash searching removed `service` field).
  */
-export function listStocks(
-  db: DatabaseSync,
+export async function listStocks(
+  db: Db,
   options?: { search?: string; showOrphans?: boolean }
-): { items: StockRecord[]; orphanCount: number } {
+): Promise<{ items: StockRecord[]; orphanCount: number }> {
   const search = options?.search?.trim() ?? "";
   const showOrphans = options?.showOrphans ?? false; // rows left over from before items existed
 
-  const orphanRow = db
-    .prepare("SELECT COUNT(*) AS c FROM main_stock WHERE item_id IS NULL")
-    .get() as { c: number };
-
-  const rows = db
-    .prepare(
+  const [orphanRow, rows] = await Promise.all([
+    db.get<{ c: number }>("SELECT COUNT(*) AS c FROM main_stock WHERE item_id IS NULL"),
+    db.all<{
+      stock_id: number;
+      item_id: number | null;
+      item_name: string | null;
+      item_cost: string;
+      item_charge: string;
+      qty: number;
+    }>(
       `SELECT
          st.stock_id,
          st.item_id,
@@ -52,19 +55,17 @@ export function listStocks(
            OR CAST(st.qty AS TEXT) LIKE '%' || ? || '%'
            OR CAST(st.stock_id AS TEXT) = ?
          )
-       ORDER BY CASE WHEN st.item_id IS NULL THEN 1 ELSE 0 END ASC, st.stock_id DESC`
-    )
-    .all(showOrphans ? 1 : 0, search, search, search, search) as Array<{
-    stock_id: number;
-    item_id: number | null;
-    item_name: string | null;
-    item_cost: string;
-    item_charge: string;
-    qty: number;
-  }>;
+       ORDER BY CASE WHEN st.item_id IS NULL THEN 1 ELSE 0 END ASC, st.stock_id DESC`,
+      showOrphans ? 1 : 0,
+      search,
+      search,
+      search,
+      search
+    ),
+  ]);
 
   return {
-    orphanCount: orphanRow.c,
+    orphanCount: orphanRow?.c ?? 0,
     items: rows.map((r) => ({
       stockId: r.stock_id,
       itemId: r.item_id,
@@ -77,21 +78,20 @@ export function listStocks(
   };
 }
 
-export function getItemStockInfo(db: DatabaseSync, itemId: number): ItemStockInfo | null {
-  const item = db
-    .prepare(
+export async function getItemStockInfo(db: Db, itemId: number): Promise<ItemStockInfo | null> {
+  const [item, stock] = await Promise.all([
+    db.get<{ item_id: number; item_name: string; item_cost: string; item_charge: string }>(
       `SELECT item_id, item_name, CAST(item_cost AS TEXT) AS item_cost, CAST(item_charge AS TEXT) AS item_charge
-       FROM main_item WHERE item_id = ?`
-    )
-    .get(itemId) as
-    | { item_id: number; item_name: string; item_cost: string; item_charge: string }
-    | undefined;
+       FROM main_item WHERE item_id = ?`,
+      itemId
+    ),
+    db.get<{ qty: number }>(
+      "SELECT qty FROM main_stock WHERE item_id = ? ORDER BY stock_id ASC LIMIT 1",
+      itemId
+    ),
+  ]);
 
   if (!item) return null;
-
-  const stock = db
-    .prepare("SELECT qty FROM main_stock WHERE item_id = ? ORDER BY stock_id ASC LIMIT 1")
-    .get(itemId) as { qty: number } | undefined;
 
   return {
     itemId: item.item_id,
@@ -105,31 +105,32 @@ export function getItemStockInfo(db: DatabaseSync, itemId: number): ItemStockInf
 /**
  * Adds purchased quantity to item stock (does not auto-create an expense, matching §3).
  */
-export function buyStock(
-  db: DatabaseSync,
+export async function buyStock(
+  db: Db,
   input: { itemId: number; quantity: number }
-): { ok: true; newQty: number } | { ok: false; error: string } {
+): Promise<{ ok: true; newQty: number } | { ok: false; error: string }> {
   const qty = Math.floor(input.quantity);
   if (!Number.isFinite(qty) || qty <= 0) {
     return { ok: false, error: "Quantity to buy must be at least 1." };
   }
 
-  return runTransaction(db, () => {
-    const item = db.prepare("SELECT item_id FROM main_item WHERE item_id = ?").get(input.itemId);
+  return runTransaction(db, async (tx) => {
+    const item = await tx.get("SELECT item_id FROM main_item WHERE item_id = ?", input.itemId);
     if (!item) {
       return { ok: false as const, error: "Selected part/item does not exist." };
     }
-    const existing = db
-      .prepare("SELECT stock_id, qty FROM main_stock WHERE item_id = ? ORDER BY stock_id ASC LIMIT 1")
-      .get(input.itemId) as { stock_id: number; qty: number } | undefined;
+    const existing = await tx.get<{ stock_id: number; qty: number }>(
+      "SELECT stock_id, qty FROM main_stock WHERE item_id = ? ORDER BY stock_id ASC LIMIT 1",
+      input.itemId
+    );
 
     if (existing) {
       const newQty = existing.qty + qty;
-      db.prepare("UPDATE main_stock SET qty = ? WHERE stock_id = ?").run(newQty, existing.stock_id);
+      await tx.run("UPDATE main_stock SET qty = ? WHERE stock_id = ?", newQty, existing.stock_id);
       return { ok: true as const, newQty };
     }
 
-    db.prepare("INSERT INTO main_stock (item_id, qty) VALUES (?, ?)").run(input.itemId, qty);
+    await tx.run("INSERT INTO main_stock (item_id, qty) VALUES (?, ?)", input.itemId, qty);
     return { ok: true as const, newQty: qty };
   });
 }
@@ -137,19 +138,20 @@ export function buyStock(
 /**
  * Deducts sold quantity from item stock (Approved Fix #7: now actually persists & prevents negative stock).
  */
-export function sellStock(
-  db: DatabaseSync,
+export async function sellStock(
+  db: Db,
   input: { itemId: number; quantity: number }
-): { ok: true; newQty: number } | { ok: false; error: string } {
+): Promise<{ ok: true; newQty: number } | { ok: false; error: string }> {
   const qty = Math.floor(input.quantity);
   if (!Number.isFinite(qty) || qty <= 0) {
     return { ok: false, error: "Quantity to sell must be at least 1." };
   }
 
-  return runTransaction(db, () => {
-    const existing = db
-      .prepare("SELECT stock_id, qty FROM main_stock WHERE item_id = ? ORDER BY stock_id ASC LIMIT 1")
-      .get(input.itemId) as { stock_id: number; qty: number } | undefined;
+  return runTransaction(db, async (tx) => {
+    const existing = await tx.get<{ stock_id: number; qty: number }>(
+      "SELECT stock_id, qty FROM main_stock WHERE item_id = ? ORDER BY stock_id ASC LIMIT 1",
+      input.itemId
+    );
 
     if (!existing) {
       return { ok: false as const, error: "No stock record exists for this item." };
@@ -163,23 +165,23 @@ export function sellStock(
     }
 
     const newQty = existing.qty - qty;
-    db.prepare("UPDATE main_stock SET qty = ? WHERE stock_id = ?").run(newQty, existing.stock_id);
+    await tx.run("UPDATE main_stock SET qty = ? WHERE stock_id = ?", newQty, existing.stock_id);
     return { ok: true as const, newQty };
   });
 }
 
-export function updateStockQty(
-  db: DatabaseSync,
+export async function updateStockQty(
+  db: Db,
   input: { stockId: number; qty: number }
-): { ok: true } | { ok: false; error: string } {
+): Promise<{ ok: true } | { ok: false; error: string }> {
   const qty = Math.floor(input.qty);
   if (!Number.isFinite(qty) || qty < 0) {
     return { ok: false, error: "Quantity cannot be negative." };
   }
-  db.prepare("UPDATE main_stock SET qty = ? WHERE stock_id = ?").run(qty, input.stockId);
+  await db.run("UPDATE main_stock SET qty = ? WHERE stock_id = ?", qty, input.stockId);
   return { ok: true };
 }
 
-export function deleteStock(db: DatabaseSync, stockId: number): void {
-  db.prepare("DELETE FROM main_stock WHERE stock_id = ?").run(stockId);
+export async function deleteStock(db: Db, stockId: number): Promise<void> {
+  await db.run("DELETE FROM main_stock WHERE stock_id = ?", stockId);
 }

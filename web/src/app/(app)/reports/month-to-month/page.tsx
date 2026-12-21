@@ -11,9 +11,9 @@ export const metadata = { title: "Month-to-Month Profit Statement" };
 
 export default async function MonthToMonthPage() {
   await requirePageSession();
-  const db = getDb();
+  const db = await getDb();
   const today = todayInDhaka();
-  const data = getMonthToMonthStatement(db, today);
+  const data = await getMonthToMonthStatement(db, today);
 
   return (
     <div className="print-sheet">

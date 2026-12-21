@@ -39,8 +39,33 @@ export default async function ExpensesPage({
   const tab: ExpenseTab =
     params.tab === "range" || params.tab === "all" ? params.tab : "today";
   const page = Number(params.page) || 1;
-  const db = getDb();
+  const db = await getDb();
   const today = todayInDhaka();
+  const search = params.search?.trim() ?? "";
+
+  const todayData = tab === "today" ? await listExpensesToday(db, today, page) : null;
+
+  let rangeStart = "";
+  let rangeEnd = "";
+  let rangeData = null;
+  if (tab === "range") {
+    const fallback = currentMonthToDateRange(today);
+    const saved = await getReportRangePref(db, "expenses_range", fallback);
+    rangeStart =
+      isValidIsoDate(params.start) && (!params.end || params.start <= params.end)
+        ? params.start
+        : saved.startDate;
+    rangeEnd =
+      isValidIsoDate(params.end) && params.end >= rangeStart ? params.end : saved.endDate;
+    rangeData = await listExpensesRange(db, {
+      startDate: rangeStart,
+      endDate: rangeEnd,
+      page,
+      allRows: params.all === "1",
+    });
+  }
+
+  const allData = tab === "all" ? await listExpensesAll(db, { search, page }) : null;
 
   return (
     <div>
@@ -86,39 +111,26 @@ export default async function ExpensesPage({
         })}
       </div>
 
-      {tab === "today" ? (() => {
-        const data = listExpensesToday(db, today, page);
-        return (
+      {todayData ? (
           <div className="space-y-4">
             <div className="kac-sheet px-4 py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-semibold">Expenses · {formatDateDisplay(today)}</div>
               <div className="num text-base font-bold" style={{ color: "var(--status-unpaid-fg)" }}>
-                Today Total: {formatTaka(data.totalAmount)}
+                Today Total: {formatTaka(todayData.totalAmount)}
               </div>
             </div>
             <div className="kac-sheet overflow-hidden">
-              <ExpensesTableClient items={data.items} />
-              <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+              <ExpensesTableClient items={todayData.items} />
+              <Pagination page={todayData.page} totalPages={todayData.totalPages} totalCount={todayData.totalCount} />
             </div>
           </div>
-        );
-      })() : null}
+      ) : null}
 
-      {tab === "range" ? (() => {
-        const fallback = currentMonthToDateRange(today);
-        const saved = getReportRangePref(db, "expenses_range", fallback);
-        const startDate =
-          isValidIsoDate(params.start) && (!params.end || params.start <= params.end)
-            ? params.start
-            : saved.startDate;
-        const endDate =
-          isValidIsoDate(params.end) && params.end >= startDate ? params.end : saved.endDate;
-        const data = listExpensesRange(db, { startDate, endDate, page, allRows: params.all === "1" });
-        return (
+      {rangeData ? (
           <div className="space-y-4 print-sheet">
             <DateRangeBar
-              startDate={startDate}
-              endDate={endDate}
+              startDate={rangeStart}
+              endDate={rangeEnd}
               today={today}
               prefKey="expenses_range"
               showPrint
@@ -127,7 +139,7 @@ export default async function ExpensesPage({
             <div className="hidden print:block">
               <PrintLetterhead
                 documentTitle="Expenses Report"
-                subtitle={`${formatDateDisplay(startDate)} — ${formatDateDisplay(endDate)}`}
+                subtitle={`${formatDateDisplay(rangeStart)} — ${formatDateDisplay(rangeEnd)}`}
               />
             </div>
             <div className="kac-sheet overflow-hidden">
@@ -136,25 +148,21 @@ export default async function ExpensesPage({
                 style={{ borderColor: "var(--border-subtle)" }}
               >
                 <div className="text-sm font-semibold">
-                  Expenses · {formatDateDisplay(startDate)} — {formatDateDisplay(endDate)}
+                  Expenses · {formatDateDisplay(rangeStart)} — {formatDateDisplay(rangeEnd)}
                 </div>
                 <div className="num text-base font-bold" style={{ color: "var(--status-unpaid-fg)" }}>
-                  Range Total: {formatTaka(data.totalAmount)}
+                  Range Total: {formatTaka(rangeData.totalAmount)}
                 </div>
               </div>
-              <ExpensesTableClient items={data.items} />
+              <ExpensesTableClient items={rangeData.items} />
               {params.all === "1" ? null : (
-                <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+                <Pagination page={rangeData.page} totalPages={rangeData.totalPages} totalCount={rangeData.totalCount} />
               )}
             </div>
           </div>
-        );
-      })() : null}
+      ) : null}
 
-      {tab === "all" ? (() => {
-        const search = params.search?.trim() ?? "";
-        const data = listExpensesAll(db, { search, page });
-        return (
+      {allData ? (
           <div className="space-y-4">
             <form method="GET" action="/expenses" className="kac-sheet p-3.5 flex flex-wrap items-center gap-2">
               <input type="hidden" name="tab" value="all" />
@@ -182,16 +190,15 @@ export default async function ExpensesPage({
                 <span className="text-xs mr-2" style={{ color: "var(--fg-muted)" }}>
                   Matching Total:
                 </span>
-                <span className="num font-bold text-sm">{formatTaka(data.totalAmount)}</span>
+                <span className="num font-bold text-sm">{formatTaka(allData.totalAmount)}</span>
               </div>
             </form>
             <div className="kac-sheet overflow-hidden">
-              <ExpensesTableClient items={data.items} />
-              <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+              <ExpensesTableClient items={allData.items} />
+              <Pagination page={allData.page} totalPages={allData.totalPages} totalCount={allData.totalCount} />
             </div>
           </div>
-        );
-      })() : null}
+      ) : null}
     </div>
   );
 }

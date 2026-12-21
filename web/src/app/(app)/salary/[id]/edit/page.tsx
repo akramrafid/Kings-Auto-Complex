@@ -20,11 +20,13 @@ export default async function EditSalaryPage({
   const salaryId = Number(id);
   if (!Number.isInteger(salaryId) || salaryId <= 0) notFound();
 
-  const db = getDb();
-  const salary = getSalaryById(db, salaryId);
+  const db = await getDb();
+  const [salary, staff] = await Promise.all([
+    getSalaryById(db, salaryId),
+    listStaff(db, { includeArchived: true }),
+  ]);
   if (!salary) notFound();
 
-  const staff = listStaff(db, { includeArchived: true });
   const period = defaultSalaryPeriod(salary.salaryDate || todayInDhaka());
 
   return (

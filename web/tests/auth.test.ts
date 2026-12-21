@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DatabaseSync } from "node:sqlite";
+import { NextRequest } from "next/server";
 import {
   authenticateCredentials,
   changeUserPassword,
@@ -18,8 +18,9 @@ import {
   UnauthorizedError,
   validateSessionToken,
 } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDb, type Db } from "@/lib/db";
 import { userMessage } from "@/lib/errors";
+import { proxy } from "@/proxy";
 import { copyOfAnonDb } from "./anon-db";
 
 const jar = vi.hoisted(() => new Map<string, { value: string; options?: Record<string, unknown> }>());
@@ -41,84 +42,132 @@ const DAY = 24 * 60 * MINUTE;
 const PASSWORD = "right-password";
 
 describe("owner sign-in", () => {
-  let db: DatabaseSync;
-  let close: () => void;
+  let db: Db;
+  let close: () => Promise<void>;
   let ownerId: number;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-21T04:00:00Z") });
-    const copy = copyOfAnonDb();
+    const copy = await copyOfAnonDb();
     ({ db, close } = copy);
     vi.stubEnv("DATABASE_PATH", copy.file);
-    ownerId = Number(
-      db.prepare("INSERT INTO app_user (username, password_hash, display_name) VALUES ('owner', ?, 'Owner')").run(hashPassword(PASSWORD)).lastInsertRowid
+    vi.stubEnv("TURSO_DATABASE_URL", "");
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("COOKIE_SECURE", "");
+    const inserted = await db.run(
+      "INSERT INTO app_user (username, password_hash, display_name) VALUES ('owner', ?, 'Owner')",
+      hashPassword(PASSWORD)
     );
+    ownerId = inserted.lastInsertRowid;
     jar.clear();
   });
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
-    close();
+    await close();
   });
 
-  it("accepts the right password only, and never stores it", () => {
-    expect(authenticateCredentials(db, " Owner ", PASSWORD)).toMatchObject({ id: ownerId, username: "owner" });
-    expect(authenticateCredentials(db, "owner", "wrong-password")).toBeNull();
-    expect(authenticateCredentials(db, "nobody", PASSWORD)).toBeNull();
-    const { password_hash } = db.prepare("SELECT password_hash FROM app_user").get() as { password_hash: string };
-    expect(password_hash).not.toContain(PASSWORD);
-    expect(hashPassword(PASSWORD)).not.toBe(password_hash); // salted
+  it("accepts the right password only, and never stores it", async () => {
+    expect(await authenticateCredentials(db, " Owner ", PASSWORD)).toMatchObject({ id: ownerId, username: "owner" });
+    expect(await authenticateCredentials(db, "owner", "wrong-password")).toBeNull();
+    expect(await authenticateCredentials(db, "nobody", PASSWORD)).toBeNull();
+    const row = (await db.get<{ password_hash: string }>("SELECT password_hash FROM app_user"))!;
+    expect(row.password_hash).not.toContain(PASSWORD);
+    expect(hashPassword(PASSWORD)).not.toBe(row.password_hash); // salted
   });
 
-  it("keeps a session for 30 days, storing only a hash of its token", () => {
-    const { token } = createSessionRecord(db, ownerId);
-    expect(validateSessionToken(db, token)?.username).toBe("owner");
-    expect(validateSessionToken(db, "0".repeat(64))).toBeNull();
-    expect(JSON.stringify(db.prepare("SELECT * FROM app_session").all())).not.toContain(token);
+  it("keeps a session for 30 days, storing only a hash of its token", async () => {
+    const { token } = await createSessionRecord(db, ownerId);
+    expect((await validateSessionToken(db, token))?.username).toBe("owner");
+    expect(await validateSessionToken(db, "0".repeat(64))).toBeNull();
+    expect(JSON.stringify(await db.all("SELECT * FROM app_session"))).not.toContain(token);
     vi.advanceTimersByTime(29 * DAY);
-    expect(validateSessionToken(db, token)).not.toBeNull();
+    expect(await validateSessionToken(db, token)).not.toBeNull();
     vi.advanceTimersByTime(2 * DAY);
-    expect(validateSessionToken(db, token)).toBeNull();
-    expect(db.prepare("SELECT COUNT(*) AS c FROM app_session").get()).toEqual({ c: 0 });
+    expect(await validateSessionToken(db, token)).toBeNull();
+    expect(await db.get("SELECT COUNT(*) AS c FROM app_session")).toEqual({ c: 0 });
   });
 
-  it("changes the password only with the current one, and signs out every browser", () => {
-    const { token } = createSessionRecord(db, ownerId);
-    expect(changeUserPassword(db, ownerId, "wrong-password", "new-password")).toEqual({ ok: false, error: "Current password is incorrect." });
-    expect(changeUserPassword(db, ownerId, PASSWORD, "short")).toMatchObject({ ok: false });
-    expect(validateSessionToken(db, token)).not.toBeNull();
-    expect(changeUserPassword(db, ownerId, PASSWORD, "new-password")).toEqual({ ok: true });
-    expect(validateSessionToken(db, token)).toBeNull();
-    expect(authenticateCredentials(db, "owner", PASSWORD)).toBeNull();
-    expect(authenticateCredentials(db, "owner", "new-password")).not.toBeNull();
+  it("changes the password only with the current one, and signs out every browser", async () => {
+    const { token } = await createSessionRecord(db, ownerId);
+    expect(await changeUserPassword(db, ownerId, "wrong-password", "new-password")).toEqual({
+      ok: false,
+      error: "Current password is incorrect.",
+    });
+    expect(await changeUserPassword(db, ownerId, PASSWORD, "short")).toMatchObject({ ok: false });
+    expect(await validateSessionToken(db, token)).not.toBeNull();
+    expect(await changeUserPassword(db, ownerId, PASSWORD, "new-password")).toEqual({ ok: true });
+    expect(await validateSessionToken(db, token)).toBeNull();
+    expect(await authenticateCredentials(db, "owner", PASSWORD)).toBeNull();
+    expect(await authenticateCredentials(db, "owner", "new-password")).not.toBeNull();
   });
 
-  it("locks a username for 15 minutes after 8 wrong passwords, and everyone after 40", () => {
-    for (let i = 0; i < 8; i++) recordFailedLogin("guessed");
-    expect(checkLoginRateLimit("guessed")).toEqual({ allowed: false, retryAfterSeconds: 15 * 60 });
-    expect(checkLoginRateLimit("owner").allowed).toBe(true);
-    clearLoginRateLimit("guessed");
-    expect(checkLoginRateLimit("guessed").allowed).toBe(true);
-    for (let i = 0; i < 32; i++) recordFailedLogin(`name-${i}`);
-    expect(checkLoginRateLimit("owner").allowed).toBe(false);
+  it("locks a username for 15 minutes after 8 wrong passwords, and everyone after 40", async () => {
+    for (let i = 0; i < 8; i++) await recordFailedLogin(db, "guessed");
+    expect(await checkLoginRateLimit(db, "guessed")).toEqual({ allowed: false, retryAfterSeconds: 15 * 60 });
+    expect((await checkLoginRateLimit(db, "owner")).allowed).toBe(true);
+    await clearLoginRateLimit(db, "guessed");
+    expect((await checkLoginRateLimit(db, "guessed")).allowed).toBe(true);
+    for (let i = 0; i < 40; i++) await recordFailedLogin(db, `name-${i}`);
+    expect((await checkLoginRateLimit(db, "owner")).allowed).toBe(false);
     vi.advanceTimersByTime(15 * MINUTE + 1);
-    expect(checkLoginRateLimit("owner").allowed).toBe(true);
+    expect((await checkLoginRateLimit(db, "owner")).allowed).toBe(true);
   });
 
-  it("keeps the session in a cookie that scripts and other sites can't use", async () => {
+  it("keeps the session in a cookie that scripts and other sites can't use, and enables Secure on Vercel", async () => {
     await expect(requirePageSession()).rejects.toThrow("redirected to /login");
     await expect(requireActionSession()).rejects.toBeInstanceOf(UnauthorizedError);
 
-    const { token, expiresAt } = createSessionRecord(db, ownerId);
+    const { token, expiresAt } = await createSessionRecord(db, ownerId);
     await setSessionCookie(token, expiresAt);
-    expect(jar.get(SESSION_COOKIE_NAME)?.options).toMatchObject({ httpOnly: true, sameSite: "lax", expires: expiresAt });
+    expect(jar.get(SESSION_COOKIE_NAME)?.options).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: false,
+      expires: expiresAt,
+    });
     expect((await requirePageSession()).username).toBe("owner");
     expect((await requireActionSession()).username).toBe("owner");
 
+    vi.stubEnv("VERCEL", "1");
+    await setSessionCookie(token, expiresAt);
+    expect(jar.get(SESSION_COOKIE_NAME)?.options).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+    });
+
     await clearSessionCookie();
     expect(await getSession()).toBeNull();
-    expect(validateSessionToken(db, token)).toBeNull(); // a copied cookie is dead too
-    getDb().close(); // Windows can't delete the copy while the app's own connection is open
+    expect(await validateSessionToken(db, token)).toBeNull(); // a copied cookie is dead too
+    await (await getDb()).close(); // Windows can't delete the copy while the app's own connection is open
+  });
+});
+
+describe("host guard in proxy", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("blocks non-local hosts locally, allows Vercel domains when VERCEL=1, and honors ALLOWED_HOSTS", () => {
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("ALLOWED_HOSTS", "");
+    const localReq = new NextRequest("http://127.0.0.1:3000/login", { headers: { host: "127.0.0.1:3000" } });
+    expect(proxy(localReq).status).toBe(200);
+
+    const evilReq = new NextRequest("http://evil.example/login", { headers: { host: "evil.example" } });
+    expect(proxy(evilReq).status).toBe(400);
+
+    vi.stubEnv("VERCEL", "1");
+    const vercelReq = new NextRequest("https://kings-auto.vercel.app/login", {
+      headers: { host: "kings-auto.vercel.app" },
+    });
+    expect(proxy(vercelReq).status).toBe(200);
+
+    vi.stubEnv("ALLOWED_HOSTS", "shop.kingsauto.com");
+    expect(proxy(vercelReq).status).toBe(400);
+    const customReq = new NextRequest("https://shop.kingsauto.com/login", {
+      headers: { host: "shop.kingsauto.com" },
+    });
+    expect(proxy(customReq).status).toBe(200);
   });
 });
 

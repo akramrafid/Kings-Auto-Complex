@@ -24,8 +24,8 @@ export async function buyStockAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid stock purchase." };
   }
-  const db = getDb();
-  const res = buyStock(db, parsed.data);
+  const db = await getDb();
+  const res = await buyStock(db, parsed.data);
   if (res.ok) {
     revalidatePath("/");
     revalidatePath("/stock");
@@ -43,8 +43,8 @@ export async function sellStockAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid stock sale." };
   }
-  const db = getDb();
-  const res = sellStock(db, parsed.data);
+  const db = await getDb();
+  const res = await sellStock(db, parsed.data);
   if (res.ok) {
     revalidatePath("/");
     revalidatePath("/stock");
@@ -62,8 +62,8 @@ export async function updateStockQtyAction(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid quantity." };
   }
-  const db = getDb();
-  const res = updateStockQty(db, parsed.data);
+  const db = await getDb();
+  const res = await updateStockQty(db, parsed.data);
   if (res.ok) {
     revalidatePath("/");
     revalidatePath("/stock");
@@ -79,8 +79,8 @@ export async function deleteStockAction(
   if (!Number.isInteger(stockId) || stockId <= 0) {
     return { ok: false, error: "Invalid stock ID." };
   }
-  const db = getDb();
-  deleteStock(db, stockId);
+  const db = await getDb();
+  await deleteStock(db, stockId);
   revalidatePath("/");
   revalidatePath("/stock");
   revalidatePath("/items");

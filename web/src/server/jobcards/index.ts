@@ -1,6 +1,5 @@
-import type { DatabaseSync } from "node:sqlite";
 import Decimal from "decimal.js";
-import { runTransaction } from "@/lib/db";
+import { runTransaction, type Db, type DbExecutor } from "@/lib/db";
 import { toDecimal, toMoneyString } from "@/lib/money";
 
 export interface JobcardCustomerRequestInput {
@@ -77,105 +76,121 @@ export interface JobcardDetail {
   materialTotal: string;
 }
 
-export function getNextJobcardOrderId(db: DatabaseSync): number {
-  const row = db.prepare("SELECT MAX(order_id) AS max_id FROM main_jobcard").get() as {
-    max_id: number | null;
-  };
-  return (row.max_id ?? 0) + 1;
+export async function getNextJobcardOrderId(db: DbExecutor): Promise<number> {
+  const row = await db.get<{ max_id: number | null }>("SELECT MAX(order_id) AS max_id FROM main_jobcard");
+  return (row?.max_id ?? 0) + 1;
 }
 
-export function createJobcard(db: DatabaseSync, input: CreateJobcardInput): { orderId: number } {
-  return runTransaction(db, () => {
-    let orderId = input.orderId && input.orderId > 0 ? Math.floor(input.orderId) : getNextJobcardOrderId(db);
+export async function createJobcard(
+  db: Db,
+  input: CreateJobcardInput
+): Promise<{ orderId: number }> {
+  return runTransaction(db, async (tx) => {
+    let orderId =
+      input.orderId && input.orderId > 0
+        ? Math.floor(input.orderId)
+        : await getNextJobcardOrderId(tx);
 
     // Ensure uniqueness if another card already claimed that order_id
-    const exists = db.prepare("SELECT order_id FROM main_jobcard WHERE order_id = ?").get(orderId);
+    const exists = await tx.get("SELECT order_id FROM main_jobcard WHERE order_id = ?", orderId);
     if (exists) {
-      orderId = getNextJobcardOrderId(db);
+      orderId = await getNextJobcardOrderId(tx);
     }
 
-    db.prepare(
+    await tx.run(
       `INSERT INTO main_jobcard
          (order_id, order_date, customer_name, customer_address, customer_phone, chassis, vehicle, model_year, model, engine, reg)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       orderId,
-      input.orderDate.trim(),
-      input.customerName.trim(),
-      input.customerAddress.trim(),
-      input.customerPhone.trim(),
-      input.chassis.trim(),
-      input.vehicle.trim(),
-      input.modelYear.trim(),
-      input.model.trim(),
-      input.engine.trim(),
-      input.reg.trim()
+      (input.orderDate ?? "").trim(),
+      (input.customerName ?? "").trim(),
+      (input.customerAddress ?? "").trim(),
+      (input.customerPhone ?? "").trim(),
+      (input.chassis ?? "").trim(),
+      (input.vehicle ?? "").trim(),
+      (input.modelYear ?? "").trim(),
+      (input.model ?? "").trim(),
+      (input.engine ?? "").trim(),
+      (input.reg ?? "").trim()
     );
 
-    const insertReq = db.prepare(
-      `INSERT INTO main_customerrequest (sl_no, order_id_id, request, category, charge)
-       VALUES (?, ?, ?, ?, ?)`
-    );
     for (const r of input.requests) {
-      if (!r.request.trim() && !r.category.trim() && !r.charge.trim()) continue;
-      insertReq.run(r.slNo, orderId, r.request.trim(), r.category.trim(), r.charge.trim());
+      const reqText = (r.request ?? "").trim();
+      const catText = (r.category ?? "").trim();
+      const chgText = (r.charge ?? "").trim();
+      if (!reqText && !catText && !chgText) continue;
+      await tx.run(
+        `INSERT INTO main_customerrequest (sl_no, order_id_id, request, category, charge)
+         VALUES (?, ?, ?, ?, ?)`,
+        r.slNo,
+        orderId,
+        reqText,
+        catText,
+        chgText
+      );
     }
 
-    const insertDiag = db.prepare(
-      `INSERT INTO main_diagnosis (sl_no, order_id_id, diagnosis_detail, ref_by, diagnosed_by, driver_signature)
-       VALUES (?, ?, ?, ?, ?, NULL)`
-    );
     for (const d of input.diagnoses) {
-      if (!d.diagnosisDetail.trim()) continue;
-      insertDiag.run(
+      const detail = (d.diagnosisDetail ?? "").trim();
+      if (!detail) continue;
+      await tx.run(
+        `INSERT INTO main_diagnosis (sl_no, order_id_id, diagnosis_detail, ref_by, diagnosed_by, driver_signature)
+         VALUES (?, ?, ?, ?, ?, NULL)`,
         d.slNo,
         orderId,
-        d.diagnosisDetail.trim(),
+        detail,
         d.refBy?.trim() || null,
         d.diagnosedBy?.trim() || null
       );
     }
 
-    const insertMat = db.prepare(
-      `INSERT INTO main_issuedemand
-         (sl_no, order_id_id, material_description, material_qty, material_price, req_description, req_qty, req_sign)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    );
     for (const m of input.materials) {
-      if (
-        !m.materialDescription.trim() &&
-        !m.materialQty.trim() &&
-        !m.materialPrice.trim() &&
-        !m.reqDescription.trim() &&
-        !m.reqQty.trim() &&
-        !m.reqSign.trim()
-      ) {
+      const mDesc = (m.materialDescription ?? "").trim();
+      const mQty = (m.materialQty ?? "").trim();
+      const mPrice = (m.materialPrice ?? "").trim();
+      const rDesc = (m.reqDescription ?? "").trim();
+      const rQty = (m.reqQty ?? "").trim();
+      const rSign = (m.reqSign ?? "").trim();
+      if (!mDesc && !mQty && !mPrice && !rDesc && !rQty && !rSign) {
         continue;
       }
-      insertMat.run(
+      await tx.run(
+        `INSERT INTO main_issuedemand
+           (sl_no, order_id_id, material_description, material_qty, material_price, req_description, req_qty, req_sign)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         m.slNo,
         orderId,
-        m.materialDescription.trim(),
-        m.materialQty.trim(),
-        m.materialPrice.trim(),
-        m.reqDescription.trim(),
-        m.reqQty.trim(),
-        m.reqSign.trim()
+        mDesc,
+        mQty,
+        mPrice,
+        rDesc,
+        rQty,
+        rSign
       );
     }
 
-    db.prepare(
-      "INSERT INTO main_issuedemandengineer (sl_no, order_id_id, engineer, technician) VALUES (NULL, ?, ?, ?)"
-    ).run(orderId, input.engineerName.trim(), input.technicianName.trim());
+    await tx.run(
+      "INSERT INTO main_issuedemandengineer (sl_no, order_id_id, engineer, technician) VALUES (NULL, ?, ?, ?)",
+      orderId,
+      (input.engineerName ?? "").trim(),
+      (input.technicianName ?? "").trim()
+    );
 
     return { orderId };
   });
 }
 
-export function listJobcards(db: DatabaseSync, query = ""): JobcardSummary[] {
+export async function listJobcards(db: Db, query = ""): Promise<JobcardSummary[]> {
   const q = query.trim();
-  const rows = db
-    .prepare(
+  const [rows, chargeRows] = await Promise.all([
+    db.all<{
+      order_id: number;
+      order_date: string;
+      customer_name: string;
+      customer_phone: string;
+      vehicle: string;
+      reg: string;
+    }>(
       `SELECT
          j.order_id,
          COALESCE(j.order_date, '') AS order_date,
@@ -189,20 +204,17 @@ export function listJobcards(db: DatabaseSync, query = ""): JobcardSummary[] {
          OR COALESCE(j.customer_name, '') LIKE '%' || ? || '%'
          OR COALESCE(j.customer_phone, '') LIKE '%' || ? || '%'
          OR COALESCE(j.reg, '') LIKE '%' || ? || '%')
-       ORDER BY j.order_id DESC`
-    )
-    .all(q, q, q, q, q) as Array<{
-    order_id: number;
-    order_date: string;
-    customer_name: string;
-    customer_phone: string;
-    vehicle: string;
-    reg: string;
-  }>;
-
-  const chargeRows = db
-    .prepare("SELECT order_id_id, charge FROM main_customerrequest")
-    .all() as Array<{ order_id_id: number; charge: string | null }>;
+       ORDER BY j.order_id DESC`,
+      q,
+      q,
+      q,
+      q,
+      q
+    ),
+    db.all<{ order_id_id: number; charge: string | null }>(
+      "SELECT order_id_id, charge FROM main_customerrequest"
+    ),
+  ]);
 
   const laborByOrder = new Map<number, Decimal>();
   for (const c of chargeRows) {
@@ -221,63 +233,59 @@ export function listJobcards(db: DatabaseSync, query = ""): JobcardSummary[] {
   }));
 }
 
-export function getJobcardDetail(db: DatabaseSync, orderId: number): JobcardDetail | null {
-  const card = db
-    .prepare("SELECT * FROM main_jobcard WHERE order_id = ?")
-    .get(orderId) as
-    | {
-        order_id: number;
-        order_date: string | null;
-        customer_name: string | null;
-        customer_address: string | null;
-        customer_phone: string | null;
-        chassis: string | null;
-        vehicle: string | null;
-        model_year: string | null;
-        model: string | null;
-        engine: string | null;
-        reg: string | null;
-      }
-    | undefined;
+export async function getJobcardDetail(db: Db, orderId: number): Promise<JobcardDetail | null> {
+  const [card, reqRows, diagRows, matRows, eng] = await Promise.all([
+    db.get<{
+      order_id: number;
+      order_date: string | null;
+      customer_name: string | null;
+      customer_address: string | null;
+      customer_phone: string | null;
+      chassis: string | null;
+      vehicle: string | null;
+      model_year: string | null;
+      model: string | null;
+      engine: string | null;
+      reg: string | null;
+    }>("SELECT * FROM main_jobcard WHERE order_id = ?", orderId),
+    db.all<{
+      sl_no: number | null;
+      request: string | null;
+      category: string | null;
+      charge: string | null;
+    }>(
+      "SELECT sl_no, request, category, charge FROM main_customerrequest WHERE order_id_id = ? ORDER BY sl_no ASC, id ASC",
+      orderId
+    ),
+    db.all<{
+      sl_no: number | null;
+      diagnosis_detail: string | null;
+      ref_by: string | null;
+      diagnosed_by: string | null;
+    }>(
+      "SELECT sl_no, diagnosis_detail, ref_by, diagnosed_by FROM main_diagnosis WHERE order_id_id = ? ORDER BY sl_no ASC, id ASC",
+      orderId
+    ),
+    db.all<{
+      sl_no: number | null;
+      material_description: string | null;
+      material_qty: string | null;
+      material_price: string | null;
+      req_description: string | null;
+      req_qty: string | null;
+      req_sign: string | null;
+    }>(
+      `SELECT sl_no, material_description, material_qty, material_price, req_description, req_qty, req_sign
+       FROM main_issuedemand WHERE order_id_id = ? ORDER BY sl_no ASC, id ASC`,
+      orderId
+    ),
+    db.get<{ engineer: string | null; technician: string | null }>(
+      "SELECT engineer, technician FROM main_issuedemandengineer WHERE order_id_id = ? LIMIT 1",
+      orderId
+    ),
+  ]);
 
   if (!card) return null;
-
-  const reqRows = db
-    .prepare("SELECT sl_no, request, category, charge FROM main_customerrequest WHERE order_id_id = ? ORDER BY sl_no ASC, id ASC")
-    .all(orderId) as Array<{
-    sl_no: number | null;
-    request: string | null;
-    category: string | null;
-    charge: string | null;
-  }>;
-
-  const diagRows = db
-    .prepare("SELECT sl_no, diagnosis_detail, ref_by, diagnosed_by FROM main_diagnosis WHERE order_id_id = ? ORDER BY sl_no ASC, id ASC")
-    .all(orderId) as Array<{
-    sl_no: number | null;
-    diagnosis_detail: string | null;
-    ref_by: string | null;
-    diagnosed_by: string | null;
-  }>;
-
-  const matRows = db
-    .prepare(
-      `SELECT sl_no, material_description, material_qty, material_price, req_description, req_qty, req_sign
-       FROM main_issuedemand WHERE order_id_id = ? ORDER BY sl_no ASC, id ASC`
-    )
-    .all(orderId) as Array<{
-    sl_no: number | null;
-    material_description: string | null;
-    material_qty: string | null;
-    material_price: string | null;
-    req_description: string | null;
-    req_qty: string | null;
-    req_sign: string | null;
-  }>;
-
-  const eng = db
-    .prepare("SELECT engineer, technician FROM main_issuedemandengineer WHERE order_id_id = ? LIMIT 1")
-    .get(orderId) as { engineer: string | null; technician: string | null } | undefined;
 
   let laborTotal = new Decimal(0);
   const requests = reqRows.map((r, i) => {
@@ -331,12 +339,12 @@ export function getJobcardDetail(db: DatabaseSync, orderId: number): JobcardDeta
   };
 }
 
-export function deleteJobcard(db: DatabaseSync, orderId: number): void {
-  runTransaction(db, () => {
-    db.prepare("DELETE FROM main_customerrequest WHERE order_id_id = ?").run(orderId);
-    db.prepare("DELETE FROM main_diagnosis WHERE order_id_id = ?").run(orderId);
-    db.prepare("DELETE FROM main_issuedemand WHERE order_id_id = ?").run(orderId);
-    db.prepare("DELETE FROM main_issuedemandengineer WHERE order_id_id = ?").run(orderId);
-    db.prepare("DELETE FROM main_jobcard WHERE order_id = ?").run(orderId);
+export async function deleteJobcard(db: Db, orderId: number): Promise<void> {
+  await runTransaction(db, async (tx) => {
+    await tx.run("DELETE FROM main_customerrequest WHERE order_id_id = ?", orderId);
+    await tx.run("DELETE FROM main_diagnosis WHERE order_id_id = ?", orderId);
+    await tx.run("DELETE FROM main_issuedemand WHERE order_id_id = ?", orderId);
+    await tx.run("DELETE FROM main_issuedemandengineer WHERE order_id_id = ?", orderId);
+    await tx.run("DELETE FROM main_jobcard WHERE order_id = ?", orderId);
   });
 }

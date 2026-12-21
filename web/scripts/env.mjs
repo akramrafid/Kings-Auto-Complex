@@ -1,12 +1,26 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/** The database the app uses: DATABASE_PATH from the environment or web/.env.local. */
-export function databasePath() {
-  const webDir = path.resolve(import.meta.dirname, "..");
-  const envFile = path.join(webDir, ".env.local");
-  if (fs.existsSync(envFile)) process.loadEnvFile(envFile); // doesn't replace variables already set
+const webDir = path.resolve(import.meta.dirname, "..");
 
+/** Loads web/.env.local if present without overwriting env vars already set in the shell. */
+export function loadEnv() {
+  const envFile = path.join(webDir, ".env.local");
+  if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
+}
+
+/** Returns Turso connection config when TURSO_DATABASE_URL is configured, or null for local mode. */
+export function tursoConfig() {
+  loadEnv();
+  const url = process.env.TURSO_DATABASE_URL?.trim();
+  if (!url) return null;
+  const authToken = process.env.TURSO_AUTH_TOKEN?.trim() || undefined;
+  return { url, authToken };
+}
+
+/** The local SQLite database file: DATABASE_PATH from the environment or web/.env.local. */
+export function databasePath() {
+  loadEnv();
   const dbRel = process.env.DATABASE_PATH || "../data/db.work.sqlite3";
   const dbPath = path.isAbsolute(dbRel) ? dbRel : path.resolve(webDir, dbRel);
   if (!fs.existsSync(dbPath)) {
@@ -14,4 +28,8 @@ export function databasePath() {
     process.exit(1);
   }
   return dbPath;
+}
+
+export function resolveFromWeb(relOrAbs) {
+  return path.isAbsolute(relOrAbs) ? relOrAbs : path.resolve(webDir, relOrAbs);
 }

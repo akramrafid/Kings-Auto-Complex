@@ -41,7 +41,8 @@ export async function loginAction(
   }
 
   const username = parsed.data.username.toLowerCase();
-  const rate = checkLoginRateLimit(username);
+  const db = await getDb();
+  const rate = await checkLoginRateLimit(db, username);
   if (!rate.allowed) {
     const mins = Math.ceil(rate.retryAfterSeconds / 60);
     return {
@@ -49,15 +50,14 @@ export async function loginAction(
     };
   }
 
-  const db = getDb();
-  const user = authenticateCredentials(db, parsed.data.username, parsed.data.password);
+  const user = await authenticateCredentials(db, parsed.data.username, parsed.data.password);
   if (!user) {
-    recordFailedLogin(username);
+    await recordFailedLogin(db, username);
     return { error: "Invalid username or password. Check your credentials and try again." };
   }
 
-  clearLoginRateLimit(username);
-  const { token, expiresAt } = createSessionRecord(db, user.id);
+  await clearLoginRateLimit(db, username);
+  const { token, expiresAt } = await createSessionRecord(db, user.id);
   await setSessionCookie(token, expiresAt);
 
   redirect(safeNextPath(parsed.data.next));
@@ -99,8 +99,8 @@ export async function changePasswordAction(
     return { ok: false, message: parsed.error.issues[0]?.message ?? "Invalid password input." };
   }
 
-  const db = getDb();
-  const result = changeUserPassword(
+  const db = await getDb();
+  const result = await changeUserPassword(
     db,
     session.id,
     parsed.data.currentPassword,
@@ -110,7 +110,7 @@ export async function changePasswordAction(
     return { ok: false, message: result.error };
   }
 
-  const { token, expiresAt } = createSessionRecord(db, session.id); // every session ended; keep this browser in
+  const { token, expiresAt } = await createSessionRecord(db, session.id); // every session ended; keep this browser in
   await setSessionCookie(token, expiresAt);
   return { ok: true, message: "Password updated. Every other browser has been signed out." };
 }

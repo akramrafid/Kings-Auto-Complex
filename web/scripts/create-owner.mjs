@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+import { createClient } from "@libsql/client/http";
 import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
 import readline from "node:readline/promises";
 import { Writable } from "node:stream";
-import { databasePath } from "./env.mjs";
+import { databasePath, tursoConfig } from "./env.mjs";
 import { stdin as input, stdout as output } from "node:process";
 
 function hashPassword(password) {
@@ -12,18 +13,92 @@ function hashPassword(password) {
   return `scrypt$${salt}$${derived}`;
 }
 
-async function main() {
-  const dbPath = databasePath();
+const CREATE_USER_TABLE = `
+  CREATE TABLE IF NOT EXISTS app_user (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT 'Owner',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`;
 
+async function upsertInTurso(cfg, cleanUser, hash, displayName) {
+  const client = createClient({ url: cfg.url, authToken: cfg.authToken });
+  try {
+    await client.executeMultiple(CREATE_USER_TABLE);
+    const existing = await client.execute({
+      sql: "SELECT id FROM app_user WHERE username = ?",
+      args: [cleanUser],
+    });
+    if (existing.rows.length > 0) {
+      const id = Number(existing.rows[0].id);
+      await client.execute({
+        sql: "UPDATE app_user SET password_hash = ?, display_name = ?, updated_at = datetime('now') WHERE id = ?",
+        args: [hash, displayName, id],
+      });
+      const hasSessions = await client.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_session'"
+      );
+      if (hasSessions.rows.length > 0) {
+        await client.execute({
+          sql: "DELETE FROM app_session WHERE user_id = ?",
+          args: [id],
+        });
+      }
+      console.log(`Updated owner account "${cleanUser}" in Turso (${cfg.url})`);
+    } else {
+      await client.execute({
+        sql: "INSERT INTO app_user (username, password_hash, display_name) VALUES (?, ?, ?)",
+        args: [cleanUser, hash, displayName],
+      });
+      console.log(`Created owner account "${cleanUser}" in Turso (${cfg.url})`);
+    }
+  } finally {
+    client.close();
+  }
+}
+
+function upsertInLocalSqlite(dbPath, cleanUser, hash, displayName) {
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(CREATE_USER_TABLE);
+    const existing = db.prepare("SELECT id FROM app_user WHERE username = ?").get(cleanUser);
+    if (existing) {
+      db.prepare(
+        "UPDATE app_user SET password_hash = ?, display_name = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(hash, displayName, existing.id);
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_session'").get()) {
+        db.prepare("DELETE FROM app_session WHERE user_id = ?").run(existing.id); // sign out every browser
+      }
+      console.log(`Updated owner account "${cleanUser}" in ${dbPath}`);
+    } else {
+      db.prepare(
+        "INSERT INTO app_user (username, password_hash, display_name) VALUES (?, ?, ?)"
+      ).run(cleanUser, hash, displayName);
+      console.log(`Created owner account "${cleanUser}" in ${dbPath}`);
+    }
+  } finally {
+    db.close();
+  }
+}
+
+async function main() {
   const args = process.argv.slice(2);
   let username = "";
   let password = ""; // always asked for: an argument would stay in the shell history
   let displayName = "Shop Owner";
+  let forceLocal = false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--username" && args[i + 1]) username = args[++i];
     else if (args[i] === "--name" && args[i + 1]) displayName = args[++i];
+    else if (args[i] === "--local") forceLocal = true;
   }
+
+  const turso = forceLocal ? null : tursoConfig();
+  const dbPath = turso ? null : databasePath();
 
   if (!username || !password) {
     let hidden = false;
@@ -57,36 +132,14 @@ async function main() {
     process.exit(1);
   }
 
-  const db = new DatabaseSync(dbPath);
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS app_user (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      username TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      display_name TEXT NOT NULL DEFAULT 'Owner',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-  `);
-
   const cleanUser = username.trim().toLowerCase();
   const hash = hashPassword(password);
-  const existing = db.prepare("SELECT id FROM app_user WHERE username = ?").get(cleanUser);
-  if (existing) {
-    db.prepare(
-      "UPDATE app_user SET password_hash = ?, display_name = ?, updated_at = datetime('now') WHERE id = ?"
-    ).run(hash, displayName, existing.id);
-    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_session'").get()) {
-      db.prepare("DELETE FROM app_session WHERE user_id = ?").run(existing.id); // sign out every browser
-    }
-    console.log(`Updated owner account "${cleanUser}" in ${dbPath}`);
+
+  if (turso) {
+    await upsertInTurso(turso, cleanUser, hash, displayName);
   } else {
-    db.prepare(
-      "INSERT INTO app_user (username, password_hash, display_name) VALUES (?, ?, ?)"
-    ).run(cleanUser, hash, displayName);
-    console.log(`Created owner account "${cleanUser}" in ${dbPath}`);
+    upsertInLocalSqlite(dbPath, cleanUser, hash, displayName);
   }
-  db.close();
 }
 
 main().catch((err) => {

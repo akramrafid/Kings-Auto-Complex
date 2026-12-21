@@ -24,10 +24,10 @@ export default async function MonthlyStatementPage({
 }) {
   await requirePageSession();
   const params = await searchParams;
-  const db = getDb();
+  const db = await getDb();
   const today = todayInDhaka();
   const defaultRange = lastFullMonthRange(today);
-  const saved = getReportRangePref(db, "monthly_statement", defaultRange);
+  const saved = await getReportRangePref(db, "monthly_statement", defaultRange);
 
   const startDate =
     isValidIsoDate(params.start) && (!params.end || params.start <= params.end)
@@ -36,7 +36,7 @@ export default async function MonthlyStatementPage({
   const endDate =
     isValidIsoDate(params.end) && params.end >= startDate ? params.end : saved.endDate;
 
-  const stmt = getMonthlyStatement(db, { startDate, endDate, today });
+  const stmt = await getMonthlyStatement(db, { startDate, endDate, today });
   const monthlyProfitDec = toDecimal(stmt.monthlyProfit);
   const todayProfitDec = toDecimal(stmt.todayProfit);
 

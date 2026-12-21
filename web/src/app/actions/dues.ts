@@ -22,8 +22,8 @@ export async function collectDueAction(
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Enter a valid payment amount." };
   }
 
-  const db = getDb();
-  const result = collectDuePayment(db, {
+  const db = await getDb();
+  const result = await collectDuePayment(db, {
     dueId: parsed.data.dueId,
     amount: parsed.data.amount,
     today: todayInDhaka(),

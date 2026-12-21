@@ -55,12 +55,12 @@ export default async function SalesPage({
       ? params.tab
       : "today";
   const page = Number(params.page) || 1;
-  const db = getDb();
+  const db = await getDb();
   const today = todayInDhaka();
   const defaultRange = currentMonthToDateRange(today);
 
-  const resolveRange = (prefKey: string) => {
-    const saved = getReportRangePref(db, prefKey, defaultRange);
+  const resolveRange = async (prefKey: string) => {
+    const saved = await getReportRangePref(db, prefKey, defaultRange);
     const startDate =
       isValidIsoDate(params.start) && (!params.end || params.start <= params.end)
         ? params.start
@@ -69,6 +69,28 @@ export default async function SalesPage({
       isValidIsoDate(params.end) && params.end >= startDate ? params.end : saved.endDate;
     return { startDate, endDate };
   };
+
+  const mobile = params.mobile?.trim() ?? "";
+  const registration = params.registration?.trim() ?? "";
+
+  const todayData = tab === "today" ? await listSalesToday(db, today, page) : null;
+  const rangeWindow = tab === "range" ? await resolveRange("sales_range") : null;
+  const rangeData =
+    tab === "range" && rangeWindow
+      ? await listSalesRange(db, {
+          startDate: rangeWindow.startDate,
+          endDate: rangeWindow.endDate,
+          page,
+          allRows: params.all === "1",
+        })
+      : null;
+  const byServiceWindow = tab === "by-service" ? await resolveRange("sales_by_service") : null;
+  const byServiceData =
+    tab === "by-service" && byServiceWindow
+      ? await listSalesByService(db, byServiceWindow)
+      : null;
+  const allData =
+    tab === "all" ? await listSalesAll(db, { mobile, registration, page }) : null;
 
   return (
     <div>
@@ -109,39 +131,28 @@ export default async function SalesPage({
         })}
       </div>
 
-      {tab === "today" ? (() => {
-        const data = listSalesToday(db, today, page);
-        return (
+      {todayData ? (
           <div className="space-y-4">
             <div className="kac-sheet px-4 py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-semibold">
                 Counter Sales · {formatDateDisplay(today)}
               </div>
               <div className="num text-base font-bold" style={{ color: "var(--gold-text)" }}>
-                Today Total: {formatTaka(data.totalAmount)}
+                Today Total: {formatTaka(todayData.totalAmount)}
               </div>
             </div>
             <div className="kac-sheet overflow-hidden">
-              <SalesLedgerTable items={data.items} mode="full" />
-              <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+              <SalesLedgerTable items={todayData.items} mode="full" />
+              <Pagination page={todayData.page} totalPages={todayData.totalPages} totalCount={todayData.totalCount} />
             </div>
           </div>
-        );
-      })() : null}
+      ) : null}
 
-      {tab === "range" ? (() => {
-        const range = resolveRange("sales_range");
-        const data = listSalesRange(db, {
-          startDate: range.startDate,
-          endDate: range.endDate,
-          page,
-          allRows: params.all === "1",
-        });
-        return (
+      {rangeWindow && rangeData ? (
           <div className="space-y-4 print-sheet">
             <DateRangeBar
-              startDate={range.startDate}
-              endDate={range.endDate}
+              startDate={rangeWindow.startDate}
+              endDate={rangeWindow.endDate}
               today={today}
               prefKey="sales_range"
               showPrint
@@ -150,7 +161,7 @@ export default async function SalesPage({
             <div className="hidden print:block">
               <PrintLetterhead
                 documentTitle="Sales Report"
-                subtitle={`${formatDateDisplay(range.startDate)} — ${formatDateDisplay(range.endDate)}`}
+                subtitle={`${formatDateDisplay(rangeWindow.startDate)} — ${formatDateDisplay(rangeWindow.endDate)}`}
               />
             </div>
             <div className="kac-sheet overflow-hidden">
@@ -159,29 +170,25 @@ export default async function SalesPage({
                 style={{ borderColor: "var(--border-subtle)" }}
               >
                 <div className="text-sm font-semibold">
-                  Sales · {formatDateDisplay(range.startDate)} — {formatDateDisplay(range.endDate)}
+                  Sales · {formatDateDisplay(rangeWindow.startDate)} — {formatDateDisplay(rangeWindow.endDate)}
                 </div>
                 <div className="num text-base font-bold" style={{ color: "var(--gold-text)" }}>
-                  Range Total: {formatTaka(data.totalAmount)}
+                  Range Total: {formatTaka(rangeData.totalAmount)}
                 </div>
               </div>
-              <SalesLedgerTable items={data.items} mode="range" />
+              <SalesLedgerTable items={rangeData.items} mode="range" />
               {params.all === "1" ? null : (
-                <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+                <Pagination page={rangeData.page} totalPages={rangeData.totalPages} totalCount={rangeData.totalCount} />
               )}
             </div>
           </div>
-        );
-      })() : null}
+      ) : null}
 
-      {tab === "by-service" ? (() => {
-        const range = resolveRange("sales_by_service");
-        const data = listSalesByService(db, range);
-        return (
+      {byServiceWindow && byServiceData ? (
           <div className="space-y-4 print-sheet">
             <DateRangeBar
-              startDate={range.startDate}
-              endDate={range.endDate}
+              startDate={byServiceWindow.startDate}
+              endDate={byServiceWindow.endDate}
               today={today}
               prefKey="sales_by_service"
               showPrint
@@ -189,8 +196,8 @@ export default async function SalesPage({
             />
             <div className="hidden print:block">
               <PrintLetterhead
-                documentTitle={`Sales by Service (${formatMonthName(range.startDate)})`}
-                subtitle={`${formatDateDisplay(range.startDate)} — ${formatDateDisplay(range.endDate)}`}
+                documentTitle={`Sales by Service (${formatMonthName(byServiceWindow.startDate)})`}
+                subtitle={`${formatDateDisplay(byServiceWindow.startDate)} — ${formatDateDisplay(byServiceWindow.endDate)}`}
               />
             </div>
 
@@ -200,28 +207,28 @@ export default async function SalesPage({
             >
               <div>
                 <div className="text-sm font-bold">
-                  {formatMonthName(range.startDate)} Service Breakdown
+                  {formatMonthName(byServiceWindow.startDate)} Service Breakdown
                 </div>
                 <div className="text-xs" style={{ color: "var(--rail-muted)" }}>
-                  {formatDateDisplay(range.startDate)} — {formatDateDisplay(range.endDate)} ·{" "}
-                  {data.groups.length} active service categories
+                  {formatDateDisplay(byServiceWindow.startDate)} — {formatDateDisplay(byServiceWindow.endDate)} ·{" "}
+                  {byServiceData.groups.length} active service categories
                 </div>
               </div>
               <div className="text-right">
                 <div className="text-[10px] uppercase tracking-wider font-bold" style={{ color: "var(--gold-fill)" }}>
                   Grand Total
                 </div>
-                <div className="num text-2xl font-bold">{formatTaka(data.grandTotal)}</div>
+                <div className="num text-2xl font-bold">{formatTaka(byServiceData.grandTotal)}</div>
               </div>
             </div>
 
-            {data.groups.length === 0 ? (
+            {byServiceData.groups.length === 0 ? (
               <div className="kac-sheet p-10 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
                 No sales recorded in this date range.
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {data.groups.map((grp) => (
+                {byServiceData.groups.map((grp) => (
                   <section key={grp.serviceName} className="kac-sheet overflow-hidden">
                     <div
                       className="px-4 py-3 border-b flex items-center justify-between gap-2"
@@ -262,14 +269,9 @@ export default async function SalesPage({
               </div>
             )}
           </div>
-        );
-      })() : null}
+      ) : null}
 
-      {tab === "all" ? (() => {
-        const mobile = params.mobile?.trim() ?? "";
-        const registration = params.registration?.trim() ?? "";
-        const data = listSalesAll(db, { mobile, registration, page });
-        return (
+      {allData ? (
           <div className="space-y-4">
             <form method="GET" action="/sales" className="no-print kac-sheet p-3.5 flex flex-wrap items-end gap-3">
               <input type="hidden" name="tab" value="all" />
@@ -311,12 +313,11 @@ export default async function SalesPage({
             </form>
 
             <div className="kac-sheet overflow-hidden">
-              <SalesLedgerTable items={data.items} mode="full" />
-              <Pagination page={data.page} totalPages={data.totalPages} totalCount={data.totalCount} />
+              <SalesLedgerTable items={allData.items} mode="full" />
+              <Pagination page={allData.page} totalPages={allData.totalPages} totalCount={allData.totalCount} />
             </div>
           </div>
-        );
-      })() : null}
+      ) : null}
     </div>
   );
 }

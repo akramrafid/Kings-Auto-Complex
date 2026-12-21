@@ -1,7 +1,6 @@
-import type { DatabaseSync } from "node:sqlite";
 import Decimal from "decimal.js";
 import { PAGE_SIZE, type PaymentStatus } from "@/lib/constants";
-import { runTransaction } from "@/lib/db";
+import { runTransaction, type Db, type DbExecutor } from "@/lib/db";
 import { addMoney, percentOf, toDecimal, toMoneyNumber, toMoneyString } from "@/lib/money";
 
 export interface SaleRowInput {
@@ -69,37 +68,50 @@ export interface ReturningVehicleMatch {
   lastVisitDate: string;
 }
 
-export function getNextMemoId(db: DatabaseSync): number {
-  const row = db.prepare("SELECT MAX(memo_id) AS max_id FROM main_sale").get() as {
-    max_id: number | null;
-  };
-  return (row.max_id ?? 0) + 1;
+interface RawSaleRow {
+  sale_id: number;
+  memo_id: number | null;
+  sale_date: string;
+  customer_name: string | null;
+  car_name: string | null;
+  color: string | null;
+  car_reg: string | null;
+  service_id: number | null;
+  service_name: string | null;
+  stuff_id: number;
+  stuff_name: string | null;
+  sale_total: string;
+  gross_total: string | null;
+  discount_percent: string | null;
+  payment_status: string;
 }
 
-export function lookupVehicleByMobile(
-  db: DatabaseSync,
+export async function getNextMemoId(db: DbExecutor): Promise<number> {
+  const row = await db.get<{ max_id: number | null }>("SELECT MAX(memo_id) AS max_id FROM main_sale");
+  return (row?.max_id ?? 0) + 1;
+}
+
+export async function lookupVehicleByMobile(
+  db: Db,
   mobile: string
-): ReturningVehicleMatch | null {
+): Promise<ReturningVehicleMatch | null> {
   const clean = mobile.trim();
   if (clean.length < 7 || clean === "01") return null;
-  const row = db
-    .prepare(
-      `SELECT customer_name, COALESCE(car_name, '') AS car_name, COALESCE(color, '') AS color,
-              COALESCE(car_reg, '') AS car_reg, sale_date
-       FROM main_sale
-       WHERE customer_name = ? AND COALESCE(car_name, '') != ''
-       ORDER BY sale_id DESC
-       LIMIT 1`
-    )
-    .get(clean) as
-    | {
-        customer_name: string;
-        car_name: string;
-        color: string;
-        car_reg: string;
-        sale_date: string;
-      }
-    | undefined;
+  const row = await db.get<{
+    customer_name: string;
+    car_name: string;
+    color: string;
+    car_reg: string;
+    sale_date: string;
+  }>(
+    `SELECT customer_name, COALESCE(car_name, '') AS car_name, COALESCE(color, '') AS color,
+            COALESCE(car_reg, '') AS car_reg, sale_date
+     FROM main_sale
+     WHERE customer_name = ? AND COALESCE(car_name, '') != ''
+     ORDER BY sale_id DESC
+     LIMIT 1`,
+    clean
+  );
 
   if (!row) return null;
   return {
@@ -150,41 +162,28 @@ export function computeSaleRowAmounts(row: {
  *    for every row whose net payable exceeds the amount paid (including discounted
  *    unpaid rows and partial payments on cash/bKash/Nagad/card).
  */
-export function createSaleMemo(
-  db: DatabaseSync,
+export async function createSaleMemo(
+  db: Db,
   input: SaleMemoInput
-): { memoId: number; saleIds: number[]; dueIds: number[]; grandPaid: string; grandDue: string } {
+): Promise<{ memoId: number; saleIds: number[]; dueIds: number[]; grandPaid: string; grandDue: string }> {
   if (input.rows.length === 0) {
     throw new Error("At least one service row is required to save a memo.");
   }
 
-  return runTransaction(db, () => {
-    const memoId = getNextMemoId(db);
+  return runTransaction(db, async (tx) => {
+    const memoId = await getNextMemoId(tx);
     const saleIds: number[] = [];
     const dueIds: number[] = [];
     let grandPaid = new Decimal(0);
     let grandDue = new Decimal(0);
 
-    const insertSale = db.prepare(
-      `INSERT INTO main_sale
-         (memo_id, sale_date, customer_name, car_name, color, car_reg, service_id, qty, stuff_id, sale_total, payment_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
-    );
-
-    const insertMeta = db.prepare(
-      `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount)
-       VALUES (?, ?, ?, ?)`
-    );
-
-    const insertDue = db.prepare(
-      `INSERT INTO main_dues (due_date, due_received_date, memo_id_id, due_total, due_received)
-       VALUES (?, NULL, ?, ?, 0)`
-    );
-
     for (const row of input.rows) {
       const calc = computeSaleRowAmounts(row);
 
-      const saleInfo = insertSale.run(
+      const saleInfo = await tx.run(
+        `INSERT INTO main_sale
+           (memo_id, sale_date, customer_name, car_name, color, car_reg, service_id, qty, stuff_id, sale_total, payment_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
         memoId,
         input.saleDate,
         row.customerMobile.trim(),
@@ -196,10 +195,12 @@ export function createSaleMemo(
         toMoneyNumber(calc.amountPaid),
         row.paymentStatus
       );
-      const saleId = Number(saleInfo.lastInsertRowid);
+      const saleId = saleInfo.lastInsertRowid;
       saleIds.push(saleId);
 
-      insertMeta.run(
+      await tx.run(
+        `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount)
+         VALUES (?, ?, ?, ?)`,
         saleId,
         toMoneyString(calc.grossTotal),
         toMoneyString(calc.discountPercent),
@@ -209,8 +210,14 @@ export function createSaleMemo(
       grandPaid = grandPaid.plus(calc.amountPaid);
 
       if (calc.dueAmount.greaterThan(0)) {
-        const dueInfo = insertDue.run(input.saleDate, saleId, toMoneyNumber(calc.dueAmount));
-        dueIds.push(Number(dueInfo.lastInsertRowid));
+        const dueInfo = await tx.run(
+          `INSERT INTO main_dues (due_date, due_received_date, memo_id_id, due_total, due_received)
+           VALUES (?, NULL, ?, ?, 0)`,
+          input.saleDate,
+          saleId,
+          toMoneyNumber(calc.dueAmount)
+        );
+        dueIds.push(dueInfo.lastInsertRowid);
         grandDue = grandDue.plus(calc.dueAmount);
       }
     }
@@ -225,25 +232,7 @@ export function createSaleMemo(
   });
 }
 
-function mapSaleRows(
-  rows: Array<{
-    sale_id: number;
-    memo_id: number | null;
-    sale_date: string;
-    customer_name: string | null;
-    car_name: string | null;
-    color: string | null;
-    car_reg: string | null;
-    service_id: number | null;
-    service_name: string | null;
-    stuff_id: number;
-    stuff_name: string | null;
-    sale_total: string;
-    gross_total: string | null;
-    discount_percent: string | null;
-    payment_status: string;
-  }>
-): SaleListItem[] {
+function mapSaleRows(rows: RawSaleRow[]): SaleListItem[] {
   return rows.map((r) => ({
     saleId: r.sale_id,
     memoId: r.memo_id ?? 0,
@@ -263,34 +252,38 @@ function mapSaleRows(
   }));
 }
 
-export function listSalesToday(db: DatabaseSync, today: string, page = 1): PaginatedSalesResult {
+export async function listSalesToday(
+  db: Db,
+  today: string,
+  page = 1
+): Promise<PaginatedSalesResult> {
   const safePage = Math.max(1, Math.floor(page));
-  const summary = db
-    .prepare(
-      "SELECT COUNT(*) AS c, COALESCE(SUM(sale_total), 0) AS total FROM main_sale WHERE sale_date = ?"
-    )
-    .get(today) as { c: number; total: number | string };
+  const summary = (await db.get<{ c: number; total: number | string }>(
+    "SELECT COUNT(*) AS c, COALESCE(SUM(sale_total), 0) AS total FROM main_sale WHERE sale_date = ?",
+    today
+  )) ?? { c: 0, total: 0 };
 
   const totalPages = Math.max(1, Math.ceil(summary.c / PAGE_SIZE));
   const clampedPage = Math.min(safePage, totalPages);
   const offset = (clampedPage - 1) * PAGE_SIZE;
 
-  const rows = db
-    .prepare(
-      `SELECT
-         s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
-         s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
-         CAST(s.sale_total AS TEXT) AS sale_total,
-         m.gross_total, m.discount_percent, s.payment_status
-       FROM main_sale s
-       LEFT JOIN main_service sv ON sv.service_id = s.service_id
-       LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
-       LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
-       WHERE s.sale_date = ?
-       ORDER BY s.memo_id DESC, s.sale_id ASC
-       LIMIT ? OFFSET ?`
-    )
-    .all(today, PAGE_SIZE, offset) as Parameters<typeof mapSaleRows>[0];
+  const rows = await db.all<RawSaleRow>(
+    `SELECT
+       s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
+       s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
+       CAST(s.sale_total AS TEXT) AS sale_total,
+       m.gross_total, m.discount_percent, s.payment_status
+     FROM main_sale s
+     LEFT JOIN main_service sv ON sv.service_id = s.service_id
+     LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
+     LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
+     WHERE s.sale_date = ?
+     ORDER BY s.memo_id DESC, s.sale_id ASC
+     LIMIT ? OFFSET ?`,
+    today,
+    PAGE_SIZE,
+    offset
+  );
 
   return {
     items: mapSaleRows(rows),
@@ -301,17 +294,17 @@ export function listSalesToday(db: DatabaseSync, today: string, page = 1): Pagin
   };
 }
 
-export function listSalesRange(
-  db: DatabaseSync,
+export async function listSalesRange(
+  db: Db,
   options: { startDate: string; endDate: string; page?: number; allRows?: boolean }
-): PaginatedSalesResult {
-  const summary = db
-    .prepare(
-      `SELECT COUNT(*) AS c, COALESCE(SUM(sale_total), 0) AS total
-       FROM main_sale
-       WHERE sale_date BETWEEN ? AND ?`
-    )
-    .get(options.startDate, options.endDate) as { c: number; total: number | string };
+): Promise<PaginatedSalesResult> {
+  const summary = (await db.get<{ c: number; total: number | string }>(
+    `SELECT COUNT(*) AS c, COALESCE(SUM(sale_total), 0) AS total
+     FROM main_sale
+     WHERE sale_date BETWEEN ? AND ?`,
+    options.startDate,
+    options.endDate
+  )) ?? { c: 0, total: 0 };
 
   const totalPages = Math.max(1, Math.ceil(summary.c / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, Math.floor(options.page ?? 1)), totalPages);
@@ -322,22 +315,21 @@ export function listSalesRange(
     ? [options.startDate, options.endDate]
     : [options.startDate, options.endDate, PAGE_SIZE, offset];
 
-  const rows = db
-    .prepare(
-      `SELECT
-         s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
-         s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
-         CAST(s.sale_total AS TEXT) AS sale_total,
-         m.gross_total, m.discount_percent, s.payment_status
-       FROM main_sale s
-       LEFT JOIN main_service sv ON sv.service_id = s.service_id
-       LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
-       LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
-       WHERE s.sale_date BETWEEN ? AND ?
-       ORDER BY s.memo_id DESC, s.sale_id ASC
-       ${limitClause}`
-    )
-    .all(...params) as Parameters<typeof mapSaleRows>[0];
+  const rows = await db.all<RawSaleRow>(
+    `SELECT
+       s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
+       s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
+       CAST(s.sale_total AS TEXT) AS sale_total,
+       m.gross_total, m.discount_percent, s.payment_status
+     FROM main_sale s
+     LEFT JOIN main_service sv ON sv.service_id = s.service_id
+     LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
+     LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
+     WHERE s.sale_date BETWEEN ? AND ?
+     ORDER BY s.memo_id DESC, s.sale_id ASC
+     ${limitClause}`,
+    ...params
+  );
 
   return {
     items: mapSaleRows(rows),
@@ -348,43 +340,49 @@ export function listSalesRange(
   };
 }
 
-export function listSalesAll(
-  db: DatabaseSync,
+export async function listSalesAll(
+  db: Db,
   options: { mobile?: string; registration?: string; page?: number }
-): PaginatedSalesResult {
+): Promise<PaginatedSalesResult> {
   const mobile = options.mobile?.trim() ?? "";
   const reg = options.registration?.trim() ?? "";
 
-  const summary = db
-    .prepare(
-      `SELECT COUNT(*) AS c, COALESCE(SUM(sale_total), 0) AS total
-       FROM main_sale
-       WHERE (? = '' OR COALESCE(customer_name, '') LIKE '%' || ? || '%')
-         AND (? = '' OR COALESCE(car_reg, '') LIKE '%' || ? || '%')`
-    )
-    .get(mobile, mobile, reg, reg) as { c: number; total: number | string };
+  const summary = (await db.get<{ c: number; total: number | string }>(
+    `SELECT COUNT(*) AS c, COALESCE(SUM(sale_total), 0) AS total
+     FROM main_sale
+     WHERE (? = '' OR COALESCE(customer_name, '') LIKE '%' || ? || '%')
+       AND (? = '' OR COALESCE(car_reg, '') LIKE '%' || ? || '%')`,
+    mobile,
+    mobile,
+    reg,
+    reg
+  )) ?? { c: 0, total: 0 };
 
   const totalPages = Math.max(1, Math.ceil(summary.c / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, Math.floor(options.page ?? 1)), totalPages);
   const offset = (safePage - 1) * PAGE_SIZE;
 
-  const rows = db
-    .prepare(
-      `SELECT
-         s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
-         s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
-         CAST(s.sale_total AS TEXT) AS sale_total,
-         m.gross_total, m.discount_percent, s.payment_status
-       FROM main_sale s
-       LEFT JOIN main_service sv ON sv.service_id = s.service_id
-       LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
-       LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
-       WHERE (? = '' OR COALESCE(s.customer_name, '') LIKE '%' || ? || '%')
-         AND (? = '' OR COALESCE(s.car_reg, '') LIKE '%' || ? || '%')
-       ORDER BY s.memo_id DESC, s.sale_id ASC
-       LIMIT ? OFFSET ?`
-    )
-    .all(mobile, mobile, reg, reg, PAGE_SIZE, offset) as Parameters<typeof mapSaleRows>[0];
+  const rows = await db.all<RawSaleRow>(
+    `SELECT
+       s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
+       s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
+       CAST(s.sale_total AS TEXT) AS sale_total,
+       m.gross_total, m.discount_percent, s.payment_status
+     FROM main_sale s
+     LEFT JOIN main_service sv ON sv.service_id = s.service_id
+     LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
+     LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
+     WHERE (? = '' OR COALESCE(s.customer_name, '') LIKE '%' || ? || '%')
+       AND (? = '' OR COALESCE(s.car_reg, '') LIKE '%' || ? || '%')
+     ORDER BY s.memo_id DESC, s.sale_id ASC
+     LIMIT ? OFFSET ?`,
+    mobile,
+    mobile,
+    reg,
+    reg,
+    PAGE_SIZE,
+    offset
+  );
 
   return {
     items: mapSaleRows(rows),
@@ -395,27 +393,27 @@ export function listSalesAll(
   };
 }
 
-export function listSalesByService(
-  db: DatabaseSync,
+export async function listSalesByService(
+  db: Db,
   options: { startDate: string; endDate: string }
-): SalesByServiceResult {
-  const rows = db
-    .prepare(
-      `SELECT
-         COALESCE(sv.service_name, 'Unassigned Service') AS service_name,
-         s.sale_date,
-         SUM(s.sale_total) AS day_total
-       FROM main_sale s
-       LEFT JOIN main_service sv ON sv.service_id = s.service_id
-       WHERE s.sale_date BETWEEN ? AND ?
-       GROUP BY sv.service_name, s.sale_date
-       ORDER BY sv.service_name ASC, s.sale_date ASC`
-    )
-    .all(options.startDate, options.endDate) as Array<{
+): Promise<SalesByServiceResult> {
+  const rows = await db.all<{
     service_name: string;
     sale_date: string;
     day_total: number | string;
-  }>;
+  }>(
+    `SELECT
+       COALESCE(sv.service_name, 'Unassigned Service') AS service_name,
+       s.sale_date,
+       SUM(s.sale_total) AS day_total
+     FROM main_sale s
+     LEFT JOIN main_service sv ON sv.service_id = s.service_id
+     WHERE s.sale_date BETWEEN ? AND ?
+     GROUP BY sv.service_name, s.sale_date
+     ORDER BY sv.service_name ASC, s.sale_date ASC`,
+    options.startDate,
+    options.endDate
+  );
 
   const map = new Map<string, Array<{ saleDate: string; total: string }>>();
   let grandTotal = new Decimal(0);
@@ -447,10 +445,10 @@ export function listSalesByService(
   };
 }
 
-export function deleteSale(db: DatabaseSync, saleId: number): void {
-  runTransaction(db, () => {
-    db.prepare("DELETE FROM main_dues WHERE memo_id_id = ?").run(saleId);
-    db.prepare("DELETE FROM app_sale_meta WHERE sale_id = ?").run(saleId);
-    db.prepare("DELETE FROM main_sale WHERE sale_id = ?").run(saleId);
+export async function deleteSale(db: Db, saleId: number): Promise<void> {
+  await runTransaction(db, async (tx) => {
+    await tx.run("DELETE FROM main_dues WHERE memo_id_id = ?", saleId);
+    await tx.run("DELETE FROM app_sale_meta WHERE sale_id = ?", saleId);
+    await tx.run("DELETE FROM main_sale WHERE sale_id = ?", saleId);
   });
 }
