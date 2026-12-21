@@ -540,23 +540,3 @@ export function PaperPlane(props: IconProps) {
     </SvgIcon>
   );
 }
-
-/** Nagad official orange-and-red emblem mark (zero duplicate SVG ids) */
-export function NagadMark(props: IconProps) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden={props["aria-label"] ? undefined : true}
-      {...props}
-    >
-      <circle cx="12" cy="12" r="11" fill="#ED1C24" />
-      <path d="M12 1A11 11 0 0 1 22.7 14.6C19.6 10.9 14.3 9.2 7.5 11.4A11 11 0 0 1 12 1Z" fill="#F7941D" />
-      <path
-        d="M7.3 16.4V7.8h2.2l5 5.3V7.8h2.2v8.6h-2.1l-5.1-5.4v5.4H7.3Z"
-        fill="#FFFFFF"
-      />
-    </svg>
-  );
-}

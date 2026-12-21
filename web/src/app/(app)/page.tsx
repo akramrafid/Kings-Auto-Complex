@@ -11,7 +11,6 @@ import {
   Banknote,
   BarChart3,
   CreditCard,
-  NagadMark,
 } from "@/components/ui/icons";
 import { requirePageSession } from "@/lib/auth";
 import { formatDateDisplay, todayInDhaka } from "@/lib/dates";
@@ -132,7 +131,15 @@ export default async function DashboardPage() {
                     aria-hidden="true"
                   />
                 ) : c.key === "nagad" ? (
-                  <NagadMark className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src="/images/nagad-logo.png"
+                    alt=""
+                    width={14}
+                    height={14}
+                    className="h-3.5 w-3.5 object-contain shrink-0"
+                    aria-hidden="true"
+                  />
                 ) : c.key === "card" ? (
                   <CreditCard className="h-3.5 w-3.5 shrink-0 text-[#60a5fa]" aria-hidden="true" />
                 ) : c.key === "cash" ? (

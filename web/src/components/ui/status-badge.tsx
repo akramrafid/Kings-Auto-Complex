@@ -7,7 +7,6 @@ import {
   CreditCard,
   Info,
   MinusCircle,
-  NagadMark,
 } from "@/components/ui/icons";
 
 type BadgeVariant =
@@ -56,7 +55,16 @@ const SPECS: Record<BadgeVariant, BadgeSpec> = {
     label: "Nagad",
     jewelBg: "#ffffff",
     jewelBorder: "rgba(242, 101, 34, 0.34)",
-    icon: <NagadMark className="h-3.5 w-3.5" />,
+    icon: (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src="/images/nagad-logo.png"
+        alt=""
+        width={14}
+        height={14}
+        className="h-3.5 w-3.5 object-contain"
+      />
+    ),
   },
   card: {
     label: "Card",
