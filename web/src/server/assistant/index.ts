@@ -4,18 +4,14 @@ import { SHOP_INFO } from "@/lib/constants";
 import {
   currentMonthToDateRange,
   defaultSalaryPeriod,
-  endOfMonth,
   formatDateDisplay,
-  isValidIsoDate,
   lastFullMonthRange,
-  parseIsoParts,
-  toIsoDate,
   todayInDhaka,
 } from "@/lib/dates";
 import { formatTaka, toDecimal } from "@/lib/money";
-import { listCars, listItems, listServices, listStaff } from "@/server/catalog";
+import { getItemById, listCars, listItems, listServices, listStaff } from "@/server/catalog";
 import { listDues } from "@/server/dues";
-import { listExpensesRange, listExpensesToday } from "@/server/expenses";
+import { listExpensesAll, listExpensesRange, listExpensesToday } from "@/server/expenses";
 import { getJobcardDetail, listJobcards } from "@/server/jobcards";
 import {
   calculatePeriodFinancials,
@@ -23,9 +19,17 @@ import {
   getTodayPaymentBreakdown,
   globalSearch,
 } from "@/server/reports";
-import { getSalaryPeriodSummary, listStaffSalaryOverview } from "@/server/salary";
-import { listSalesAll, listSalesByService, listSalesRange, listSalesToday, lookupVehicleByMobile } from "@/server/sales";
+import { getSalaryPeriodSummary, listSalaries, listStaffSalaryOverview } from "@/server/salary";
+import {
+  listSalesAll,
+  listSalesByService,
+  listSalesRange,
+  listSalesToday,
+  lookupVehicleByMobile,
+} from "@/server/sales";
 import { listStocks } from "@/server/stock";
+import { matchKnowledgeBase } from "./kb";
+import { analyzeQuery, extractDateRange, matchNamedEntity } from "./nlu";
 
 export interface AssistantMetric {
   label: string;
@@ -64,340 +68,16 @@ export interface AssistantReply {
   followUps?: string[];
 }
 
-const MONTH_INDEX: Record<string, number> = {
-  jan: 1,
-  january: 1,
-  feb: 2,
-  february: 2,
-  mar: 3,
-  march: 3,
-  apr: 4,
-  april: 4,
-  may: 5,
-  jun: 6,
-  june: 6,
-  jul: 7,
-  july: 7,
-  aug: 8,
-  august: 8,
-  sep: 9,
-  sept: 9,
-  september: 9,
-  oct: 10,
-  october: 10,
-  nov: 11,
-  november: 11,
-  dec: 12,
-  december: 12,
-};
-
-function shiftDays(iso: string, deltaDays: number): string {
-  const { year, month, day } = parseIsoParts(iso);
-  const dt = new Date(Date.UTC(year, month - 1, day + deltaDays));
-  return toIsoDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
-}
-
-interface ParsedRange {
-  label: string;
-  startDate: string;
-  endDate: string;
-  isToday: boolean;
-}
-
-function extractDateRange(q: string, today: string): ParsedRange | null {
-  // Explicit YYYY-MM-DD
-  const isoMatch = q.match(/\b(\d{4}-\d{2}-\d{2})\b/);
-  if (isoMatch && isValidIsoDate(isoMatch[1])) {
-    const d = isoMatch[1];
-    return { label: formatDateDisplay(d), startDate: d, endDate: d, isToday: d === today };
-  }
-
-  // Yesterday / gotokal
-  if (/\b(yesterday|gotokal|gotosokal|kal)\b/i.test(q)) {
-    const y = shiftDays(today, -1);
-    return { label: `Yesterday (${formatDateDisplay(y)})`, startDate: y, endDate: y, isToday: false };
-  }
-
-  // Last month / goto mash
-  if (/\b(last month|previous month|prev month|goto mash|gotomash)\b/i.test(q)) {
-    const r = lastFullMonthRange(today);
-    return {
-      label: `Last Month (${formatDateDisplay(r.startDate)} — ${formatDateDisplay(r.endDate)})`,
-      ...r,
-      isToday: false,
-    };
-  }
-
-  // This month / current month / MTD / ei mash
-  if (/\b(this month|current month|mtd|month to date|ei mash|eimash|monthly)\b/i.test(q)) {
-    const r = currentMonthToDateRange(today);
-    return {
-      label: `This Month (${formatDateDisplay(r.startDate)} — ${formatDateDisplay(r.endDate)})`,
-      ...r,
-      isToday: false,
-    };
-  }
-
-  // Specific month name + optional year (e.g. "Nov 2026", "October", "Dec 25")
-  const monthRegex =
-    /\b(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)(?:\s+(\d{4}))?\b/i;
-  const mHit = q.match(monthRegex);
-  if (mHit) {
-    const monthNum = MONTH_INDEX[(mHit[1] ?? "").toLowerCase()];
-    if (monthNum) {
-      const todayParts = parseIsoParts(today);
-      let year = mHit[2] ? Number(mHit[2]) : todayParts.year;
-      if (!mHit[2] && monthNum > todayParts.month) {
-        year -= 1;
-      }
-      const startDate = toIsoDate(year, monthNum, 1);
-      const endDate = endOfMonth(year, monthNum);
-      return {
-        label: `${mHit[1]} ${year}`,
-        startDate,
-        endDate,
-        isToday: false,
-      };
-    }
-  }
-
-  // Today / ajker
-  if (/\b(today|today's|todays|ajker|ajke|aj)\b/i.test(q)) {
-    return { label: `Today (${formatDateDisplay(today)})`, startDate: today, endDate: today, isToday: true };
-  }
-
-  return null;
-}
-
-function normalizeText(input: string): string {
-  return input
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s#\-/.]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function matchGuide(q: string): AssistantReply | null {
-  const isQuestion =
-    /\b(how|kivabe|ki vabe|kemne|guide|help|tutorial|steps|shortcut|shortcuts|can i|where|kothay|reset|backup|password|turso)\b/i.test(
-      q
-    );
-
-  if (/\b(shortcut|shortcuts|keyboard|hotkey|hotkeys)\b/i.test(q)) {
-    return {
-      intent: "guide_shortcuts",
-      title: "Keyboard Shortcuts",
-      message: "Kings Auto Complex is built for high-speed counter operation from the keyboard:",
-      steps: [
-        "Ctrl + K — Open Global Search from any screen to jump to memos, job cards, staff, services, or parts.",
-        "Alt + A (on New Sale Memo) — Add a new service row carrying forward the same car and customer mobile.",
-        "Ctrl + Enter (on New Sale Memo) — Validate all rows and open the Save confirmation modal.",
-        "Enter (on Job Card / Estimate) — Press Enter inside Labor Charge, Diagnosis, or Signature cells to add the next row automatically.",
-      ],
-      actions: [
-        { label: "New Sale Memo", href: "/sales/new" },
-        { label: "New Job Card", href: "/job-cards/new" },
-      ],
-      followUps: ["Today's summary", "How to print a Job Card", "How to collect dues"],
-    };
-  }
-
-  if (/\b(password|reset password|change password|login|sign out|logout)\b/i.test(q)) {
-    return {
-      intent: "guide_password",
-      title: "Account & Password Management",
-      message: "You can update your password anytime while signed in. Changing it signs out all other active browsers immediately.",
-      steps: [
-        "Click your username (@admin) at the bottom of the Obsidian left sidebar to open Account Settings.",
-        "Enter your current password and your new 8+ character password, then save.",
-        "If you forgot your password on the login screen, contact the developer to reset it.",
-      ],
-      actions: [{ label: "Open Account Settings", href: "/account" }],
-      followUps: ["Today's summary", "Keyboard shortcuts"],
-    };
-  }
-
-  if (/\b(estimate|quote|quotation)\b/i.test(q) && (isQuestion || /\b(new|create|make|print|banabo)\b/i.test(q))) {
-    return {
-      intent: "guide_estimate",
-      title: "Create & Print an A4 Estimate",
-      message: "Estimates are browser-only quotation sheets formatted cleanly for A4 black-on-white letterhead printing without cluttering your sales ledger.",
-      steps: [
-        "Open Estimate / Quote from the Counter section in the sidebar or top header.",
-        "Enter customer & vehicle details, then add service/part line items with quantities and unit rates.",
-        "Click Print A4 (or press Ctrl + P) for a clean single-page dealership letterhead printout.",
-      ],
-      actions: [{ label: "Open Estimate Builder", href: "/estimates/new" }],
-      followUps: ["How to create a Job Card", "Show services & prices"],
-    };
-  }
-
-  if (!isQuestion) return null;
-
-  if (/\b(memo|sale|sell|bill|invoice|bikri)\b/i.test(q)) {
-    return {
-      intent: "guide_sale_memo",
-      title: "How to Create a Sale Memo",
-      message: "Record single or multi-service vehicle sales with automatic service pricing, discounts, and partial due tracking:",
-      steps: [
-        "Click + New Sale in the top bar (or Counter → New Sale Memo).",
-        "Enter the customer mobile (01XXXXXXXXX) — returning customers are auto-matched so you can fill vehicle details in 1 click.",
-        "Pick the service to auto-fill its standard charge, adjust discount % or Paid amount, and select Cash, bKash, Nagad, Card, or Unpaid.",
-        "Press Alt + A for another service on the same car, then press Ctrl + Enter or click Confirm & Save.",
-      ],
-      actions: [
-        { label: "New Sale Memo", href: "/sales/new" },
-        { label: "Sales Ledger", href: "/sales?tab=today" },
-      ],
-      followUps: ["Today's sales", "Keyboard shortcuts", "How to collect dues"],
-    };
-  }
-
-  if (/\b(due|dues|baki|collect|receive|partial)\b/i.test(q)) {
-    return {
-      intent: "guide_dues",
-      title: "How to Collect Customer Dues",
-      message: "Every partial or full due collection is dated individually so your Monthly Profit Statement stays 100% accurate.",
-      steps: [
-        "Open Money → Customer Dues from the sidebar.",
-        "Find the customer by car name, mobile number, or Memo #.",
-        "Enter the collected amount (or click Full for the remaining balance) and click Receive.",
-      ],
-      actions: [{ label: "Open Customer Dues", href: "/dues" }],
-      followUps: ["Show pending dues", "Today's summary"],
-    };
-  }
-
-  if (/\b(job ?card|order|inspection|diagnosis)\b/i.test(q)) {
-    return {
-      intent: "guide_jobcard",
-      title: "How to Create & Print a Job Card",
-      message: "Workshop Job Cards save permanently and print on a clean A4 dealership form with all 3 workshop sections.",
-      steps: [
-        "Open Counter → Job Cards → + New Job Card (or click Job Card in the top bar).",
-        "Fill customer & vehicle intake details (Chassis, Engine, Model, Reg).",
-        "Add rows for (1) Customer Requests & Labor Charges, (2) Diagnosis & Inspection, and (3) Issue from Store & Demand from Workshop.",
-        "Click Save Job Card, then open the saved order and click Print A4.",
-      ],
-      actions: [
-        { label: "New Job Card", href: "/job-cards/new" },
-        { label: "All Job Cards", href: "/job-cards" },
-      ],
-      followUps: ["Latest job cards", "How to create an Estimate"],
-    };
-  }
-
-  if (/\b(salary|payroll|beton|advance|15th)\b/i.test(q)) {
-    return {
-      intent: "guide_salary",
-      title: "How Staff Payroll (15th–14th) Works",
-      message: "Salary cycles run from the 15th of each month to the 14th of the next month, tracking advances and remaining balances automatically.",
-      steps: [
-        "Open Money → Salary & Payroll → Pay Salary.",
-        "Select the staff member and payroll period (defaults to the current 15th–14th window) to see their monthly salary, paid so far, and remaining balance live.",
-        "Enter the payment amount and save — partial payments show as Advance/Remaining until the full salary is settled.",
-      ],
-      actions: [
-        { label: "Pay Salary", href: "/salary/pay" },
-        { label: "Staff Salary Overview", href: "/salary/staff" },
-      ],
-      followUps: ["Salary status this period", "Show staff list"],
-    };
-  }
-
-  if (/\b(stock|inventory|part|parts|item|restock|buy|sell)\b/i.test(q)) {
-    return {
-      intent: "guide_stock",
-      title: "How to Manage Parts & Stock",
-      message: "Add catalog parts first, then record Buy or Sell movements to keep live stock quantities accurate.",
-      steps: [
-        "Add new parts with unit cost and unit sale price under Inventory → Parts & Items.",
-        "Record purchases (Stock IN) or sales/usage (Stock OUT) under Inventory → Stock Register → Buy / Sell Stock.",
-        "You can also adjust live quantities inline directly from the Stock Register table.",
-      ],
-      actions: [
-        { label: "Stock Register", href: "/stock" },
-        { label: "Buy / Sell Stock", href: "/stock/move" },
-      ],
-      followUps: ["Check zero-stock parts", "Show parts catalog"],
-    };
-  }
-
-  if (/\b(expense|expenses|cost|khoroch)\b/i.test(q)) {
-    return {
-      intent: "guide_expense",
-      title: "How to Record & Print Shop Expenses",
-      message: "Log multiple daily overhead or purchase rows in one entry and print date-range expense reports anytime.",
-      steps: [
-        "Click Expense in the top bar (or Money → Expenses → Add Expenses).",
-        "Select the expense date, enter descriptions and amounts (add multiple rows as needed), and save.",
-        "Switch to the Date Range tab under Expenses and click Print A4 for an auditable expense sheet.",
-      ],
-      actions: [
-        { label: "Add Expenses", href: "/expenses/new" },
-        { label: "Today's Expenses", href: "/expenses?tab=today" },
-      ],
-      followUps: ["Today's expenses", "This month profit"],
-    };
-  }
-
-  if (/\b(print|statement|monthly|report|pdf|a4)\b/i.test(q)) {
-    return {
-      intent: "guide_reports",
-      title: "Financial Reports & A4 Printing",
-      message: "Every financial ledger and dealership form includes a dedicated black-on-white A4 print layout with the Kings Auto Complex letterhead.",
-      steps: [
-        "Open Reports → Monthly Statement to view daily Sales, Expenses, Salaries, Dues Collected, and Net Profit.",
-        "Use Today, This Month, Last Month, or 15th–14th presets (or pick custom dates) and click Print A4.",
-        "Open Reports → Month-to-Month for the 12-period annual profit comparison.",
-      ],
-      actions: [
-        { label: "Monthly Statement", href: "/reports/monthly" },
-        { label: "Month-to-Month", href: "/reports/month-to-month" },
-        { label: "Reports Hub", href: "/reports" },
-      ],
-      followUps: ["This month profit", "Last month profit", "12-month profit trend"],
-    };
-  }
-
-  if (/\b(archive|delete|remove|deactivate)\b/i.test(q)) {
-    return {
-      intent: "guide_archive",
-      title: "Safe Archiving vs Deleting",
-      message: "To protect your financial history, staff members and services that already appear on past memos or salary records cannot be permanently deleted.",
-      steps: [
-        "Open Setup → Staff or Setup → Services.",
-        "Click the Archive button on any staff member or service with history to hide them from new forms while preserving all past statements.",
-        "You can restore an archived staff member or service at any time with 1 click.",
-      ],
-      actions: [
-        { label: "Manage Staff", href: "/staff" },
-        { label: "Manage Services", href: "/services" },
-      ],
-      followUps: ["Show staff list", "Show services & prices"],
-    };
-  }
-
-  if (/\b(help|what can you|features|about|address|location|who are you|capabilities)\b/i.test(q)) {
-    return {
-      intent: "help_overview",
-      title: `${SHOP_INFO.name} Assistant`,
-      message: `I answer live financial, counter, inventory, payroll, and workflow questions for ${SHOP_INFO.name} (${SHOP_INFO.shortAddress}) directly from your database — 100% offline-ready with zero AI guessing.`,
-      steps: [
-        "Financials: Ask \"Today's summary\", \"This month profit\", \"Last month profit\", \"Nov 2026 profit\", or \"bKash & Nagad today\".",
-        "Lookups: Type any Memo # (\"memo 1431\"), Job Card # (\"job card 1\"), mobile (\"017...\"), car name, staff name, or part name.",
-        "Operations: Ask \"Pending dues\", \"Zero-stock parts\", \"Salary status\", \"Top services\", or \"How to print an estimate\".",
-      ],
-      actions: [
-        { label: "Dashboard", href: "/" },
-        { label: "Reports Hub", href: "/reports" },
-      ],
-      followUps: ["Today's summary", "Pending dues", "This month profit", "Salary status"],
-    };
-  }
-
-  return null;
-}
+const GENERIC_QUERY_WORDS = new Set([
+  "salary", "salaries", "payroll", "beton", "staff", "employee", "employees", "mechanic", "mechanics",
+  "technician", "technicians", "stock", "inventory", "parts", "part", "item", "items", "price", "prices",
+  "rate", "rates", "cost", "costs", "charge", "charges", "service", "services", "how", "much", "many",
+  "show", "list", "check", "find", "get", "what", "total", "today", "month", "last", "this", "sale",
+  "sales", "memo", "memos", "expense", "expenses", "khoroch", "due", "dues", "baki", "paid", "unpaid",
+  "remaining", "left", "available", "quantity", "qty", "phone", "mobile", "number", "status", "report",
+  "history", "car", "cars", "vehicle", "vehicles", "gari", "profit", "lav", "record", "records", "all",
+  "recent", "latest", "menu", "catalog", "directory", "active", "saved", "current", "workshop", "shop",
+]);
 
 async function handleMemoLookup(db: Db, memoId: number): Promise<AssistantReply> {
   const rows = await db.all<{
@@ -507,7 +187,7 @@ async function handleMobileLookup(db: Db, mobile: string): Promise<AssistantRepl
     message: `Latest vehicle: ${vehicleSummary}. Found ${sales.totalCount} sale line${sales.totalCount === 1 ? "" : "s"}${dues.totalCount > 0 ? ` and ${dues.totalCount} open due balance${dues.totalCount === 1 ? "" : "s"}` : ""}.`,
     metrics: [
       { label: "Total Records", value: String(sales.totalCount) },
-      { label: "Recent Page Paid", value: formatTaka(totalPaid), tone: "gold" },
+      { label: "Recent Paid", value: formatTaka(totalPaid), tone: "gold" },
       {
         label: "Open Dues",
         value: formatTaka(dues.totalOutstanding),
@@ -532,8 +212,8 @@ async function handleMobileLookup(db: Db, mobile: string): Promise<AssistantRepl
 
 /**
  * 100% deterministic, zero-AI workshop assistant engine.
- * Answers live financial, sales, dues, expense, payroll, inventory, job card,
- * catalog, and how-to questions directly from SQLite/Turso using audited Decimal math.
+ * Combines English + Banglish synonym canonicalization, fuzzy typo matching,
+ * 28 live SQL/Decimal.js query handlers, and a 27-topic workflow knowledge base.
  */
 export async function answerWorkshopQuestion(
   db: Db,
@@ -544,38 +224,62 @@ export async function answerWorkshopQuestion(
   if (!trimmed) {
     return {
       intent: "welcome",
-      title: `${SHOP_INFO.name} Assistant`,
-      message: "Ask anything about today's cash flow, profits, dues, stock, salaries, memos, job cards, or how to use any screen.",
-      followUps: ["Today's summary", "Pending dues", "This month profit", "Zero-stock parts", "Salary status"],
+      title: "How can I help on the counter?",
+      message:
+        "Ask in English or Banglish about today's profit, dues (baki), memos, mobile numbers, stock, salaries, or how to use any screen.",
+      followUps: ["Today's summary", "This month profit", "Pending dues", "Zero-stock parts", "Salary status"],
     };
   }
 
-  const q = normalizeText(trimmed);
+  const aq = analyzeQuery(trimmed);
+  const { concepts, contentTokens, hasHowToSignal } = aq;
 
-  // 1. Greeting
-  if (/^(hi|hello|hey|salam|assalamu|assalam|good morning|good evening|good afternoon|yo|hlw)\b/.test(q) && q.split(" ").length <= 4) {
+  // 1. Conversational greetings & gratitude
+  if (
+    /^(hi|hello|hey|salam|assalamu|assalam|good morning|good evening|good afternoon|yo|hlw|hola)\b/i.test(
+      trimmed
+    ) &&
+    trimmed.split(/\s+/).length <= 4
+  ) {
     const dash = await getDashboardData(db, today);
     return {
       intent: "greeting",
       title: "Hello! Workshop Counter Ready",
-      message: `Today (${formatDateDisplay(today)}) has ${dash.todayMemoCount} memo${dash.todayMemoCount === 1 ? "" : "s"} with ${formatTaka(dash.todaySales)} in counter sales and ${dash.outstandingDuesCount} open customer due${dash.outstandingDuesCount === 1 ? "" : "s"}. What would you like to check?`,
+      message: `Today (${formatDateDisplay(today)}) has ${dash.todayMemoCount} memo${dash.todayMemoCount === 1 ? "" : "s"} with ${formatTaka(dash.todaySales)} in counter sales and ${dash.outstandingDuesCount} open customer due${dash.outstandingDuesCount === 1 ? "" : "s"}.`,
       metrics: [
         { label: "Today Sales", value: formatTaka(dash.todaySales), tone: "gold" },
-        { label: "Today Net", value: formatTaka(dash.todayProfit), tone: toDecimal(dash.todayProfit).lt(0) ? "danger" : "positive" },
-        { label: "Open Dues", value: formatTaka(dash.outstandingDuesTotal), tone: dash.outstandingDuesCount > 0 ? "danger" : "positive" },
+        {
+          label: "Today Net",
+          value: formatTaka(dash.todayProfit),
+          tone: toDecimal(dash.todayProfit).lt(0) ? "danger" : "positive",
+        },
+        {
+          label: "Open Dues",
+          value: formatTaka(dash.outstandingDuesTotal),
+          tone: dash.outstandingDuesCount > 0 ? "danger" : "positive",
+        },
       ],
       followUps: ["Today's summary", "Pending dues", "This month profit", "Zero-stock parts", "Salary status"],
     };
   }
 
-  // 2. Explicit Memo # lookup ("memo 1431", "#1431")
-  const memoMatch = trimmed.match(/(?:\bmemo\s*#?\s*|#)(\d{1,7})\b/i);
-  if (memoMatch && !/\b(job\s*card|jobcard|order)\b/i.test(trimmed)) {
+  if (/^(thanks|thank you|thx|tnx|dhonnobad|shukriya|great|awesome|ok|okay|nice|good job)\b/i.test(trimmed) && trimmed.split(/\s+/).length <= 4) {
+    return {
+      intent: "thanks",
+      title: "Happy to Help",
+      message: "Let me know anytime you need a profit check, memo lookup, due balance, stock count, or A4 print shortcut.",
+      followUps: ["Today's summary", "This month profit", "Pending dues"],
+    };
+  }
+
+  // 2. Explicit Memo / Receipt / Invoice # lookup ("memo 1431", "#1431", "receipt 1431")
+  const memoMatch = trimmed.match(/(?:\b(?:memo|receipt|invoice|bill|slip)\s*#?\s*|#)(\d{1,7})\b/i);
+  if (memoMatch && !concepts.has("jobcard")) {
     return handleMemoLookup(db, Number(memoMatch[1]));
   }
 
-  // 3. Explicit Job Card # lookup ("job card 1", "order 5")
-  const jcMatch = trimmed.match(/\b(?:job\s*card|jobcard|order)\s*#?\s*(\d{1,7})\b/i);
+  // 3. Explicit Job Card / Work Order # lookup ("job card 1", "order #5")
+  const jcMatch = trimmed.match(/\b(?:job\s*card|jobcard|work\s*order|service\s*order|order)\s*#?\s*(\d{1,7})\b/i);
   if (jcMatch) {
     const orderId = Number(jcMatch[1]);
     const detail = await getJobcardDetail(db, orderId);
@@ -618,51 +322,111 @@ export async function answerWorkshopQuestion(
     return handleMobileLookup(db, mobileMatch[1]!);
   }
 
-  // 5. Interactive How-To & Workflow Guides
-  const guide = matchGuide(q);
-  if (guide) return guide;
-
-  const parsedRange = extractDateRange(q, today);
-
-  // 6. Payment Channel Mix / bKash / Nagad / Card / Cash breakdown
-  if (/\b(bkash|nagad|credit card|card|cash|settlement|payment mix|payment status|payment breakdown)\b/i.test(q) && !/\b(job card|jobcard)\b/i.test(q)) {
-    const breakdown = await getTodayPaymentBreakdown(db, today);
-    const total = toDecimal(breakdown.cash)
-      .plus(breakdown.bkash)
-      .plus(breakdown.nagad)
-      .plus(breakdown.card);
+  // 5. Direct Vehicle Registration lookup (e.g. "Metro-Ga 11-0001", "Chatto-Metro...")
+  const regMatch = trimmed.match(/\b((?:dhaka|chatto|ctg|sylhet|raj)?[- ]?metro[- ]?[a-z]{1,4}[- ]?\d{2}[- ]?\d{4})\b/i);
+  if (regMatch) {
+    const reg = regMatch[1]!.trim();
+    const sales = await listSalesAll(db, { registration: reg, page: 1 });
     return {
-      intent: "payment_breakdown",
-      title: `Today's Settlement Mix (${formatDateDisplay(today)})`,
-      message: `Collected ${formatTaka(total)} across settled channels today, with ${formatTaka(breakdown.unpaid)} marked unpaid without due.`,
-      paymentMix: breakdown,
+      intent: "registration_lookup",
+      title: `Vehicle · ${reg}`,
+      message:
+        sales.totalCount === 0
+          ? `No sales records were found for registration "${reg}".`
+          : `Found ${sales.totalCount} service record${sales.totalCount === 1 ? "" : "s"} for vehicle ${reg}.`,
+      items: sales.items.slice(0, 6).map((s) => ({
+        title: `Memo #${s.memoId} · ${s.serviceName}`,
+        subtitle: `${formatDateDisplay(s.saleDate)} · ${s.carName} · ${s.customerMobile || "Walk-in"}`,
+        value: formatTaka(s.amountPaid),
+        badge: s.paymentStatus,
+      })),
       actions: [
-        { label: "Monthly Statement", href: "/reports/monthly" },
-        { label: "Today's Sales", href: "/sales?tab=today" },
+        { label: "Search All Sales", href: `/sales?tab=all&registration=${encodeURIComponent(reg)}` },
       ],
-      followUps: ["Today's summary", "Pending dues", "This month profit"],
+      followUps: ["Recent memos", "Pending dues"],
     };
   }
 
-  // 7. 12-Month Trend / Best & Worst Month / Annual Summary
-  if (/\b(12 month|12-month|twelve month|year|annual|trend|best month|top month|worst month|month to month|month-to-month)\b/i.test(q)) {
+  // 6. Workflow Knowledge Base (How-To guides & direct FAQs)
+  const kbHit = matchKnowledgeBase(aq);
+  if (kbHit) return kbHit;
+
+  const parsedRange = extractDateRange(trimmed, concepts, today);
+
+  // 7. Compare This Month vs Last Month
+  if (concepts.has("compare_month")) {
+    const mtdRange = currentMonthToDateRange(today);
+    const prevRange = lastFullMonthRange(today);
+    const [cur, prev] = await Promise.all([
+      calculatePeriodFinancials(db, mtdRange.startDate, mtdRange.endDate),
+      calculatePeriodFinancials(db, prevRange.startDate, prevRange.endDate),
+    ]);
+    const salesDiff = cur.sales.minus(prev.sales);
+    const profitDiff = cur.profit.minus(prev.profit);
+
+    return {
+      intent: "compare_month",
+      title: "This Month vs Last Month",
+      message: `Comparing MTD (${formatDateDisplay(mtdRange.startDate)} — ${formatDateDisplay(mtdRange.endDate)}) against Last Month (${formatDateDisplay(prevRange.startDate)} — ${formatDateDisplay(prevRange.endDate)}).`,
+      metrics: [
+        { label: "This Month Sales", value: formatTaka(cur.sales) },
+        { label: "Last Month Sales", value: formatTaka(prev.sales) },
+        {
+          label: "This Month Profit",
+          value: formatTaka(cur.profit),
+          tone: cur.profit.lt(0) ? "danger" : "gold",
+        },
+        {
+          label: "Last Month Profit",
+          value: formatTaka(prev.profit),
+          tone: prev.profit.lt(0) ? "danger" : "positive",
+        },
+        {
+          label: "Sales Delta",
+          value: `${salesDiff.gte(0) ? "+" : ""}${formatTaka(salesDiff)}`,
+          tone: salesDiff.gte(0) ? "positive" : "danger",
+        },
+        {
+          label: "Profit Delta",
+          value: `${profitDiff.gte(0) ? "+" : ""}${formatTaka(profitDiff)}`,
+          tone: profitDiff.gte(0) ? "positive" : "danger",
+        },
+      ],
+      actions: [
+        { label: "Month-to-Month Statement", href: "/reports/month-to-month" },
+        { label: "Monthly Statement", href: "/reports/monthly" },
+      ],
+      followUps: ["12-month profit trend", "Best month", "Top services this month"],
+    };
+  }
+
+  // 8. 12-Month Trend / Best Month / Worst Month
+  if (concepts.has("annual_trend") || concepts.has("best_month") || concepts.has("worst_month")) {
     const dash = await getDashboardData(db, today);
     const totalSales = dash.twelveMonthSeries.reduce((s, p) => s + p.sales, 0);
     const totalProfit = dash.twelveMonthSeries.reduce((s, p) => s + p.profit, 0);
     const margin = totalSales > 0 ? (totalProfit / totalSales) * 100 : 0;
-    const sortedByProfit = [...dash.twelveMonthSeries].sort((a, b) => b.profit - a.profit);
-    const best = sortedByProfit[0];
-    const worst = sortedByProfit[sortedByProfit.length - 1];
+    const sorted = [...dash.twelveMonthSeries].sort((a, b) => b.profit - a.profit);
+    const best = sorted[0];
+    const worst = sorted[sorted.length - 1];
+
+    const title = concepts.has("best_month")
+      ? "Most Profitable Month (12-Mo)"
+      : concepts.has("worst_month")
+        ? "Lowest Profit Month (12-Mo)"
+        : "12-Month Financial Performance";
 
     return {
       intent: "annual_trend",
-      title: "12-Month Financial Performance",
-      message: `Across the rolling 12-month window, net profit is ${formatTaka(totalProfit)} on ${formatTaka(totalSales)} in gross counter sales (${margin.toFixed(1)}% margin).`,
+      title,
+      message: `Across the rolling 12-month window, net profit is ${formatTaka(totalProfit)} on ${formatTaka(totalSales)} in gross counter sales (${margin.toFixed(1)}% net margin).`,
       metrics: [
         { label: "12-Mo Sales", value: formatTaka(totalSales) },
         { label: "12-Mo Net Profit", value: formatTaka(totalProfit), tone: totalProfit < 0 ? "danger" : "gold" },
         { label: "Net Margin", value: `${margin.toFixed(1)}%` },
-        ...(best ? [{ label: "Best Month", value: `${best.shortLabel} (${formatTaka(best.profit, { compact: true })})`, tone: "positive" as const }] : []),
+        ...(best
+          ? [{ label: "Best Month", value: `${best.shortLabel} (${formatTaka(best.profit, { compact: true })})`, tone: "positive" as const }]
+          : []),
       ],
       items: [
         ...(best ? [{ title: `Peak Month: ${best.shortLabel}`, subtitle: `Sales ${formatTaka(best.sales)}`, value: formatTaka(best.profit) }] : []),
@@ -672,21 +436,80 @@ export async function answerWorkshopQuestion(
         { label: "Month-to-Month Statement", href: "/reports/month-to-month" },
         { label: "Dashboard", href: "/" },
       ],
-      followUps: ["This month profit", "Last month profit", "Top services this month"],
+      followUps: ["Compare this month vs last month", "This month profit", "Top services this month"],
     };
   }
 
-  // 8. Customer Dues (baki / pending / unpaid / receivable)
-  if (/\b(due|dues|baki|pawna|receivable|receivables|owe|owes|unpaid|pending)\b/i.test(q) && !/\b(salary|payroll|beton)\b/i.test(q)) {
-    const pendingOnly = /\bpending\b/i.test(q);
+  // 9. Payment Channel Mix / bKash / Nagad / Credit Card / Cash spotlight
+  if (
+    (concepts.has("payment_mix") ||
+      concepts.has("bkash") ||
+      concepts.has("nagad") ||
+      concepts.has("card") ||
+      concepts.has("cash")) &&
+    !concepts.has("jobcard")
+  ) {
+    const breakdown = await getTodayPaymentBreakdown(db, today);
+    const total = toDecimal(breakdown.cash)
+      .plus(breakdown.bkash)
+      .plus(breakdown.nagad)
+      .plus(breakdown.card);
+
+    const askedChannel = concepts.has("bkash") && !concepts.has("nagad") && !concepts.has("card") && !concepts.has("cash")
+      ? { label: "bKash Today", value: formatTaka(breakdown.bkash) }
+      : concepts.has("nagad") && !concepts.has("bkash") && !concepts.has("card") && !concepts.has("cash")
+        ? { label: "Nagad Today", value: formatTaka(breakdown.nagad) }
+        : concepts.has("card") && !concepts.has("bkash") && !concepts.has("nagad") && !concepts.has("cash")
+          ? { label: "Credit/Debit Card Today", value: formatTaka(breakdown.card) }
+          : concepts.has("cash") && !concepts.has("bkash") && !concepts.has("nagad") && !concepts.has("card")
+            ? { label: "Cash Today", value: formatTaka(breakdown.cash) }
+            : null;
+
+    return {
+      intent: "payment_breakdown",
+      title: askedChannel
+        ? `${askedChannel.label} · ${formatDateDisplay(today)}`
+        : `Today's Settlement Mix (${formatDateDisplay(today)})`,
+      message: askedChannel
+        ? `${askedChannel.label}: ${askedChannel.value}. Full settled channel breakdown across Cash, bKash, Nagad, and Card:`
+        : `Collected ${formatTaka(total)} across settled payment channels today, with ${formatTaka(breakdown.unpaid)} unpaid without due.`,
+      metrics: askedChannel
+        ? [
+            { label: askedChannel.label, value: askedChannel.value, tone: "gold" },
+            { label: "All Settled Today", value: formatTaka(total) },
+          ]
+        : undefined,
+      paymentMix: breakdown,
+      actions: [
+        { label: "Monthly Statement", href: "/reports/monthly" },
+        { label: "Today's Sales", href: "/sales?tab=today" },
+      ],
+      followUps: ["Today's summary", "Pending dues", "This month profit"],
+    };
+  }
+
+  // 10. Customer Dues (baki / pending / unpaid / biggest debtor)
+  if ((concepts.has("dues") || concepts.has("top_dues")) && !concepts.has("salary") && !concepts.has("unpaid_salary")) {
+    const pendingOnly = /\bpending\b/i.test(trimmed);
     const dues = await listDues(db, { pendingOnly });
+    const sortedItems = concepts.has("top_dues")
+      ? [...dues.items].sort((a, b) => toDecimal(b.remaining).comparedTo(toDecimal(a.remaining)))
+      : dues.items;
+    const topDebtor = sortedItems[0];
+
     return {
       intent: "dues_summary",
-      title: pendingOnly ? "Pending Customer Dues" : "Outstanding Customer Dues",
+      title: concepts.has("top_dues")
+        ? "Largest Customer Dues"
+        : pendingOnly
+          ? "Pending Customer Dues"
+          : "Outstanding Customer Dues",
       message:
         dues.totalCount === 0
           ? "Great news — there are no open customer dues right now."
-          : `${dues.totalCount} open balance${dues.totalCount === 1 ? "" : "s"} totaling ${formatTaka(dues.totalOutstanding)} awaiting collection.`,
+          : concepts.has("top_dues") && topDebtor
+            ? `Highest balance is Memo #${topDebtor.memoId} (${topDebtor.carName || "Vehicle"}) at ${formatTaka(topDebtor.remaining)}. Total open across ${dues.totalCount} account${dues.totalCount === 1 ? "" : "s"}: ${formatTaka(dues.totalOutstanding)}.`
+            : `${dues.totalCount} open balance${dues.totalCount === 1 ? "" : "s"} totaling ${formatTaka(dues.totalOutstanding)} awaiting collection.`,
       metrics: [
         { label: "Open Accounts", value: String(dues.totalCount) },
         {
@@ -695,7 +518,7 @@ export async function answerWorkshopQuestion(
           tone: dues.totalCount > 0 ? "danger" : "positive",
         },
       ],
-      items: dues.items.slice(0, 6).map((d) => ({
+      items: sortedItems.slice(0, 6).map((d) => ({
         title: `Memo #${d.memoId} · ${d.carName || "Vehicle"}`,
         subtitle: `${formatDateDisplay(d.dueDate)} · ${d.serviceName} · ${d.customerMobile || "Walk-in"}`,
         value: formatTaka(d.remaining),
@@ -703,18 +526,27 @@ export async function answerWorkshopQuestion(
         href: `/dues?q=${d.memoId}`,
       })),
       actions: [{ label: "Collect Dues", href: pendingOnly ? "/dues?filter=pending" : "/dues" }],
-      followUps: ["Today's summary", "How to collect dues", "This month profit"],
+      followUps: ["Biggest due customer", "How to collect dues", "Today's summary"],
     };
   }
 
-  // 9. Salary & Payroll (including specific staff name check!)
-  if (/\b(salary|salaries|payroll|beton|advance|paid staff|unpaid staff)\b/i.test(q)) {
+  // 11. Salary & Payroll (specific staff, unpaid staff, recent payments, full 15th-14th overview)
+  if (
+    concepts.has("salary") ||
+    concepts.has("unpaid_salary") ||
+    concepts.has("paid_salary") ||
+    concepts.has("salary_recent") ||
+    concepts.has("salary_cycle")
+  ) {
     const period = defaultSalaryPeriod(today);
     const allStaff = await listStaff(db, { includeArchived: false });
-    const matchedStaff = allStaff.find((s) => {
-      const name = s.staffName.toLowerCase();
-      return name.length >= 3 && (q.includes(name) || name.split(/\s+/).some((part) => part.length >= 3 && q.includes(part)));
-    });
+    const matchedStaff = matchNamedEntity(
+      trimmed,
+      contentTokens,
+      allStaff,
+      (s) => s.staffName,
+      GENERIC_QUERY_WORDS
+    );
 
     if (matchedStaff) {
       const summary = await getSalaryPeriodSummary(db, {
@@ -726,7 +558,7 @@ export async function answerWorkshopQuestion(
         return {
           intent: "staff_salary_lookup",
           title: `Salary · ${matchedStaff.staffName}`,
-          message: `Current payroll period (${formatDateDisplay(period.startDate)} — ${formatDateDisplay(period.endDate)}) status for ${matchedStaff.staffName}:`,
+          message: `Current 15th–14th payroll cycle (${formatDateDisplay(period.startDate)} — ${formatDateDisplay(period.endDate)}) for ${matchedStaff.staffName}:`,
           metrics: [
             { label: "Monthly Salary", value: formatTaka(summary.monthlySalary) },
             { label: "Paid This Period", value: formatTaka(summary.received), tone: "gold" },
@@ -740,21 +572,51 @@ export async function answerWorkshopQuestion(
             { label: "Full Salary Report", href: `/salary/staff/${matchedStaff.staffId}` },
             { label: "Pay Salary", href: "/salary/pay" },
           ],
-          followUps: ["Salary status all staff", "Today's summary"],
+          followUps: ["Who hasn't been paid?", "Salary status", "Today's summary"],
         };
       }
     }
 
+    if ((concepts.has("salary_recent") || concepts.has("recent")) && !concepts.has("unpaid_salary")) {
+      const recent = await listSalaries(db, { page: 1 });
+      return {
+        intent: "salary_recent",
+        title: "Recent Salary Payments",
+        message: `Showing the latest ${Math.min(6, recent.items.length)} of ${recent.totalCount} recorded salary disbursements:`,
+        items: recent.items.slice(0, 6).map((p) => ({
+          title: p.staffName,
+          subtitle: `#${p.salaryId} · ${formatDateDisplay(p.salaryDate)}`,
+          value: formatTaka(p.amount),
+          badge: p.paidStatus ? "paid" : "remaining",
+          href: `/salary/staff/${p.staffId}`,
+        })),
+        actions: [
+          { label: "All Salary Payments", href: "/salary" },
+          { label: "Pay Salary", href: "/salary/pay" },
+        ],
+        followUps: ["Who hasn't been paid?", "Staff salary overview"],
+      };
+    }
+
     const overview = await listStaffSalaryOverview(db, period);
     const unpaidRows = overview.filter((r) => !r.paidStatus);
+    const paidRows = overview.filter((r) => r.paidStatus);
     const totalPayable = overview.reduce((acc, r) => acc.plus(toDecimal(r.monthlySalary)), new Decimal(0));
     const totalPaid = overview.reduce((acc, r) => acc.plus(toDecimal(r.received)), new Decimal(0));
     const totalRemaining = overview.reduce((acc, r) => acc.plus(toDecimal(r.remaining)), new Decimal(0));
 
+    const focusList = concepts.has("paid_salary") && !concepts.has("unpaid_salary")
+      ? paidRows
+      : unpaidRows.length > 0
+        ? unpaidRows
+        : overview;
+
     return {
       intent: "salary_overview",
-      title: `Payroll Cycle (${formatDateDisplay(period.startDate)} — ${formatDateDisplay(period.endDate)})`,
-      message: `${overview.length - unpaidRows.length} of ${overview.length} active staff fully paid for this 15th–14th period; ${formatTaka(totalRemaining)} remaining.`,
+      title: concepts.has("unpaid_salary")
+        ? `Unpaid / Remaining Salaries (${unpaidRows.length})`
+        : `Payroll Cycle (${formatDateDisplay(period.startDate)} — ${formatDateDisplay(period.endDate)})`,
+      message: `${paidRows.length} of ${overview.length} active staff fully settled for this 15th–14th cycle; ${formatTaka(totalRemaining)} remaining.`,
       metrics: [
         { label: "Total Payroll", value: formatTaka(totalPayable) },
         { label: "Paid So Far", value: formatTaka(totalPaid), tone: "gold" },
@@ -764,7 +626,7 @@ export async function answerWorkshopQuestion(
           tone: totalRemaining.gt(0) ? "danger" : "positive",
         },
       ],
-      items: (unpaidRows.length > 0 ? unpaidRows : overview).slice(0, 6).map((r) => ({
+      items: focusList.slice(0, 6).map((r) => ({
         title: r.staffName,
         subtitle: `Salary ${formatTaka(r.monthlySalary)} · Paid ${formatTaka(r.received)}`,
         value: toDecimal(r.remaining).gt(0) ? `${formatTaka(r.remaining)} left` : "Settled",
@@ -775,22 +637,77 @@ export async function answerWorkshopQuestion(
         { label: "Staff Salary Overview", href: "/salary/staff" },
         { label: "Pay Salary", href: "/salary/pay" },
       ],
-      followUps: ["Today's expenses", "This month profit"],
+      followUps: ["Recent salary payments", "Today's expenses", "This month profit"],
     };
   }
 
-  // 10. Stock & Parts / Zero-Stock / Specific Item Lookup
-  if (/\b(stock|inventory|part|parts|item|items|restock|zero stock|out of stock|low stock|sesh)\b/i.test(q)) {
-    const { items: stocks } = await listStocks(db);
+  // 12. Inventory & Stock (valuation, zero-stock, low-stock, orphan rows, specific part lookup)
+  if (
+    concepts.has("stock") ||
+    concepts.has("zero_stock") ||
+    concepts.has("low_stock") ||
+    concepts.has("stock_value") ||
+    concepts.has("orphan_stock")
+  ) {
+    const [{ items: stocks, orphanCount }, items] = await Promise.all([
+      listStocks(db),
+      listItems(db),
+    ]);
     const zeroStock = stocks.filter((s) => s.qty <= 0);
-    const items = await listItems(db);
+    const lowStock = stocks.filter((s) => s.qty > 0 && s.qty <= 3);
 
-    const matchedItem = items.find((it) => {
-      const n = it.itemName.toLowerCase();
-      return n.length >= 3 && (q.includes(n) || n.split(/\s+/).some((w) => w.length >= 4 && q.includes(w)));
-    });
+    if (concepts.has("stock_value")) {
+      const totalUnits = stocks.reduce((acc, s) => acc + Math.max(0, s.qty), 0);
+      const totalCostValue = stocks.reduce(
+        (acc, s) => acc.plus(toDecimal(s.itemCost).times(Math.max(0, s.qty))),
+        new Decimal(0)
+      );
+      const totalSaleValue = stocks.reduce(
+        (acc, s) => acc.plus(toDecimal(s.itemCharge).times(Math.max(0, s.qty))),
+        new Decimal(0)
+      );
+      const potentialMargin = totalSaleValue.minus(totalCostValue);
 
-    if (matchedItem && !/\b(zero|out of|low|all|list|summary)\b/i.test(q)) {
+      return {
+        intent: "stock_valuation",
+        title: "Live Inventory Valuation",
+        message: `${totalUnits} total part units in stock across ${stocks.length} linked catalog items.`,
+        metrics: [
+          { label: "Total Units", value: String(totalUnits) },
+          { label: "Cost Value", value: formatTaka(totalCostValue) },
+          { label: "Sale Value", value: formatTaka(totalSaleValue), tone: "gold" },
+          { label: "Potential Margin", value: formatTaka(potentialMargin), tone: "positive" },
+        ],
+        actions: [
+          { label: "Stock Register", href: "/stock" },
+          { label: "Parts Catalog", href: "/items" },
+        ],
+        followUps: ["Zero-stock parts", "Low stock parts"],
+      };
+    }
+
+    if (concepts.has("orphan_stock")) {
+      return {
+        intent: "orphan_stock",
+        title: `Legacy Unlinked Stock Rows (${orphanCount})`,
+        message:
+          orphanCount === 0
+            ? "There are no legacy unlinked stock rows in your register."
+            : `There are ${orphanCount} legacy unlinked stock rows carried over from the old system. You can view or clean them from Stock Register.`,
+        actions: [{ label: "View Legacy Stock Rows", href: "/stock?orphans=1" }],
+        followUps: ["Stock summary", "Zero-stock parts"],
+      };
+    }
+
+    const matchedItem = matchNamedEntity(
+      trimmed,
+      contentTokens,
+      items,
+      (it) => it.itemName,
+      GENERIC_QUERY_WORDS
+    );
+
+    if (matchedItem && !concepts.has("zero_stock") && !concepts.has("low_stock") && !concepts.has("all") && !concepts.has("list")) {
       return {
         intent: "item_lookup",
         title: `Part · ${matchedItem.itemName}`,
@@ -808,45 +725,43 @@ export async function answerWorkshopQuestion(
           { label: "Buy / Sell Stock", href: "/stock/move" },
           { label: "Open in Stock Register", href: `/stock?search=${encodeURIComponent(matchedItem.itemName)}` },
         ],
-        followUps: ["Zero-stock parts", "Show parts catalog"],
+        followUps: ["Zero-stock parts", "Total stock value"],
       };
     }
 
-    if (/\b(zero|out of|low|empty|sesh|restock)\b/i.test(q)) {
+    if (concepts.has("zero_stock") || concepts.has("low_stock")) {
+      const target = concepts.has("low_stock") && !concepts.has("zero_stock") ? [...zeroStock, ...lowStock] : zeroStock;
       return {
         intent: "zero_stock",
-        title: "Zero-Stock Parts Alert",
+        title: concepts.has("low_stock") && !concepts.has("zero_stock") ? "Low & Zero-Stock Parts" : "Zero-Stock Parts Alert",
         message:
-          zeroStock.length === 0
-            ? `All ${stocks.length} linked catalog items currently have stock available.`
-            : `${zeroStock.length} part${zeroStock.length === 1 ? "" : "s"} currently at zero quantity and need restocking.`,
+          target.length === 0
+            ? `All ${stocks.length} linked catalog items currently have healthy stock levels.`
+            : `${target.length} part${target.length === 1 ? "" : "s"} need attention (${zeroStock.length} at zero, ${lowStock.length} at 1–3 units).`,
         metrics: [
           { label: "Catalog Parts", value: String(items.length) },
-          {
-            label: "Zero-Stock Items",
-            value: String(zeroStock.length),
-            tone: zeroStock.length > 0 ? "danger" : "positive",
-          },
+          { label: "Zero-Stock", value: String(zeroStock.length), tone: zeroStock.length > 0 ? "danger" : "positive" },
+          { label: "Low (1–3 units)", value: String(lowStock.length), tone: lowStock.length > 0 ? "gold" : "positive" },
         ],
-        items: zeroStock.slice(0, 8).map((st) => ({
+        items: target.slice(0, 8).map((st) => ({
           title: st.itemName,
           subtitle: `Cost ${formatTaka(st.itemCost)} · Sale ${formatTaka(st.itemCharge)}`,
           value: `Qty ${st.qty}`,
-          badge: "unpaid",
+          badge: st.qty <= 0 ? "unpaid" : "remaining",
           href: `/stock?search=${encodeURIComponent(st.itemName)}`,
         })),
         actions: [
           { label: "Buy / Sell Stock", href: "/stock/move" },
           { label: "Stock Register", href: "/stock" },
         ],
-        followUps: ["Show parts catalog", "Today's summary"],
+        followUps: ["Total stock value", "Show parts catalog"],
       };
     }
 
     return {
       intent: "stock_summary",
       title: "Parts & Stock Inventory",
-      message: `${items.length} catalog part${items.length === 1 ? "" : "s"} registered (${zeroStock.length} currently out of stock).`,
+      message: `${items.length} catalog part${items.length === 1 ? "" : "s"} registered (${zeroStock.length} out of stock${orphanCount > 0 ? `, ${orphanCount} legacy unlinked` : ""}).`,
       metrics: [
         { label: "Catalog Parts", value: String(items.length) },
         { label: "Tracked Stock Rows", value: String(stocks.length) },
@@ -863,12 +778,49 @@ export async function answerWorkshopQuestion(
         { label: "Stock Register", href: "/stock" },
         { label: "Parts Catalog", href: "/items" },
       ],
-      followUps: ["Zero-stock parts", "How to buy/sell stock"],
+      followUps: ["Zero-stock parts", "Total stock value"],
     };
   }
 
-  // 11. Top Services / Sales by Service / Service Price Lookup
-  if (/\b(top service|by service|service revenue|best service)\b/i.test(q)) {
+  // 13. Archived Staff / Services check
+  if (concepts.has("archived_list")) {
+    const [allStaff, allServices] = await Promise.all([
+      listStaff(db, { includeArchived: true }),
+      listServices(db, { includeArchived: true }),
+    ]);
+    const archStaff = allStaff.filter((s) => s.isArchived);
+    const archSvc = allServices.filter((s) => s.isArchived);
+    return {
+      intent: "archived_list",
+      title: "Archived Staff & Services",
+      message: `Currently ${archStaff.length} archived staff member${archStaff.length === 1 ? "" : "s"} and ${archSvc.length} archived service${archSvc.length === 1 ? "" : "s"}. Historical statements remain 100% preserved.`,
+      metrics: [
+        { label: "Archived Staff", value: String(archStaff.length) },
+        { label: "Archived Services", value: String(archSvc.length) },
+      ],
+      items: [
+        ...archStaff.slice(0, 4).map((s) => ({
+          title: `Staff · ${s.staffName}`,
+          badge: "archived",
+          href: "/staff",
+        })),
+        ...archSvc.slice(0, 4).map((s) => ({
+          title: `Service · ${s.serviceName}`,
+          value: formatTaka(s.serviceCharge),
+          badge: "archived",
+          href: "/services",
+        })),
+      ],
+      actions: [
+        { label: "Staff Directory", href: "/staff" },
+        { label: "Services Catalog", href: "/services" },
+      ],
+      followUps: ["Show staff list", "Show services & prices"],
+    };
+  }
+
+  // 14. Top Services / Sales by Service / Service Rates & Extremes
+  if (concepts.has("top_services")) {
     const range = parsedRange ?? currentMonthToDateRange(today);
     const bySvc = await listSalesByService(db, range);
     const sortedGroups = [...bySvc.groups].sort((a, b) =>
@@ -897,22 +849,78 @@ export async function answerWorkshopQuestion(
     };
   }
 
-  if (/\b(service|services|charge|charges|rate|price|pricing|wash|polish|alignment|dent|paint)\b/i.test(q) && !/\b(part|item|stock)\b/i.test(q)) {
+  if (concepts.has("service") || concepts.has("price_extremes")) {
     const services = await listServices(db, { includeArchived: false });
-    const terms = q
-      .split(" ")
-      .filter((w) => w.length >= 3 && !["service", "services", "charge", "charges", "price", "pricing", "rate", "show", "list", "what", "the", "for", "how", "much", "cost", "koto"].includes(w));
+    if (concepts.has("price_extremes") && services.length > 0) {
+      const sorted = [...services].sort((a, b) =>
+        toDecimal(b.serviceCharge).comparedTo(toDecimal(a.serviceCharge))
+      );
+      const wantCheapest = /\b(cheap|cheapest|lowest|minimum|min)\b/i.test(trimmed);
+      const ordered = wantCheapest ? [...sorted].reverse() : sorted;
+      return {
+        intent: "services_list",
+        title: wantCheapest ? "Lowest-Priced Workshop Services" : "Highest-Priced Workshop Services",
+        message: `Sorted across ${services.length} active workshop services:`,
+        items: ordered.slice(0, 7).map((s) => ({
+          title: s.serviceName,
+          value: formatTaka(s.serviceCharge),
+          href: `/services/${s.serviceId}/edit`,
+        })),
+        actions: [{ label: "All Services", href: "/services" }],
+        followUps: ["Top services this month", "New Sale Memo"],
+      };
+    }
+
+    const searchWords = contentTokens.filter(
+      (w) => w.length >= 3 && !GENERIC_QUERY_WORDS.has(w) && !w.includes("_")
+    );
     const filtered =
-      terms.length > 0
-        ? services.filter((s) => terms.some((t) => s.serviceName.toLowerCase().includes(t)))
+      searchWords.length > 0
+        ? services.filter((s) =>
+            searchWords.some((t) => s.serviceName.toLowerCase().includes(t))
+          )
         : services;
+
+    // If the user asked for the price/rate of a specific part (not a service), check Parts Catalog!
+    if (filtered.length === 0 && searchWords.length > 0 && !/\bservices?\b/i.test(trimmed)) {
+      const catalogItems = await listItems(db);
+      const matchedPart = matchNamedEntity(
+        trimmed,
+        contentTokens,
+        catalogItems,
+        (it) => it.itemName,
+        GENERIC_QUERY_WORDS
+      );
+      if (matchedPart) {
+        return {
+          intent: "item_lookup",
+          title: `Part · ${matchedPart.itemName}`,
+          message: `Live inventory & pricing details for ${matchedPart.itemName}:`,
+          metrics: [
+            {
+              label: "In Stock",
+              value: `${matchedPart.stockQty} unit${matchedPart.stockQty === 1 ? "" : "s"}`,
+              tone: matchedPart.stockQty <= 0 ? "danger" : "positive",
+            },
+            { label: "Unit Cost", value: formatTaka(matchedPart.itemCost) },
+            { label: "Unit Sale", value: formatTaka(matchedPart.itemCharge), tone: "gold" },
+          ],
+          actions: [
+            { label: "Buy / Sell Stock", href: "/stock/move" },
+            { label: "Open in Stock Register", href: `/stock?search=${encodeURIComponent(matchedPart.itemName)}` },
+          ],
+          followUps: ["Zero-stock parts", "Total stock value"],
+        };
+      }
+    }
+
     const shown = filtered.length > 0 ? filtered : services;
 
     return {
       intent: "services_list",
-      title: filtered.length > 0 && terms.length > 0 ? "Matching Workshop Services" : "Workshop Services & Rates",
+      title: filtered.length > 0 && searchWords.length > 0 ? "Matching Workshop Services" : "Workshop Services & Rates",
       message:
-        filtered.length > 0 && terms.length > 0
+        filtered.length > 0 && searchWords.length > 0
           ? `Found ${filtered.length} active service${filtered.length === 1 ? "" : "s"} matching your search:`
           : `${services.length} active workshop services configured with automatic counter pricing:`,
       items: shown.slice(0, 8).map((s) => ({
@@ -924,12 +932,74 @@ export async function answerWorkshopQuestion(
         { label: "All Services", href: "/services" },
         { label: "New Sale Memo", href: "/sales/new" },
       ],
-      followUps: ["Top services this month", "How to create a sale memo"],
+      followUps: ["Top services this month", "Most expensive services"],
     };
   }
 
-  // 12. Expenses (today / range / khoroch)
-  if (/\b(expense|expenses|cost|costs|khoroch|spend|spending|overhead)\b/i.test(q)) {
+  // 15. Expenses (today, range, biggest expenses, keyword search like "electricity" / "rent")
+  if (concepts.has("expense") || concepts.has("top_expenses")) {
+    if (concepts.has("top_expenses")) {
+      const range = parsedRange ?? currentMonthToDateRange(today);
+      const exp = await listExpensesRange(db, {
+        startDate: range.startDate,
+        endDate: range.endDate,
+        allRows: true,
+      });
+      const biggest = [...exp.items].sort((a, b) =>
+        toDecimal(b.costAmount).comparedTo(toDecimal(a.costAmount))
+      );
+      return {
+        intent: "top_expenses",
+        title: `Largest Expenses (${formatDateDisplay(range.startDate)} — ${formatDateDisplay(range.endDate)})`,
+        message: `Top expense entries out of ${exp.totalCount} total (${formatTaka(exp.totalAmount)} combined):`,
+        metrics: [
+          { label: "Total Entries", value: String(exp.totalCount) },
+          { label: "Total Expenses", value: formatTaka(exp.totalAmount), tone: "danger" },
+        ],
+        items: biggest.slice(0, 6).map((e) => ({
+          title: e.costName,
+          subtitle: formatDateDisplay(e.costDate),
+          value: formatTaka(e.costAmount),
+          href: `/expenses/${e.costId}/edit`,
+        })),
+        actions: [
+          {
+            label: "Open Expense Report",
+            href: `/expenses?tab=range&start=${range.startDate}&end=${range.endDate}`,
+          },
+        ],
+        followUps: ["Today's expenses", "This month profit"],
+      };
+    }
+
+    // Expense keyword search (e.g. "electricity expense", "rent khoroch", "tea cost")
+    const expKeywords = contentTokens.filter(
+      (w) => w.length >= 3 && !GENERIC_QUERY_WORDS.has(w) && !w.includes("_")
+    );
+    if (expKeywords.length > 0 && !parsedRange) {
+      const term = expKeywords.join(" ");
+      const found = await listExpensesAll(db, { search: term, page: 1 });
+      if (found.totalCount > 0) {
+        return {
+          intent: "expenses_search",
+          title: `Expenses Matching "${term}"`,
+          message: `Found ${found.totalCount} expense entr${found.totalCount === 1 ? "y" : "ies"} totaling ${formatTaka(found.totalAmount)}.`,
+          metrics: [
+            { label: "Matching Entries", value: String(found.totalCount) },
+            { label: "Total Spent", value: formatTaka(found.totalAmount), tone: "danger" },
+          ],
+          items: found.items.slice(0, 6).map((e) => ({
+            title: e.costName,
+            subtitle: formatDateDisplay(e.costDate),
+            value: formatTaka(e.costAmount),
+            href: `/expenses/${e.costId}/edit`,
+          })),
+          actions: [{ label: "View All Matching Expenses", href: `/expenses?tab=all&search=${encodeURIComponent(term)}` }],
+          followUps: ["Today's expenses", "Biggest expenses this month"],
+        };
+      }
+    }
+
     if (!parsedRange || parsedRange.isToday) {
       const exp = await listExpensesToday(db, today, 1);
       return {
@@ -953,7 +1023,7 @@ export async function answerWorkshopQuestion(
           { label: "Today's Expenses", href: "/expenses?tab=today" },
           { label: "Add Expense", href: "/expenses/new" },
         ],
-        followUps: ["This month expenses", "Today's summary", "This month profit"],
+        followUps: ["This month expenses", "Biggest expenses this month", "Today's summary"],
       };
     }
 
@@ -982,13 +1052,99 @@ export async function answerWorkshopQuestion(
           href: `/expenses?tab=range&start=${parsedRange.startDate}&end=${parsedRange.endDate}`,
         },
       ],
-      followUps: ["This month profit", "Today's expenses"],
+      followUps: ["Biggest expenses this month", "This month profit"],
     };
   }
 
-  // 13. Sales & Recent Memos (today / range / bikri)
-  if (/\b(sale|sales|bikri|memo|memos|recent memo|recent sale)\b/i.test(q) && !/\b(profit|lav|net|reconcil)\b/i.test(q)) {
-    if (/\brecent\b/i.test(q) && !parsedRange) {
+  // 16. Average Memo Value / Sales & Recent Memos
+  if (concepts.has("avg_memo")) {
+    const range = parsedRange ?? currentMonthToDateRange(today);
+    const row = await db.get<{ memos: number; lines: number; total: number | string }>(
+      `SELECT COUNT(DISTINCT memo_id) AS memos, COUNT(*) AS lines, COALESCE(SUM(sale_total), 0) AS total
+       FROM main_sale
+       WHERE sale_date >= ? AND sale_date <= ?`,
+      range.startDate,
+      range.endDate
+    );
+    const memos = Number(row?.memos ?? 0);
+    const lines = Number(row?.lines ?? 0);
+    const total = toDecimal(row?.total ?? 0);
+    const avg = memos > 0 ? total.dividedBy(memos) : new Decimal(0);
+
+    return {
+      intent: "avg_memo",
+      title: `Average Memo Value (${formatDateDisplay(range.startDate)} — ${formatDateDisplay(range.endDate)})`,
+      message: `${memos} counter memo${memos === 1 ? "" : "s"} (${lines} service lines) averaging ${formatTaka(avg)} per memo.`,
+      metrics: [
+        { label: "Average / Memo", value: formatTaka(avg), tone: "gold" },
+        { label: "Total Memos", value: String(memos) },
+        { label: "Service Lines", value: String(lines) },
+        { label: "Total Collected", value: formatTaka(total) },
+      ],
+      actions: [
+        { label: "Sales Ledger", href: `/sales?tab=range&start=${range.startDate}&end=${range.endDate}` },
+      ],
+      followUps: ["Top services this month", "This month profit"],
+    };
+  }
+
+  if ((concepts.has("sales") || concepts.has("memo")) && !concepts.has("profit") && !concepts.has("summary")) {
+    // Check if the user asked for sales of a specific vehicle model (e.g. "X Corolla sales", "Axio memos")
+    const vehicleTokens = contentTokens.filter(
+      (w) => w.length >= 3 && !GENERIC_QUERY_WORDS.has(w) && !w.includes("_")
+    );
+    if (!parsedRange && !concepts.has("recent") && !concepts.has("today") && vehicleTokens.length > 0) {
+      const carQuery = vehicleTokens.join(" ");
+      const [agg, rows] = await Promise.all([
+        db.get<{ cnt: number; total: number | string }>(
+          `SELECT COUNT(*) AS cnt, COALESCE(SUM(sale_total), 0) AS total
+           FROM main_sale
+           WHERE LOWER(COALESCE(car_name, '')) LIKE '%' || LOWER(?) || '%'`,
+          carQuery
+        ),
+        db.all<{
+          memo_id: number;
+          sale_date: string;
+          car_name: string | null;
+          car_reg: string | null;
+          service_name: string | null;
+          sale_total: string;
+          payment_status: string;
+        }>(
+          `SELECT s.memo_id, s.sale_date, s.car_name, s.car_reg, sv.service_name,
+                  CAST(s.sale_total AS TEXT) AS sale_total, s.payment_status
+           FROM main_sale s
+           LEFT JOIN main_service sv ON sv.service_id = s.service_id
+           WHERE LOWER(COALESCE(s.car_name, '')) LIKE '%' || LOWER(?) || '%'
+           ORDER BY s.sale_date DESC, s.sale_id DESC
+           LIMIT 6`,
+          carQuery
+        ),
+      ]);
+      const count = Number(agg?.cnt ?? 0);
+      if (count > 0) {
+        return {
+          intent: "vehicle_sales",
+          title: `Sales Matching "${carQuery}"`,
+          message: `Found ${count} sale line${count === 1 ? "" : "s"} matching "${carQuery}".`,
+          metrics: [
+            { label: "Matching Lines", value: String(count) },
+            { label: "Total Collected", value: formatTaka(agg?.total ?? 0), tone: "gold" },
+          ],
+          items: rows.map((s) => ({
+            title: `Memo #${s.memo_id} · ${s.car_name || "Vehicle"} (${s.service_name || "Service"})`,
+            subtitle: `${formatDateDisplay(s.sale_date)}${s.car_reg ? ` · ${s.car_reg}` : ""}`,
+            value: formatTaka(s.sale_total),
+            badge: s.payment_status,
+            href: `/sales?tab=range&start=${s.sale_date}&end=${s.sale_date}`,
+          })),
+          actions: [{ label: "Open Sales Ledger", href: "/sales?tab=all" }],
+          followUps: ["Recent memos", "Today's sales", "Pending dues"],
+        };
+      }
+    }
+
+    if (concepts.has("recent") && !parsedRange) {
       const dash = await getDashboardData(db, today);
       return {
         intent: "recent_memos",
@@ -1005,7 +1161,7 @@ export async function answerWorkshopQuestion(
           { label: "Sales Ledger", href: "/sales?tab=today" },
           { label: "New Sale Memo", href: "/sales/new" },
         ],
-        followUps: ["Today's summary", "Pending dues", "Top services this month"],
+        followUps: ["Today's summary", "Pending dues", "Average memo value"],
       };
     }
 
@@ -1061,8 +1217,8 @@ export async function answerWorkshopQuestion(
     };
   }
 
-  // 14. Job Cards List
-  if (/\b(job ?card|job ?cards|workshop order|orders)\b/i.test(q)) {
+  // 17. Job Cards List
+  if (concepts.has("jobcard")) {
     const cards = await listJobcards(db);
     return {
       intent: "jobcards_list",
@@ -1085,9 +1241,42 @@ export async function answerWorkshopQuestion(
     };
   }
 
-  // 15. Staff Directory
-  if (/\b(staff|employee|employees|mechanic|mechanics|technician|technicians|worker|workers|team|lok)\b/i.test(q)) {
+  // 18. Staff Directory
+  if (concepts.has("staff")) {
     const staff = await listStaff(db, { includeArchived: false });
+    const matched = matchNamedEntity(trimmed, contentTokens, staff, (s) => s.staffName, GENERIC_QUERY_WORDS);
+    if (matched) {
+      const period = defaultSalaryPeriod(today);
+      const summary = await getSalaryPeriodSummary(db, {
+        staffId: matched.staffId,
+        startDate: period.startDate,
+        endDate: period.endDate,
+      });
+      return {
+        intent: "staff_profile",
+        title: `Staff · ${matched.staffName}`,
+        message: `Mobile: ${matched.mobile || "Not saved"}${matched.nid ? ` · NID: ${matched.nid}` : ""}`,
+        metrics: [
+          { label: "Monthly Salary", value: formatTaka(matched.monthlySalary) },
+          ...(summary
+            ? [
+                { label: "Paid This Cycle", value: formatTaka(summary.received), tone: "gold" as const },
+                {
+                  label: "Remaining",
+                  value: formatTaka(summary.remaining),
+                  tone: summary.paidStatus ? ("positive" as const) : ("danger" as const),
+                },
+              ]
+            : []),
+        ],
+        actions: [
+          { label: "Salary Report", href: `/salary/staff/${matched.staffId}` },
+          { label: "Edit Profile", href: `/staff/${matched.staffId}/edit` },
+        ],
+        followUps: ["Salary status", "Show staff list"],
+      };
+    }
+
     return {
       intent: "staff_list",
       title: `Active Workshop Staff (${staff.length})`,
@@ -1102,12 +1291,19 @@ export async function answerWorkshopQuestion(
         { label: "Staff Directory", href: "/staff" },
         { label: "Salary Overview", href: "/salary/staff" },
       ],
-      followUps: ["Salary status", "How payroll works"],
+      followUps: ["Salary status", "Archived staff & services"],
     };
   }
 
-  // 16. Cars Directory
-  if (/\b(car|cars|vehicle|vehicles|gari)\b/i.test(q) && /\b(list|all|show|directory|saved|count|how many)\b/i.test(q)) {
+  // 19. Cars Directory
+  if (
+    concepts.has("car") &&
+    (concepts.has("list") ||
+      concepts.has("all") ||
+      concepts.has("total") ||
+      /\b(count|saved|models?|directory|cars|vehicles)\b/i.test(trimmed)) &&
+    contentTokens.filter((w) => w.length >= 3 && !GENERIC_QUERY_WORDS.has(w) && !w.includes("_")).length === 0
+  ) {
     const cars = await listCars(db);
     return {
       intent: "cars_list",
@@ -1119,15 +1315,17 @@ export async function answerWorkshopQuestion(
         href: `/cars/${c.carId}/edit`,
       })),
       actions: [{ label: "Cars Directory", href: "/cars" }],
-      followUps: ["Recent memos", "Today's summary"],
+      followUps: ["Recent memos", "Vehicle color presets"],
     };
   }
 
-  // 17. Profit / Monthly Statement / Today's Full Summary
+  // 20. Profit / Monthly Statement / Today's Summary / Date-Range Reconciliation
   if (
-    /\b(profit|lav|net|income|ay|hisab|summary|overview|dashboard|report|statement|reconcil|status|today|ajker|yesterday|month)\b/i.test(
-      q
-    ) ||
+    concepts.has("profit") ||
+    concepts.has("summary") ||
+    concepts.has("statement") ||
+    concepts.has("report") ||
+    concepts.has("ledger") ||
     parsedRange
   ) {
     if (!parsedRange || parsedRange.isToday) {
@@ -1158,7 +1356,7 @@ export async function answerWorkshopQuestion(
           { label: "Monthly Statement", href: "/reports/monthly" },
           { label: "New Sale Memo", href: "/sales/new" },
         ],
-        followUps: ["This month profit", "Pending dues", "Zero-stock parts", "Salary status"],
+        followUps: ["This month profit", "Compare this month vs last month", "Pending dues", "Salary status"],
       };
     }
 
@@ -1188,12 +1386,80 @@ export async function answerWorkshopQuestion(
           href: `/reports/monthly?start=${parsedRange.startDate}&end=${parsedRange.endDate}`,
         },
       ],
-      followUps: ["Today's summary", "12-month profit trend", "Top services this month"],
+      followUps: ["Compare this month vs last month", "12-month profit trend", "Top services this month"],
     };
   }
 
-  // 18. Smart Universal Database Search Fallback (cars, registrations, staff, services, parts, job cards)
-  const search = await globalSearch(db, trimmed);
+  // 21. Smart Universal Database Search Fallback (cars, memos, job cards, staff, services, parts)
+  let searchTerm = trimmed;
+  let search = await globalSearch(db, searchTerm);
+  let totalHits =
+    search.memos.length +
+    search.jobcards.length +
+    search.staff.length +
+    search.services.length +
+    search.items.length;
+
+  if (totalHits === 0) {
+    const cleanTokens = contentTokens.filter(
+      (w) => w.length >= 3 && !GENERIC_QUERY_WORDS.has(w) && !w.includes("_")
+    );
+    if (cleanTokens.length > 0) {
+      const candidateTerms = [
+        cleanTokens.join(" "),
+        ...cleanTokens.filter((t) => t.length >= 4),
+      ];
+      for (const cand of candidateTerms) {
+        if (cand === searchTerm) continue;
+        const retry = await globalSearch(db, cand);
+        const hits =
+          retry.memos.length +
+          retry.jobcards.length +
+          retry.staff.length +
+          retry.services.length +
+          retry.items.length;
+        if (hits > 0) {
+          search = retry;
+          searchTerm = cand;
+          totalHits = hits;
+          break;
+        }
+      }
+    }
+  }
+
+  // If universal search pinpointed a single catalog part (e.g. "how many Brake Pad left"), return rich part telemetry
+  if (
+    search.items.length === 1 &&
+    search.memos.length === 0 &&
+    search.jobcards.length === 0 &&
+    search.staff.length === 0 &&
+    search.services.length === 0
+  ) {
+    const it = await getItemById(db, search.items[0]!.itemId);
+    if (it) {
+      return {
+        intent: "item_lookup",
+        title: `Part · ${it.itemName}`,
+        message: `Live inventory & pricing details for ${it.itemName}:`,
+        metrics: [
+          {
+            label: "In Stock",
+            value: `${it.stockQty} unit${it.stockQty === 1 ? "" : "s"}`,
+            tone: it.stockQty <= 0 ? "danger" : "positive",
+          },
+          { label: "Unit Cost", value: formatTaka(it.itemCost) },
+          { label: "Unit Sale", value: formatTaka(it.itemCharge), tone: "gold" },
+        ],
+        actions: [
+          { label: "Buy / Sell Stock", href: "/stock/move" },
+          { label: "Open in Stock Register", href: `/stock?search=${encodeURIComponent(it.itemName)}` },
+        ],
+        followUps: ["Zero-stock parts", "Total stock value"],
+      };
+    }
+  }
+
   const foundItems: AssistantListItem[] = [];
 
   for (const m of search.memos.slice(0, 3)) {
@@ -1238,18 +1504,37 @@ export async function answerWorkshopQuestion(
   if (foundItems.length > 0) {
     return {
       intent: "universal_search",
-      title: `Matches for "${trimmed}"`,
+      title: `Matches for "${searchTerm}"`,
       message: `Found ${foundItems.length} matching workshop record${foundItems.length === 1 ? "" : "s"} across memos, job cards, staff, services, and parts:`,
       items: foundItems,
       followUps: ["Today's summary", "Pending dues", "Zero-stock parts"],
     };
   }
 
-  // 19. Helpful Guided Fallback
+  // 22. If user asked a general "how to" that didn't hit a specific KB threshold, show overview guide
+  if (hasHowToSignal) {
+    return {
+      intent: "guide_help",
+      title: "Workshop Guide & Quick Actions",
+      message: `Here are the core workflows in ${SHOP_INFO.name} — tap any chip below for exact step-by-step instructions:`,
+      actions: [
+        { label: "New Sale Memo", href: "/sales/new" },
+        { label: "Reports Hub", href: "/reports" },
+      ],
+      followUps: [
+        "How to create a sale memo",
+        "How to collect dues",
+        "How to print A4",
+        "Keyboard shortcuts",
+      ],
+    };
+  }
+
+  // 23. Helpful Guided Fallback
   return {
     intent: "fallback",
     title: "Let's Narrow That Down",
-    message: `I didn't find a direct record for "${trimmed}". Try asking in plain English or Banglish — for example: "Today's summary", "Last month profit", "Memo 1431", "Pending dues", "Salary status", or "How to print a Job Card".`,
+    message: `I didn't find a direct record for "${trimmed}". Try asking in English or Banglish — e.g. "Today's summary", "baki koto", "Compare this month vs last month", "Memo 1431", "Total stock value", or "Keyboard shortcuts".`,
     actions: [
       { label: "Dashboard", href: "/" },
       { label: "Reports Hub", href: "/reports" },
