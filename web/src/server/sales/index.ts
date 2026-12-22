@@ -311,17 +311,7 @@ export async function listSalesToday(
   page = 1
 ): Promise<PaginatedSalesResult> {
   const safePage = Math.max(1, Math.floor(page));
-  const summary = (await db.get<{ c: number; total: number | string }>(
-    "SELECT COUNT(*) AS c, COALESCE(SUM(sale_total), 0) AS total FROM main_sale WHERE sale_date = ?",
-    today
-  )) ?? { c: 0, total: 0 };
-
-  const totalPages = Math.max(1, Math.ceil(summary.c / PAGE_SIZE));
-  const clampedPage = Math.min(safePage, totalPages);
-  const offset = (clampedPage - 1) * PAGE_SIZE;
-
-  const rows = await db.all<RawSaleRow>(
-    `SELECT
+  const rowSql = `SELECT
        s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
        s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
        CAST(s.sale_total AS TEXT) AS sale_total,
@@ -332,11 +322,38 @@ export async function listSalesToday(
      LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
      WHERE s.sale_date = ?
      ORDER BY s.memo_id DESC, s.sale_id ASC
-     LIMIT ? OFFSET ?`,
-    today,
-    PAGE_SIZE,
-    offset
-  );
+     LIMIT ? OFFSET ?`;
+
+  // Fast 1-RTT path for page 1 (covers 95% of Sales Ledger loads)
+  if (safePage === 1) {
+    const [summaryRows, rawRows] = await db.batchRead([
+      {
+        sql: "SELECT COUNT(*) AS c, COALESCE(SUM(sale_total), 0) AS total FROM main_sale WHERE sale_date = ?",
+        args: [today],
+      },
+      { sql: rowSql, args: [today, PAGE_SIZE, 0] },
+    ]);
+    const summary = (summaryRows?.[0] as { c: number; total: number | string } | undefined) ?? { c: 0, total: 0 };
+    const totalPages = Math.max(1, Math.ceil(summary.c / PAGE_SIZE));
+    return {
+      items: await hydrateSaleRows(db, (rawRows ?? []) as unknown as RawSaleRow[]),
+      page: 1,
+      totalPages,
+      totalCount: summary.c,
+      totalAmount: toMoneyString(summary.total),
+    };
+  }
+
+  const summary = (await db.get<{ c: number; total: number | string }>(
+    "SELECT COUNT(*) AS c, COALESCE(SUM(sale_total), 0) AS total FROM main_sale WHERE sale_date = ?",
+    today
+  )) ?? { c: 0, total: 0 };
+
+  const totalPages = Math.max(1, Math.ceil(summary.c / PAGE_SIZE));
+  const clampedPage = Math.min(safePage, totalPages);
+  const offset = (clampedPage - 1) * PAGE_SIZE;
+
+  const rows = await db.all<RawSaleRow>(rowSql, today, PAGE_SIZE, offset);
 
   return {
     items: await hydrateSaleRows(db, rows),

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabaseAt, openTursoDatabase } from "@/lib/db";
 import { setStaffArchived } from "@/server/catalog";
 import { collectDuePayment } from "@/server/dues";
+import { getDashboardData, getMonthlyStatement, getMonthToMonthStatement } from "@/server/reports";
 import { createSaleMemo, deleteSale, getNextMemoId } from "@/server/sales";
 import { startStandIn, type StandIn } from "./turso-stand-in";
 
@@ -125,6 +126,27 @@ describe.runIf(process.env.TEST_CLOUD)("the shop's data online", () => {
     expect(saved.map((memo) => memo.memoId).sort()).toEqual([next, next + 1, next + 2]);
     await expect(createSaleMemo(db, { saleDate: TODAY, rows: [line, { ...line, staffId: null as never }] })).rejects.toThrow(); // undone as a whole
     expect(await getNextMemoId(db)).toBe(next + 3);
+    await db.close();
+  });
+
+  it("loads Dashboard in 1 Turso round trip, Monthly Statement in 1-2, and Month-to-Month in 2", async () => {
+    fs.copyFileSync("../golden/anon/db.anon.sqlite3", path.join(dir, "turso.sqlite3"));
+    const db = await openTursoDatabase(turso.url);
+
+    const t0 = turso.trips();
+    const dash = await getDashboardData(db, TODAY);
+    expect(turso.trips() - t0).toBe(1);
+    expect(dash.twelveMonthSeries).toHaveLength(12);
+
+    const t1 = turso.trips();
+    await getMonthlyStatement(db, { startDate: "2026-12-01", endDate: TODAY, today: TODAY });
+    expect(turso.trips() - t1).toBe(1);
+
+    const t2 = turso.trips();
+    const m2m = await getMonthToMonthStatement(db, TODAY);
+    expect(turso.trips() - t2).toBe(2);
+    expect(m2m.rows).toHaveLength(12);
+
     await db.close();
   });
 });

@@ -28,6 +28,30 @@ export async function getReportRangePref(
   return fallback;
 }
 
+export async function getReportRangePrefs(
+  db: Db,
+  prefKeys: string[]
+): Promise<Map<string, DateRange>> {
+  const result = new Map<string, DateRange>();
+  if (prefKeys.length === 0) return result;
+  const placeholders = prefKeys.map(() => "?").join(", ");
+  const rows = await db.all<{ pref_key: string; start_date: string; end_date: string }>(
+    `SELECT pref_key, start_date, end_date FROM app_report_prefs
+     WHERE pref_key IN (${placeholders}) AND updated_at > datetime('now', '-14 days')`,
+    ...prefKeys
+  );
+  for (const row of rows) {
+    if (
+      isValidIsoDate(row.start_date) &&
+      isValidIsoDate(row.end_date) &&
+      row.start_date <= row.end_date
+    ) {
+      result.set(row.pref_key, { startDate: row.start_date, endDate: row.end_date });
+    }
+  }
+  return result;
+}
+
 export async function saveReportRangePref(
   db: Db,
   prefKey: string,

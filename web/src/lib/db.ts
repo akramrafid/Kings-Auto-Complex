@@ -21,6 +21,8 @@ export interface DbExecutor {
   run(sql: string, ...args: SqlValue[]): Promise<RunResult>;
   /** Many writes in one round trip. Online, one by one can outlast the 5 seconds Turso gives a transaction. */
   batch(statements: Statement[]): Promise<RunResult[]>;
+  /** Many independent SELECT queries in a single network round trip (1 HTTP call on Turso). */
+  batchRead(statements: Statement[]): Promise<Array<Array<Record<string, unknown>>>>;
   exec(sql: string): Promise<void>;
 }
 
@@ -36,7 +38,15 @@ const globalForDb = globalThis as unknown as {
   __kacInitPromise?: Promise<Db>;
 };
 
-const APP_SCHEMA_VERSION = "v2-app-sale-staff";
+const APP_SCHEMA_VERSION = "v3-perf-indexes";
+
+const PERF_INDEXES_SQL = `
+  CREATE INDEX IF NOT EXISTS idx_kac_sale_date ON main_sale(sale_date, payment_status, sale_total);
+  CREATE INDEX IF NOT EXISTS idx_kac_sale_memo ON main_sale(memo_id DESC);
+  CREATE INDEX IF NOT EXISTS idx_kac_cost_date ON main_cost(cost_date, cost_amount);
+  CREATE INDEX IF NOT EXISTS idx_kac_salary_date ON main_salary(salary_date, total);
+  CREATE INDEX IF NOT EXISTS idx_kac_dues_rec_date ON main_dues(due_received_date, due_received);
+`;
 
 const APP_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS app_user (
@@ -122,7 +132,10 @@ function toRunResult(res: ResultSet): RunResult {
   return { changes: res.rowsAffected, lastInsertRowid: Number(res.lastInsertRowid ?? 0) };
 }
 
-function makeLibSqlExecutor(runner: Pick<Client | Transaction, "execute" | "batch" | "executeMultiple">): DbExecutor {
+function makeLibSqlExecutor(
+  runner: Pick<Client | Transaction, "execute" | "batch" | "executeMultiple">,
+  isClient = false
+): DbExecutor {
   return {
     async get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> {
       const res = await runner.execute({ sql, args: args as InValue[] });
@@ -138,6 +151,13 @@ function makeLibSqlExecutor(runner: Pick<Client | Transaction, "execute" | "batc
     },
     async batch(statements: Statement[]): Promise<RunResult[]> {
       return (await runner.batch(statements as InStatement[])).map(toRunResult);
+    },
+    async batchRead(statements: Statement[]): Promise<Array<Array<Record<string, unknown>>>> {
+      if (statements.length === 0) return [];
+      const sets = isClient
+        ? await (runner as Client).batch(statements as InStatement[], "read")
+        : await runner.batch(statements as InStatement[]);
+      return sets.map((res) => res.rows.map((r) => toPlainRow<Record<string, unknown>>(res.columns, r)));
     },
     async exec(sql: string): Promise<void> {
       await runner.executeMultiple(sql);
@@ -155,7 +175,7 @@ class LibSqlDb implements Db {
       url,
       authToken: authToken || undefined,
     });
-    this.execOps = makeLibSqlExecutor(this.client);
+    this.execOps = makeLibSqlExecutor(this.client, true);
   }
 
   get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> {
@@ -172,6 +192,10 @@ class LibSqlDb implements Db {
 
   batch(statements: Statement[]): Promise<RunResult[]> {
     return this.execOps.batch(statements);
+  }
+
+  batchRead(statements: Statement[]): Promise<Array<Array<Record<string, unknown>>>> {
+    return this.execOps.batchRead(statements);
   }
 
   exec(sql: string): Promise<void> {
@@ -235,6 +259,11 @@ class LocalSqliteDb implements Db {
             lastInsertRowid: Number(info.lastInsertRowid),
           };
         }),
+      batchRead: async (statements: Statement[]): Promise<Array<Array<Record<string, unknown>>>> =>
+        statements.map(
+          ({ sql, args }) =>
+            this.raw.prepare(sql).all(...(args as SQLInputValue[])) as Array<Record<string, unknown>>
+        ),
       exec: async (sql: string): Promise<void> => {
         this.raw.exec(sql);
       },
@@ -267,6 +296,12 @@ class LocalSqliteDb implements Db {
 
   batch(statements: Statement[]): Promise<RunResult[]> {
     return this.transaction((tx) => tx.batch(statements));
+  }
+
+  async batchRead(statements: Statement[]): Promise<Array<Array<Record<string, unknown>>>> {
+    if (statements.length === 0) return [];
+    await this.waitForIdle();
+    return this.rawExec.batchRead(statements);
   }
 
   async exec(sql: string): Promise<void> {
@@ -345,6 +380,11 @@ export async function ensureAppSchema(db: Db): Promise<void> {
     `);
   }
   await db.exec(APP_SCHEMA_SQL);
+  try {
+    await db.exec(PERF_INDEXES_SQL);
+  } catch {
+    // Skip if opened against a bare database without legacy main_* tables
+  }
 }
 
 /**

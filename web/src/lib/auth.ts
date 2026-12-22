@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb, runTransaction, type Db } from "@/lib/db";
@@ -232,12 +233,16 @@ export async function changeUserPassword(
   return { ok: true };
 }
 
-export async function getSession(): Promise<SessionUser | null> {
+const getSessionCached = cache(async (): Promise<SessionUser | null> => {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
   const db = await getDb();
   return validateSessionToken(db, token);
+});
+
+export async function getSession(): Promise<SessionUser | null> {
+  return getSessionCached();
 }
 
 /**
