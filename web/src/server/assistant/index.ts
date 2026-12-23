@@ -131,20 +131,36 @@ async function handleMemoLookup(db: Db, memoId: number): Promise<AssistantReply>
 
   const saleIds = rows.map((r) => r.sale_id);
   const staffMap = new Map<number, string[]>();
+  const svcMap = new Map<number, string[]>();
   if (saleIds.length > 0) {
     const placeholders = saleIds.map(() => "?").join(", ");
-    const extraLinks = await db.all<{ sale_id: number; stuff_name: string }>(
-      `SELECT ass.sale_id, COALESCE(st.stuff_name, '—') AS stuff_name
-       FROM app_sale_staff ass
-       LEFT JOIN main_stuff st ON st.stuff_id = ass.stuff_id
-       WHERE ass.sale_id IN (${placeholders})
-       ORDER BY ass.sort_order ASC, ass.stuff_id ASC`,
-      ...saleIds
-    );
-    for (const l of extraLinks) {
+    const [extraStaffRaw, extraSvcRaw] = await db.batchRead([
+      {
+        sql: `SELECT ass.sale_id, COALESCE(st.stuff_name, '—') AS stuff_name
+              FROM app_sale_staff ass
+              LEFT JOIN main_stuff st ON st.stuff_id = ass.stuff_id
+              WHERE ass.sale_id IN (${placeholders})
+              ORDER BY ass.sort_order ASC, ass.stuff_id ASC`,
+        args: saleIds,
+      },
+      {
+        sql: `SELECT asv.sale_id, COALESCE(sv.service_name, '—') AS service_name
+              FROM app_sale_service asv
+              LEFT JOIN main_service sv ON sv.service_id = asv.service_id
+              WHERE asv.sale_id IN (${placeholders})
+              ORDER BY asv.sort_order ASC, asv.service_id ASC`,
+        args: saleIds,
+      },
+    ]);
+    for (const l of (extraStaffRaw ?? []) as Array<{ sale_id: number; stuff_name: string }>) {
       const list = staffMap.get(l.sale_id) ?? [];
       list.push(l.stuff_name);
       staffMap.set(l.sale_id, list);
+    }
+    for (const l of (extraSvcRaw ?? []) as Array<{ sale_id: number; service_name: string }>) {
+      const list = svcMap.get(l.sale_id) ?? [];
+      list.push(l.service_name.trim() || "—");
+      svcMap.set(l.sale_id, list);
     }
   }
 
@@ -163,8 +179,10 @@ async function handleMemoLookup(db: Db, memoId: number): Promise<AssistantReply>
     items: rows.slice(0, 8).map((r) => {
       const names = staffMap.get(r.sale_id);
       const staffLabel = names && names.length > 0 ? names.join(", ") : r.stuff_name;
+      const svcs = svcMap.get(r.sale_id);
+      const svcLabel = svcs && svcs.length > 0 ? svcs.join(", ") : r.service_name || "Service";
       return {
-        title: r.service_name || "Service",
+        title: svcLabel,
         subtitle: staffLabel ? `Staff: ${staffLabel}` : undefined,
         value: formatTaka(r.sale_total),
         badge: r.payment_status,
@@ -1193,6 +1211,7 @@ export async function answerWorkshopQuestion(
           carQuery
         ),
         db.all<{
+          sale_id: number;
           memo_id: number;
           sale_date: string;
           car_name: string | null;
@@ -1201,7 +1220,7 @@ export async function answerWorkshopQuestion(
           sale_total: string;
           payment_status: string;
         }>(
-          `SELECT s.memo_id, s.sale_date, s.car_name, s.car_reg, sv.service_name,
+          `SELECT s.sale_id, s.memo_id, s.sale_date, s.car_name, s.car_reg, sv.service_name,
                   CAST(s.sale_total AS TEXT) AS sale_total, s.payment_status
            FROM main_sale s
            LEFT JOIN main_service sv ON sv.service_id = s.service_id
@@ -1213,6 +1232,26 @@ export async function answerWorkshopQuestion(
       ]);
       const count = Number(agg?.cnt ?? 0);
       if (count > 0) {
+        const svcBySale = new Map<number, string[]>();
+        if (rows.length > 0) {
+          const saleIds = rows.map((r) => r.sale_id);
+          const ph = saleIds.map(() => "?").join(", ");
+          const extraSvcs = await db.all<{ sale_id: number; service_name: string | null }>(
+            `SELECT asv.sale_id, sv.service_name
+             FROM app_sale_service asv
+             LEFT JOIN main_service sv ON sv.service_id = asv.service_id
+             WHERE asv.sale_id IN (${ph})
+             ORDER BY asv.sale_id ASC, asv.sort_order ASC, asv.service_id ASC`,
+            ...saleIds
+          );
+          for (const es of extraSvcs) {
+            const name = es.service_name?.trim();
+            if (!name) continue;
+            const list = svcBySale.get(es.sale_id) ?? [];
+            if (!list.includes(name)) list.push(name);
+            svcBySale.set(es.sale_id, list);
+          }
+        }
         return {
           intent: "vehicle_sales",
           title: `Sales Matching "${carQuery}"`,
@@ -1221,13 +1260,18 @@ export async function answerWorkshopQuestion(
             { label: "Matching Lines", value: String(count) },
             { label: "Total Collected", value: formatTaka(agg?.total ?? 0), tone: "gold" },
           ],
-          items: rows.map((s) => ({
-            title: `Memo #${s.memo_id} · ${s.car_name || "Vehicle"} (${s.service_name || "Service"})`,
-            subtitle: `${formatDateDisplay(s.sale_date)}${s.car_reg ? ` · ${s.car_reg}` : ""}`,
-            value: formatTaka(s.sale_total),
-            badge: s.payment_status,
-            href: `/sales?tab=range&start=${s.sale_date}&end=${s.sale_date}`,
-          })),
+          items: rows.map((s) => {
+            const extraNames = svcBySale.get(s.sale_id);
+            const svcLabel =
+              extraNames && extraNames.length > 0 ? extraNames.join(", ") : s.service_name || "Service";
+            return {
+              title: `Memo #${s.memo_id} · ${s.car_name || "Vehicle"} (${svcLabel})`,
+              subtitle: `${formatDateDisplay(s.sale_date)}${s.car_reg ? ` · ${s.car_reg}` : ""}`,
+              value: formatTaka(s.sale_total),
+              badge: s.payment_status,
+              href: `/sales?tab=range&start=${s.sale_date}&end=${s.sale_date}`,
+            };
+          }),
           actions: [{ label: "Open Sales Ledger", href: "/sales?tab=all" }],
           followUps: ["Recent memos", "Today's sales", "Pending dues"],
         };

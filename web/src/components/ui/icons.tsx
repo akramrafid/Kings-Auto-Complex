@@ -307,6 +307,15 @@ export function ChevronRight(props: IconProps) {
   );
 }
 
+/** Phosphor: caret-down-bold */
+export function ChevronDown(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path fill="currentColor" d="m216.49 104.49l-80 80a12 12 0 0 1-17 0l-80-80a12 12 0 0 1 17-17L128 159l71.51-71.52a12 12 0 0 1 17 17Z"/>
+    </SvgIcon>
+  );
+}
+
 /** Phosphor: check-bold */
 export function Check(props: IconProps) {
   return (
@@ -537,6 +546,24 @@ export function PaperPlane(props: IconProps) {
   return (
     <SvgIcon {...props}>
       <path fill="currentColor" d="M231.4 44.34v.15l-58.2 191.94a15.88 15.88 0 0 1-14 11.51q-.69.06-1.38.06a15.86 15.86 0 0 1-14.42-9.15l-36.4-74.7a4 4 0 0 1 .77-4.58l57.92-57.92a8 8 0 0 0-11.31-11.31l-57.95 57.92a4 4 0 0 1-4.58.77l-74.77-36.39a16 16 0 0 1 2.49-29.8l191.94-58.2h.15a16 16 0 0 1 19.74 19.7"/>
+    </SvgIcon>
+  );
+}
+
+/** Phosphor: camera-fill */
+export function Camera(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path fill="currentColor" d="M208 56h-27.72l-13.63-20.44A8 8 0 0 0 160 32H96a8 8 0 0 0-6.65 3.56L75.72 56H48a24 24 0 0 0-24 24v112a24 24 0 0 0 24 24h160a24 24 0 0 0 24-24V80a24 24 0 0 0-24-24m-80 120a44 44 0 1 1 44-44a44.05 44.05 0 0 1-44 44m0-72a28 28 0 1 0 28 28a28 28 0 0 0-28-28"/>
+    </SvgIcon>
+  );
+}
+
+/** Phosphor: lock-fill */
+export function Lock(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path fill="currentColor" d="M208 80h-32V56a48 48 0 0 0-96 0v24H48a16 16 0 0 0-16 16v112a16 16 0 0 0 16 16h160a16 16 0 0 0 16-16V96a16 16 0 0 0-16-16m-72 78.63V184a8 8 0 0 1-16 0v-25.37a24 24 0 1 1 16 0M160 80H96V56a32 32 0 0 1 64 0Z"/>
     </SvgIcon>
   );
 }

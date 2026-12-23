@@ -33,7 +33,7 @@ export const KNOWLEDGE_BASE: KnowledgeArticle[] = [
     message: "Kings Auto Complex is engineered for zero-mouse counter velocity:",
     steps: [
       "Ctrl + K — Open Global Search from any screen to jump directly to memos, job cards, staff, services, or parts.",
-      "Alt + A (on New Sale Memo) — Add another service row carrying over the same vehicle, color, registration, and mobile.",
+      "Alt + A (on New Sale Memo) — Add a fresh blank row for another vehicle.",
       "Ctrl + Enter (on New Sale Memo) — Validate all rows and open the Save confirmation dialog.",
       "Enter (on Job Card & Estimate) — Press Enter inside Labor Charge, Diagnosis, or Signature fields to append the next row automatically.",
       "Esc — Close Command Search, Workshop Assistant, or any confirmation dialog immediately.",
@@ -433,8 +433,8 @@ export const KNOWLEDGE_BASE: KnowledgeArticle[] = [
     steps: [
       "Click + New Sale in the top bar (or Counter → New Sale Memo).",
       "Choose staff and enter mobile (01XXXXXXXXX)—returning vehicles auto-match so you can fill car details in 1 click.",
-      "Pick a service to auto-fill price, adjust Discount % or Amount Paid, and choose Cash, bKash, Nagad, Card, or Unpaid.",
-      "Press Alt + A for more services on the same vehicle, then press Ctrl + Enter or click Confirm & Save.",
+      "Pick a primary service (and add extra services or co-staff right on the same car row—Gross Total sums automatically), adjust Discount % or Amount Paid, and choose Cash, bKash, Nagad, Card, or Unpaid.",
+      "Press Alt + A (or + Add Row) for another vehicle, then press Ctrl + Enter or click Confirm & Save.",
     ],
     actions: [
       { label: "New Sale Memo", href: "/sales/new" },

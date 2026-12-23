@@ -25,7 +25,7 @@ export default async function StaffSalaryReportPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ start?: string; end?: string }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const { id } = await params;
   const sp = await searchParams;
   const staffId = Number(id);
@@ -50,10 +50,12 @@ export default async function StaffSalaryReportPage({
               <ArrowLeft className="h-4 w-4" />
               All Staff
             </Link>
-            <Link href={`/salary/pay?staffId=${staffId}`} className="kac-btn kac-btn-primary kac-btn-sm">
-              <Plus className="h-4 w-4" />
-              Record Payment
-            </Link>
+            {!session.readOnly ? (
+              <Link href={`/salary/pay?staffId=${staffId}`} className="kac-btn kac-btn-primary kac-btn-sm">
+                <Plus className="h-4 w-4" />
+                Record Payment
+              </Link>
+            ) : null}
           </>
         }
       />

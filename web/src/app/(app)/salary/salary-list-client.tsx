@@ -10,11 +10,13 @@ import { formatDateDisplay } from "@/lib/dates";
 import { formatTaka } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
 
 export function SalaryListClient({ items }: { items: SalaryRecord[] }) {
   const router = useRouter();
+  const readOnly = useReadOnly();
   const { toast } = useToast();
   const [target, setTarget] = useState<SalaryRecord | null>(null);
   const [isPending, save] = useSave();
@@ -46,13 +48,13 @@ export function SalaryListClient({ items }: { items: SalaryRecord[] }) {
                 <th>Staff Member</th>
                 <th className="w-36 text-right">Amount</th>
                 <th className="w-32">Status</th>
-                <th className="w-36 text-right">Actions</th>
+                {!readOnly ? <th className="w-36 text-right">Actions</th> : null}
               </tr>
             </thead>
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
+                  <td colSpan={readOnly ? 5 : 6} className="py-12 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
                     No salary payments match this search.
                   </td>
                 </tr>
@@ -82,25 +84,27 @@ export function SalaryListClient({ items }: { items: SalaryRecord[] }) {
                         label={sal.paidStatus ? "Paid" : "Advance"}
                       />
                     </td>
-                    <td className="text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Link
-                          href={`/salary/${sal.salaryId}/edit`}
-                          className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2"
-                          aria-label={`Edit salary ${sal.salaryId}`}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => setTarget(sal)}
-                          className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
-                          aria-label={`Delete salary ${sal.salaryId}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
+                    {!readOnly ? (
+                      <td className="text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Link
+                            href={`/salary/${sal.salaryId}/edit`}
+                            className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2"
+                            aria-label={`Edit salary ${sal.salaryId}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => setTarget(sal)}
+                            className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
+                            aria-label={`Delete salary ${sal.salaryId}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    ) : null}
                   </tr>
                 ))
               )}

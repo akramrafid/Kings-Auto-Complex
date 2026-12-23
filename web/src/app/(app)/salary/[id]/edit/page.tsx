@@ -1,6 +1,6 @@
 import React from "react";
 import { notFound } from "next/navigation";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { defaultSalaryPeriod, todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { listStaff } from "@/server/catalog";
@@ -15,7 +15,7 @@ export default async function EditSalaryPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  await requirePageSession();
+  await requireWritePageSession("/salary");
   const { id } = await params;
   const salaryId = Number(id);
   if (!Number.isInteger(salaryId) || salaryId <= 0) notFound();

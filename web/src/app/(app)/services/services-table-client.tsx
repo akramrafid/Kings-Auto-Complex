@@ -9,11 +9,13 @@ import { deleteServiceAction, toggleServiceArchiveAction } from "@/app/actions/c
 import { formatTaka } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
 
 export function ServicesTableClient({ items }: { items: ServiceRecord[] }) {
   const router = useRouter();
+  const readOnly = useReadOnly();
   const { toast } = useToast();
   const [target, setTarget] = useState<ServiceRecord | null>(null);
   const [isPending, save] = useSave();
@@ -58,13 +60,13 @@ export function ServicesTableClient({ items }: { items: ServiceRecord[] }) {
                 <th className="text-right">Standard Charge</th>
                 <th className="text-right">Historical Sales</th>
                 <th>Status</th>
-                <th className="w-48 text-right">Actions</th>
+                {!readOnly ? <th className="w-48 text-right">Actions</th> : null}
               </tr>
             </thead>
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
+                  <td colSpan={readOnly ? 5 : 6} className="py-12 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
                     No services found.
                   </td>
                 </tr>
@@ -87,46 +89,48 @@ export function ServicesTableClient({ items }: { items: ServiceRecord[] }) {
                         label={svc.isArchived ? "Inactive" : "Active"}
                       />
                     </td>
-                    <td className="text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Link
-                          href={`/services/${svc.serviceId}/edit`}
-                          className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2"
-                          aria-label={`Edit ${svc.serviceName}`}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Link>
-                        {svc.isArchived || svc.saleCount > 0 ? (
-                          <button
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => handleToggleArchive(svc)}
-                            className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2 text-xs"
-                            title={svc.isArchived ? "Restore to active list" : "Deactivate without deleting history"}
+                    {!readOnly ? (
+                      <td className="text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Link
+                            href={`/services/${svc.serviceId}/edit`}
+                            className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2"
+                            aria-label={`Edit ${svc.serviceName}`}
                           >
-                            {svc.isArchived ? (
-                              <>
-                                <ArchiveRestore className="h-3.5 w-3.5" /> Restore
-                              </>
-                            ) : (
-                              <>
-                                <Archive className="h-3.5 w-3.5" /> Deactivate
-                              </>
-                            )}
-                          </button>
-                        ) : null}
-                        {svc.saleCount === 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => setTarget(svc)}
-                            className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
-                            aria-label={`Delete ${svc.serviceName}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        ) : null}
-                      </div>
-                    </td>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Link>
+                          {svc.isArchived || svc.saleCount > 0 ? (
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => handleToggleArchive(svc)}
+                              className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2 text-xs"
+                              title={svc.isArchived ? "Restore to active list" : "Deactivate without deleting history"}
+                            >
+                              {svc.isArchived ? (
+                                <>
+                                  <ArchiveRestore className="h-3.5 w-3.5" /> Restore
+                                </>
+                              ) : (
+                                <>
+                                  <Archive className="h-3.5 w-3.5" /> Deactivate
+                                </>
+                              )}
+                            </button>
+                          ) : null}
+                          {svc.saleCount === 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setTarget(svc)}
+                              className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
+                              aria-label={`Delete ${svc.serviceName}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
+                      </td>
+                    ) : null}
                   </tr>
                 ))
               )}

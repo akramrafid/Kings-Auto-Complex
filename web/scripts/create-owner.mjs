@@ -19,15 +19,23 @@ const CREATE_USER_TABLE = `
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     display_name TEXT NOT NULL DEFAULT 'Owner',
+    allow_mobile_write INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `;
 
-async function upsertInTurso(cfg, cleanUser, hash, displayName) {
+async function upsertInTurso(cfg, cleanUser, hash, displayName, allowMobileWrite) {
   const client = createClient({ url: cfg.url, authToken: cfg.authToken });
   try {
     await client.executeMultiple(CREATE_USER_TABLE);
+    try {
+      await client.execute(
+        "ALTER TABLE app_user ADD COLUMN allow_mobile_write INTEGER NOT NULL DEFAULT 0"
+      );
+    } catch {
+      // Column already exists
+    }
     const existing = await client.execute({
       sql: "SELECT id FROM app_user WHERE username = ?",
       args: [cleanUser],
@@ -35,8 +43,8 @@ async function upsertInTurso(cfg, cleanUser, hash, displayName) {
     if (existing.rows.length > 0) {
       const id = Number(existing.rows[0].id);
       await client.execute({
-        sql: "UPDATE app_user SET password_hash = ?, display_name = ?, updated_at = datetime('now') WHERE id = ?",
-        args: [hash, displayName, id],
+        sql: "UPDATE app_user SET password_hash = ?, display_name = ?, allow_mobile_write = ?, updated_at = datetime('now') WHERE id = ?",
+        args: [hash, displayName, allowMobileWrite ? 1 : 0, id],
       });
       const hasSessions = await client.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_session'"
@@ -50,8 +58,8 @@ async function upsertInTurso(cfg, cleanUser, hash, displayName) {
       console.log(`Updated owner account "${cleanUser}" in Turso (${cfg.url})`);
     } else {
       await client.execute({
-        sql: "INSERT INTO app_user (username, password_hash, display_name) VALUES (?, ?, ?)",
-        args: [cleanUser, hash, displayName],
+        sql: "INSERT INTO app_user (username, password_hash, display_name, allow_mobile_write) VALUES (?, ?, ?, ?)",
+        args: [cleanUser, hash, displayName, allowMobileWrite ? 1 : 0],
       });
       console.log(`Created owner account "${cleanUser}" in Turso (${cfg.url})`);
     }
@@ -60,23 +68,28 @@ async function upsertInTurso(cfg, cleanUser, hash, displayName) {
   }
 }
 
-function upsertInLocalSqlite(dbPath, cleanUser, hash, displayName) {
+function upsertInLocalSqlite(dbPath, cleanUser, hash, displayName, allowMobileWrite) {
   const db = new DatabaseSync(dbPath);
   try {
     db.exec(CREATE_USER_TABLE);
+    try {
+      db.exec("ALTER TABLE app_user ADD COLUMN allow_mobile_write INTEGER NOT NULL DEFAULT 0");
+    } catch {
+      // Column already exists
+    }
     const existing = db.prepare("SELECT id FROM app_user WHERE username = ?").get(cleanUser);
     if (existing) {
       db.prepare(
-        "UPDATE app_user SET password_hash = ?, display_name = ?, updated_at = datetime('now') WHERE id = ?"
-      ).run(hash, displayName, existing.id);
+        "UPDATE app_user SET password_hash = ?, display_name = ?, allow_mobile_write = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(hash, displayName, allowMobileWrite ? 1 : 0, existing.id);
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_session'").get()) {
         db.prepare("DELETE FROM app_session WHERE user_id = ?").run(existing.id); // sign out every browser
       }
       console.log(`Updated owner account "${cleanUser}" in ${dbPath}`);
     } else {
       db.prepare(
-        "INSERT INTO app_user (username, password_hash, display_name) VALUES (?, ?, ?)"
-      ).run(cleanUser, hash, displayName);
+        "INSERT INTO app_user (username, password_hash, display_name, allow_mobile_write) VALUES (?, ?, ?, ?)"
+      ).run(cleanUser, hash, displayName, allowMobileWrite ? 1 : 0);
       console.log(`Created owner account "${cleanUser}" in ${dbPath}`);
     }
   } finally {
@@ -90,11 +103,13 @@ async function main() {
   let password = ""; // always asked for: an argument would stay in the shell history
   let displayName = "Shop Owner";
   let forceLocal = false;
+  let allowMobileWrite = false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--username" && args[i + 1]) username = args[++i];
     else if (args[i] === "--name" && args[i + 1]) displayName = args[++i];
     else if (args[i] === "--local") forceLocal = true;
+    else if (args[i] === "--mobile-write") allowMobileWrite = true;
   }
 
   const turso = forceLocal ? null : tursoConfig();
@@ -137,9 +152,9 @@ async function main() {
   const hash = hashPassword(password);
 
   if (turso) {
-    await upsertInTurso(turso, cleanUser, hash, displayName);
+    await upsertInTurso(turso, cleanUser, hash, displayName, allowMobileWrite);
   } else {
-    upsertInLocalSqlite(dbPath, cleanUser, hash, displayName);
+    upsertInLocalSqlite(dbPath, cleanUser, hash, displayName, allowMobileWrite);
   }
 }
 

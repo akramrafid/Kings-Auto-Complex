@@ -14,7 +14,7 @@ export default async function ServicesPage({
 }: {
   searchParams: Promise<{ search?: string }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const params = await searchParams;
   const search = params.search?.trim() ?? "";
   const db = await getDb();
@@ -26,10 +26,12 @@ export default async function ServicesPage({
         title="Workshop Services"
         subtitle="Standard service catalog feeding the counter Sale Memo. Services with sales history are safely deactivated instead of deleted."
         actions={
-          <Link href="/services/new" className="kac-btn kac-btn-primary kac-btn-sm">
-            <Plus className="h-4 w-4" />
-            Add Service
-          </Link>
+          !session.readOnly ? (
+            <Link href="/services/new" className="kac-btn kac-btn-primary kac-btn-sm">
+              <Plus className="h-4 w-4" />
+              Add Service
+            </Link>
+          ) : undefined
         }
       />
 

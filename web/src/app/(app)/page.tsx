@@ -18,6 +18,7 @@ import { getDb } from "@/lib/db";
 import { formatTaka, toDecimal } from "@/lib/money";
 import { getDashboardData } from "@/server/reports";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { InteractiveHoverButton } from "@/components/ui/interactive-hover-button";
 import { ProfitTrajectoryChart } from "@/components/dashboard/profit-trajectory-chart";
 
 export const metadata = { title: "Workshop Dashboard" };
@@ -67,12 +68,11 @@ export default async function DashboardPage() {
               {data.todayMemoCount === 1 ? "" : "s"}
             </span>
           </div>
-          <Link
+          <InteractiveHoverButton
             href="/reports/monthly"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F0BE28]/30 bg-[#F0BE28]/10 px-3 py-1.5 text-xs font-semibold text-[#F7D259] hover:bg-[#F0BE28]/20 transition-colors"
-          >
-            Monthly Statement <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+            text="Monthly Statement"
+            tone="obsidian-gold"
+          />
         </div>
 
         {/* Disciplined 5-column horizontal ledger telemetry strip */}

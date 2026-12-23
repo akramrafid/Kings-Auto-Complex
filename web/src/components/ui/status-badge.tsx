@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClockCircle,
   CreditCard,
+  HandCoins,
   Info,
   MinusCircle,
 } from "@/components/ui/icons";
@@ -14,6 +15,7 @@ type BadgeVariant =
   | "bkash"
   | "nagad"
   | "card"
+  | "due"
   | "unpaid"
   | "paid"
   | "remaining"
@@ -70,6 +72,11 @@ const SPECS: Record<BadgeVariant, BadgeSpec> = {
     label: "Card",
     jewelBg: "linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)",
     icon: <CreditCard className={ICON_CLS} />,
+  },
+  due: {
+    label: "Due",
+    jewelBg: "linear-gradient(180deg, #d97706 0%, #b45309 100%)",
+    icon: <HandCoins className={ICON_CLS} />,
   },
   unpaid: {
     label: "Unpaid",

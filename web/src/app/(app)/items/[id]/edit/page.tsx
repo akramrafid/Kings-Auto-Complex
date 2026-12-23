@@ -1,6 +1,6 @@
 import React from "react";
 import { notFound } from "next/navigation";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getItemById } from "@/server/catalog";
 import { PageHeader } from "@/components/ui/page-header";
@@ -13,7 +13,7 @@ export default async function EditItemPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  await requirePageSession();
+  await requireWritePageSession("/items");
   const { id } = await params;
   const itemId = Number(id);
   if (!Number.isInteger(itemId) || itemId <= 0) notFound();

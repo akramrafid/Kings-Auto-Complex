@@ -1,5 +1,5 @@
 import React from "react";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { todayInDhaka } from "@/lib/dates";
 import { PageHeader } from "@/components/ui/page-header";
 import { EstimateBuilderClient } from "./estimate-client";
@@ -7,7 +7,7 @@ import { EstimateBuilderClient } from "./estimate-client";
 export const metadata = { title: "Estimate / Quotation" };
 
 export default async function NewEstimatePage() {
-  await requirePageSession();
+  await requireWritePageSession("/");
   const today = todayInDhaka();
 
   return (

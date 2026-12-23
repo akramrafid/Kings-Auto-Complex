@@ -1,7 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import { Boxes, Plus } from "@/components/ui/icons";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { listItems } from "@/server/catalog";
 import { PageHeader } from "@/components/ui/page-header";
@@ -10,7 +10,7 @@ import { StockMoveClient } from "./stock-move-client";
 export const metadata = { title: "Buy / Sell Stock" };
 
 export default async function StockMovePage() {
-  await requirePageSession();
+  await requireWritePageSession("/stock");
   const db = await getDb();
   const items = await listItems(db);
 

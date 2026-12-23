@@ -4,14 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultSalaryPeriod, resolveDatePreset, resolveDateRangeParams } from "@/lib/dates";
 import { getDb, runTransaction, type Db } from "@/lib/db";
 import { toDecimal } from "@/lib/money";
-import { createCar, createItem, createStaff, deleteStaffSafe, getCarById, getItemById, getServiceById, getStaffById, updateStaff } from "@/server/catalog";
-import { collectDuePayment } from "@/server/dues";
+import { createCar, createItem, createService, createStaff, deleteServiceSafe, deleteStaffSafe, getCarById, getItemById, getServiceById, getStaffById, updateStaff } from "@/server/catalog";
+import { collectDuePayment, listDueCollectionsForDate, listDues } from "@/server/dues";
 import { createExpenses, deleteExpense, getExpenseById, updateExpense } from "@/server/expenses";
 import { createJobcard, deleteJobcard, getJobcardDetail, listJobcards } from "@/server/jobcards";
 import { getReportRangePref, saveReportRangePref } from "@/server/prefs";
 import { getDashboardData, getMonthlyStatement, globalSearch } from "@/server/reports";
 import { createSalaryPayment, deleteSalaryPayment, getSalaryById, getSalaryPeriodSummary } from "@/server/salary";
-import { createSaleMemo, deleteSale, listSalesRange, listSalesToday, lookupVehicleByMobile } from "@/server/sales";
+import { createSaleMemo, deleteSale, getOpenCounterMemos, listRemovedSales, listSalesByService, listSalesRange, listSalesToday, lookupVehicleByMobile, removeCounterRowAndLog, upsertLiveSaleRow } from "@/server/sales";
 import { buyStock, deleteStock, getItemStockInfo, listStocks } from "@/server/stock";
 import { copyOfAnonDb } from "./anon-db";
 
@@ -301,6 +301,466 @@ it("assigns multiple co-staff to a single service row without doubling revenue a
   await deleteSale(db, saved.saleIds[0]!);
   const allowed = await deleteStaffSafe(db, helperId);
   expect(allowed.ok).toBe(true);
+});
+
+it("saves multiple services and co-staff on a single car row, allocates By Service proportionally, lists all services in dues, and protects secondary services from deletion", async () => {
+  const topcoatId = await createService(db, {
+    serviceName: "Ceramic Topcoat",
+    serviceCharge: 1200,
+  });
+
+  const cleanDate = "2026-12-29";
+  const saved = await createSaleMemo(db, {
+    saleDate: cleanDate,
+    rows: [
+      {
+        staffId: 7,
+        staffIds: [7, 8],
+        customerMobile: "01799887766",
+        carName: "Toyota Verosa",
+        color: "black",
+        carReg: "Metro-Ga 22-3344",
+        serviceId: 7, // Full Wash (Sedan) ৳500
+        serviceIds: [7, 11, topcoatId, 11], // ৳500 + ৳300 + ৳1200 = ৳2000 (duplicate 11 dedupes)
+        grossTotal: 2000,
+        discountPercent: 0,
+        amountPaid: 1000,
+        paymentStatus: "cash",
+      },
+    ],
+  });
+
+  // Stored as 1 single car row with ৳1000 paid and ৳1000 due
+  expect(saved.saleIds).toHaveLength(1);
+  expect(saved.dueIds).toHaveLength(1);
+  expect(saved.grandPaid).toBe("1000.00");
+  expect(saved.grandDue).toBe("1000.00");
+
+  // Ledger lists all services and all co-staff on that single row without tripling revenue
+  const rangeSales = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(rangeSales.items).toHaveLength(1);
+  expect(rangeSales.totalAmount).toBe("1000.00");
+  expect(rangeSales.items[0]?.serviceIds).toEqual([7, 11, topcoatId]);
+  expect(rangeSales.items[0]?.serviceName).toBe(
+    "Full Wash (Sedan), Engine Oil Change, Ceramic Topcoat"
+  );
+  expect(rangeSales.items[0]?.staffName).toBe("Sumon Sarkar, Fahim Chowdhury");
+
+  // By Service allocates ৳1000 proportionally by catalog charge (500:300:1200 → 250, 150, 600)
+  const bySvc = await listSalesByService(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(bySvc.grandTotal).toBe("1000.00");
+  const totalFor = (name: string) =>
+    bySvc.groups.find((g) => g.serviceName.trim() === name)?.serviceTotal;
+  expect(totalFor("Full Wash (Sedan)")).toBe("250.00");
+  expect(totalFor("Engine Oil Change")).toBe("150.00");
+  expect(totalFor("Ceramic Topcoat")).toBe("600.00");
+
+  // Customer Dues displays all services performed on that car
+  const dues = await listDues(db, { query: "01799887766" });
+  expect(dues.items).toHaveLength(1);
+  expect(dues.items[0]?.serviceName).toBe(
+    "Full Wash (Sedan), Engine Oil Change, Ceramic Topcoat"
+  );
+
+  // Secondary service in app_sale_service cannot be hard-deleted while attached to a sale
+  const blocked = await deleteServiceSafe(db, topcoatId);
+  expect(blocked.ok).toBe(false);
+
+  // Deleting the sale removes app_sale_service links and permits deletion
+  await deleteSale(db, saved.saleIds[0]!);
+  const allowed = await deleteServiceSafe(db, topcoatId);
+  expect(allowed.ok).toBe(true);
+});
+
+it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, and finalizes end-of-day memo without double-counting", async () => {
+  const cleanDate = "2026-12-30";
+
+  // Unpaid rows must not be counted live
+  await expect(
+    upsertLiveSaleRow(db, {
+      saleDate: cleanDate,
+      row: {
+        staffId: 7,
+        customerMobile: "01711002200",
+        carName: "Toyota Premio",
+        color: "white",
+        carReg: "",
+        serviceId: 7,
+        grossTotal: 500,
+        discountPercent: 0,
+        amountPaid: 0,
+        paymentStatus: "unpaid",
+      },
+    })
+  ).rejects.toThrow(/Only paid rows/);
+
+  // 1. Mark Row 1 Cash Paid -> immediately counted in ledger under a locked memoId
+  const live1 = await upsertLiveSaleRow(db, {
+    saleDate: cleanDate,
+    row: {
+      staffId: 7,
+      customerMobile: "01711002200",
+      carName: "Toyota Premio",
+      color: "white",
+      carReg: "Metro-Ga 55-1234",
+      serviceId: 7, // ৳500
+      grossTotal: 500,
+      discountPercent: 0,
+      amountPaid: 500,
+      paymentStatus: "cash",
+    },
+  });
+  let day = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(day.items).toHaveLength(1);
+  expect(day.totalAmount).toBe("500.00");
+
+  // 2. Edit Row 1 mid-day: add co-staff + 2nd service + switch Cash -> bKash (৳800)
+  const live1Updated = await upsertLiveSaleRow(db, {
+    saleDate: cleanDate,
+    memoId: live1.memoId,
+    saleId: live1.saleId,
+    row: {
+      staffId: 7,
+      staffIds: [7, 8],
+      customerMobile: "01711002200",
+      carName: "Toyota Premio",
+      color: "white",
+      carReg: "Metro-Ga 55-1234",
+      serviceId: 7,
+      serviceIds: [7, 11], // ৳500 + ৳300 = ৳800
+      grossTotal: 800,
+      discountPercent: 0,
+      amountPaid: 800,
+      paymentStatus: "bkash",
+    },
+  });
+  expect(live1Updated.saleId).toBe(live1.saleId);
+  expect(live1Updated.memoId).toBe(live1.memoId);
+  day = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(day.items).toHaveLength(1);
+  expect(day.totalAmount).toBe("800.00");
+  expect(day.items[0]?.paymentStatus).toBe("bkash");
+  expect(day.items[0]?.serviceName).toBe("Full Wash (Sedan), Engine Oil Change");
+  expect(day.items[0]?.staffName).toBe("Sumon Sarkar, Fahim Chowdhury");
+
+  // 3. Row 2 marked Nagad Paid, then switched back to Unpaid (un-counted immediately)
+  const live2 = await upsertLiveSaleRow(db, {
+    saleDate: cleanDate,
+    memoId: live1.memoId,
+    row: {
+      staffId: 8,
+      customerMobile: "01811002200",
+      carName: "Honda Fit",
+      color: "black",
+      carReg: "",
+      serviceId: 8, // ৳700
+      grossTotal: 700,
+      discountPercent: 0,
+      amountPaid: 700,
+      paymentStatus: "nagad",
+    },
+  });
+  expect(live2.memoId).toBe(live1.memoId);
+  day = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(day.totalAmount).toBe("1500.00");
+
+  await deleteSale(db, live2.saleId);
+  day = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(day.items).toHaveLength(1);
+  expect(day.totalAmount).toBe("800.00");
+
+  // 4. End-of-day Confirm & Save: updates Row 1 in place (no duplicate) & inserts unpaid Row 2 as Due
+  const finalized = await createSaleMemo(db, {
+    saleDate: cleanDate,
+    existingMemoId: live1.memoId,
+    rows: [
+      {
+        existingSaleId: live1.saleId,
+        staffId: 7,
+        staffIds: [7, 8],
+        customerMobile: "01711002200",
+        carName: "Toyota Premio",
+        color: "white",
+        carReg: "Metro-Ga 55-1234",
+        serviceId: 7,
+        serviceIds: [7, 11],
+        grossTotal: 800,
+        discountPercent: 0,
+        amountPaid: 800,
+        paymentStatus: "bkash",
+      },
+      {
+        staffId: 8,
+        customerMobile: "01811002200",
+        carName: "Honda Fit",
+        color: "black",
+        carReg: "",
+        serviceId: 8,
+        grossTotal: 700,
+        discountPercent: 0,
+        amountPaid: 0,
+        paymentStatus: "unpaid",
+      },
+    ],
+  });
+
+  expect(finalized.memoId).toBe(live1.memoId);
+  expect(finalized.saleIds).toHaveLength(2);
+  expect(finalized.saleIds[0]).toBe(live1.saleId);
+  expect(finalized.grandPaid).toBe("800.00");
+  expect(finalized.grandDue).toBe("700.00");
+
+  day = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(day.items).toHaveLength(2);
+  expect(day.totalAmount).toBe("800.00");
+
+  const dues = await listDues(db, { query: "01811002200" });
+  expect(dues.items).toHaveLength(1);
+  expect(dues.items[0]?.remaining).toBe("700.00");
+});
+
+it("enforces authorized Reference and bill image for Due rows, groups by 4 references, and surfaces daily collections for New Sale Memo cash matching", async () => {
+  const cleanDate = "2026-12-31";
+  const sampleBill =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+
+  // Rejects Due row missing Reference or Bill photo
+  await expect(
+    createSaleMemo(db, {
+      saleDate: cleanDate,
+      rows: [
+        {
+          staffId: 7,
+          customerMobile: "01755667788",
+          carName: "Missing Proof Car",
+          color: "black",
+          carReg: "",
+          serviceId: 13,
+          grossTotal: 2500,
+          discountPercent: 0,
+          amountPaid: 0,
+          paymentStatus: "due",
+        },
+      ],
+    })
+  ).rejects.toThrow(/Reference/);
+
+  // Saves authorized Due under Rafsun with bill photo
+  const saved = await createSaleMemo(db, {
+    saleDate: cleanDate,
+    rows: [
+      {
+        staffId: 7,
+        customerMobile: "01755667788",
+        carName: "BMW X5",
+        color: "black",
+        carReg: "Metro-Gha 14-8899",
+        serviceId: 13,
+        grossTotal: 2500,
+        discountPercent: 0,
+        amountPaid: 0,
+        paymentStatus: "due",
+        dueReference: "Rafsun",
+        dueBillImage: sampleBill,
+      },
+    ],
+  });
+  expect(saved.dueIds).toHaveLength(1);
+  expect(saved.grandPaid).toBe("0.00");
+  expect(saved.grandDue).toBe("2500.00");
+
+  // Appears under Rafsun reference with bill image, and NOT under Hamid
+  const rafsunDues = await listDues(db, { reference: "Rafsun" });
+  expect(rafsunDues.items).toHaveLength(1);
+  expect(rafsunDues.items[0]?.referenceName).toBe("Rafsun");
+  expect(rafsunDues.items[0]?.billImage).toBe(sampleBill);
+  expect(rafsunDues.items[0]?.carName).toBe("BMW X5");
+  expect(rafsunDues.referenceSummaries.find((r) => r.reference === "Rafsun")?.totalOutstanding).toBe("2500.00");
+
+  const hamidDues = await listDues(db, { reference: "Hamid" });
+  expect(hamidDues.items).toHaveLength(0);
+
+  // Collecting that due into Cash appears immediately in listDueCollectionsForDate for New Sale Memo
+  const collected = await collectDuePayment(db, {
+    dueId: saved.dueIds[0]!,
+    amount: 2500,
+    today: cleanDate,
+    paymentMethod: "cash",
+  });
+  expect(collected.ok).toBe(true);
+
+  const drawerDues = await listDueCollectionsForDate(db, cleanDate);
+  expect(drawerDues.items).toHaveLength(1);
+  expect(drawerDues.items[0]?.referenceName).toBe("Rafsun");
+  expect(drawerDues.items[0]?.paymentMethod).toBe("cash");
+  expect(drawerDues.totalAmount).toBe("2500.00");
+  expect(drawerDues.byChannel.cash).toBe("2500.00");
+});
+
+it("tracks open live counter memos for logout lock until Confirm & Save or deletion", async () => {
+  const cleanDate = "2026-12-30";
+  expect(await getOpenCounterMemos(db)).toHaveLength(0);
+
+  // Live paid row opens the counter lock on server
+  const live = await upsertLiveSaleRow(db, {
+    saleDate: cleanDate,
+    row: {
+      staffId: 7,
+      customerMobile: "01799887766",
+      carName: "Mazda Axela",
+      color: "silver",
+      carReg: "",
+      serviceId: 7,
+      grossTotal: 500,
+      discountPercent: 0,
+      amountPaid: 500,
+      paymentStatus: "cash",
+    },
+  });
+  const open = await getOpenCounterMemos(db);
+  expect(open).toHaveLength(1);
+  expect(open[0]?.memoId).toBe(live.memoId);
+  expect(open[0]?.rowCount).toBe(1);
+
+  // Deleting the only live row automatically clears the lock
+  await deleteSale(db, live.saleId);
+  expect(await getOpenCounterMemos(db)).toHaveLength(0);
+
+  // Re-opening a live row and finalizing via Confirm & Save clears the lock
+  const live2 = await upsertLiveSaleRow(db, {
+    saleDate: cleanDate,
+    row: {
+      staffId: 7,
+      customerMobile: "01799887766",
+      carName: "Mazda Axela",
+      color: "silver",
+      carReg: "",
+      serviceId: 7,
+      grossTotal: 500,
+      discountPercent: 0,
+      amountPaid: 500,
+      paymentStatus: "bkash",
+    },
+  });
+  expect(await getOpenCounterMemos(db)).toHaveLength(1);
+
+  await createSaleMemo(db, {
+    saleDate: cleanDate,
+    existingMemoId: live2.memoId,
+    rows: [
+      {
+        existingSaleId: live2.saleId,
+        staffId: 7,
+        customerMobile: "01799887766",
+        carName: "Mazda Axela",
+        color: "silver",
+        carReg: "",
+        serviceId: 7,
+        grossTotal: 500,
+        discountPercent: 0,
+        amountPaid: 500,
+        paymentStatus: "bkash",
+      },
+    ],
+  });
+  expect(await getOpenCounterMemos(db)).toHaveLength(0);
+});
+
+it("logs removed counter rows and deleted ledger sales with reason, date/time, and car info", async () => {
+  const cleanDate = "2026-12-29";
+
+  // Rejects blank removal reason
+  await expect(
+    removeCounterRowAndLog(db, {
+      saleDate: cleanDate,
+      reason: " ",
+      carName: "Test Car",
+    })
+  ).rejects.toThrow(/reason/i);
+
+  // Live-counted counter row removed with reason: un-counts live sale + clears open lock + logs audit record
+  const live = await upsertLiveSaleRow(db, {
+    saleDate: cleanDate,
+    row: {
+      staffId: 7,
+      customerMobile: "01744556677",
+      carName: "Nissan X-Trail",
+      color: "silver",
+      carReg: "Metro-Gha 22-4455",
+      serviceId: 13,
+      grossTotal: 2500,
+      discountPercent: 0,
+      amountPaid: 2500,
+      paymentStatus: "cash",
+    },
+  });
+  expect(await getOpenCounterMemos(db)).toHaveLength(1);
+
+  await removeCounterRowAndLog(db, {
+    memoId: live.memoId,
+    saleId: live.saleId,
+    saleDate: cleanDate,
+    removedBy: "Owner (@admin)",
+    reason: "Customer cancelled wash before bay entry",
+    customerMobile: "01744556677",
+    carName: "Nissan X-Trail",
+    color: "silver",
+    carReg: "Metro-Gha 22-4455",
+    serviceNames: "Regular Polish (Sedan)",
+    staffNames: "Sumon Sarkar",
+    grossTotal: 2500,
+    discountPercent: 0,
+    amountPaid: 2500,
+    paymentStatus: "cash",
+  });
+
+  // Live sale was un-counted and open counter lock cleared
+  expect(await getOpenCounterMemos(db)).toHaveLength(0);
+  const remainingDay = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(remainingDay.items).toHaveLength(0);
+
+  // Saved ledger sale deleted with audit reason
+  const saved = await createSaleMemo(db, {
+    saleDate: cleanDate,
+    rows: [
+      {
+        staffId: 7,
+        staffIds: [7, 8],
+        customerMobile: "01833221100",
+        carName: "Honda Grace",
+        color: "blue",
+        carReg: "Metro-Ga 19-3300",
+        serviceId: 7,
+        serviceIds: [7, 13],
+        grossTotal: 3000,
+        discountPercent: 0,
+        amountPaid: 3000,
+        paymentStatus: "bkash",
+      },
+    ],
+  });
+  await deleteSale(db, saved.saleIds[0]!, {
+    reason: "Duplicate memo created in error",
+    removedBy: "Owner (@admin)",
+    source: "ledger",
+  });
+
+  const allRemoved = await listRemovedSales(db);
+  expect(allRemoved.totalCount).toBe(2);
+  expect(allRemoved.counterCount).toBe(1);
+  expect(allRemoved.ledgerCount).toBe(1);
+  expect(allRemoved.totalGrossRemoved).toBe("5500.00");
+  expect(allRemoved.totalPaidRemoved).toBe("5500.00");
+
+  const ledgerEntry = allRemoved.items.find((i) => i.source === "ledger");
+  expect(ledgerEntry?.carName).toBe("Honda Grace");
+  expect(ledgerEntry?.carReg).toBe("Metro-Ga 19-3300");
+  expect(ledgerEntry?.reason).toBe("Duplicate memo created in error");
+  expect(ledgerEntry?.removedTime).toMatch(/AM|PM/);
+
+  const searchResult = await listRemovedSales(db, { query: "X-Trail", source: "counter" });
+  expect(searchResult.items).toHaveLength(1);
+  expect(searchResult.items[0]?.reason).toBe("Customer cancelled wash before bay entry");
 });
 
 it("undoes a half-finished save, and refuses to start on a missing database", async () => {

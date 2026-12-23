@@ -14,7 +14,7 @@ export default async function ItemsListPage({
 }: {
   searchParams: Promise<{ search?: string }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const params = await searchParams;
   const search = params.search?.trim() ?? "";
   const db = await getDb();
@@ -26,10 +26,12 @@ export default async function ItemsListPage({
         title="Parts & Items Catalog"
         subtitle="Manage spare parts pricing (cost and charge). Creating an item initializes its stock at 0."
         actions={
-          <Link href="/items/new" className="kac-btn kac-btn-primary kac-btn-sm">
-            <Plus className="h-4 w-4" />
-            Add Item
-          </Link>
+          !session.readOnly ? (
+            <Link href="/items/new" className="kac-btn kac-btn-primary kac-btn-sm">
+              <Plus className="h-4 w-4" />
+              Add Item
+            </Link>
+          ) : undefined
         }
       />
 

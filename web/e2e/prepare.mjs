@@ -12,9 +12,17 @@ if (!fs.existsSync(data)) {
 }
 fs.copyFileSync(data, database);
 
-for (const username of ["e2e", "e2e-password"]) {
-  const answers = ["e2e-only-password", "Test Owner"];
-  const script = spawn(process.execPath, ["--no-warnings", "scripts/create-owner.mjs", "--local", "--username", username], {
+const accounts = [
+  { username: "e2e", name: "Test Owner", mobileWrite: false },
+  { username: "e2e-password", name: "Test Owner", mobileWrite: false },
+  { username: "e2e-mobile-admin", name: "Rafsun", mobileWrite: true },
+];
+
+for (const acc of accounts) {
+  const answers = ["e2e-only-password", acc.name];
+  const args = ["--no-warnings", "scripts/create-owner.mjs", "--local", "--username", acc.username];
+  if (acc.mobileWrite) args.push("--mobile-write");
+  const script = spawn(process.execPath, args, {
     stdio: ["pipe", "pipe", "inherit"],
   });
   script.stdout.on("data", (text) => {

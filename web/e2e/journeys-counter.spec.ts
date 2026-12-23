@@ -3,6 +3,10 @@ import { amount, signIn, today } from "./helpers";
 
 const main = (page: Page) => page.locator("main");
 const memoRows = (page: Page, memo: string) => main(page).locator("tr", { hasText: memo });
+async function pick(page: Page, label: string, optionName: string | RegExp) {
+  await page.getByLabel(label).click();
+  await page.getByRole("option", { name: optionName }).first().click();
+}
 
 /** This month's grand totals on the monthly statement: sales, expenses, salaries, dues received, profit. */
 async function statement(page: Page): Promise<number[]> {
@@ -38,12 +42,32 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
   await tab(2);
   await keyboard.type("Cash");
   await keyboard.press("Alt+a");
-  await expect(page.getByLabel("Row 2 Service")).toBeFocused();
-  await keyboard.type("Half Wash (Sedan)"); // ৳350, same car carried over
+  await expect(page.getByLabel("Row 2 Staff")).toBeFocused();
+  await expect(page.getByLabel("Row 2 Car Name")).toHaveValue("");
+  await tab();
+  await keyboard.type("01712345678");
+  await tab();
+  await keyboard.type("Honda Vezel");
+  await tab();
+  await keyboard.type("black");
+  await tab();
+  await keyboard.type("Metro-Ga 11-0001");
+  await tab();
+  await keyboard.type("Half Wash (Sedan)"); // ৳350
   await tab(4);
   await keyboard.type("bKash");
   await keyboard.press("Alt+a");
-  await expect(page.getByLabel("Row 3 Service")).toBeFocused();
+  await expect(page.getByLabel("Row 3 Staff")).toBeFocused();
+  await expect(page.getByLabel("Row 3 Car Name")).toHaveValue("");
+  await tab();
+  await keyboard.type("01712345678");
+  await tab();
+  await keyboard.type("Nissan X-Trail");
+  await tab();
+  await keyboard.type("silver");
+  await tab();
+  await keyboard.type("Metro-Ga 11-0001");
+  await tab();
   await keyboard.type("Full Wash (SUV)"); // ৳700, left unpaid
   await expect(page.getByLabel("Row 1 Customer Mobile")).toHaveValue("01712345678");
   await expect(page.getByLabel("Row 1 Amount Paid")).toHaveValue("450.00");
@@ -52,11 +76,15 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
   await keyboard.press("Enter");
 
   await expect(page).toHaveURL("/sales?tab=today");
-  await expect(main(page).getByText("Toyota Axio")).toHaveCount(3);
+  await expect(main(page).getByText("Toyota Axio")).toHaveCount(1);
+  await expect(main(page).getByText("Honda Vezel")).toHaveCount(1);
+  await expect(main(page).getByText("Nissan X-Trail")).toHaveCount(1);
   await expect(main(page)).toContainText("৳ 800.00");
 
   await page.goto("/sales?tab=all&mobile=01712345678&reg=11-0001");
-  await expect(main(page).getByText("Toyota Axio")).toHaveCount(3);
+  await expect(main(page).getByText("Toyota Axio")).toHaveCount(1);
+  await expect(main(page).getByText("Honda Vezel")).toHaveCount(1);
+  await expect(main(page).getByText("Nissan X-Trail")).toHaveCount(1);
 
   await page.goto("/dues");
   const due = memoRows(page, memo);
@@ -82,20 +110,27 @@ test("a memo refuses gaps, and takes a custom colour, a part payment and removed
 
   await page.getByLabel("Row 1 Car Name").fill("Toyota Noah");
   const colour = page.getByLabel("Row 1 Vehicle Color");
-  await expect(colour.locator("option")).toHaveCount(19); // "Color", 17 presets, custom
-  await colour.selectOption("__custom__");
+  await colour.click();
+  await expect(page.getByRole("option")).toHaveCount(18); // 17 presets + custom
+  await page.getByRole("option", { name: "+ Custom..." }).click();
   await colour.fill("Champagne");
-  await page.getByLabel("Row 1 Service").selectOption("7"); // Full Wash (Sedan), ৳500
-  await page.getByLabel("Row 1 Payment Status").selectOption("cash");
+  await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
+  await pick(page, "Row 1 Payment Status", "Cash Paid");
   await page.getByLabel("Row 1 Amount Paid").fill("200");
   await page.getByRole("button", { name: "Add Row" }).click();
   await page.getByRole("button", { name: "Add Row" }).click();
-  await page.getByLabel("Row 3 Service").selectOption("8"); // Full Wash (SUV)
+  await pick(page, "Row 3 Service", /^Full Wash \(SUV\)/);
   await page.getByRole("button", { name: "Remove row 2" }).click();
-  await expect(page.getByLabel("Row 2 Service")).toHaveValue("8"); // the old row 3
+  await page.getByRole("dialog").getByRole("button", { name: "Entered by mistake" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove Row" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByLabel("Row 2 Service")).toHaveAttribute("data-value", "8"); // the old row 3
   await page.getByRole("button", { name: "Remove row 2" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Customer cancelled" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove Row" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
   await page.keyboard.press("Control+Enter");
-  await expect(page.getByRole("dialog")).toContainText("1 service row(s)");
+  await expect(page.getByRole("dialog")).toContainText("1 car row (1 service)");
   await expect(page.getByRole("dialog")).toContainText("৳ 200.00 and creating ৳ 300.00 in customer dues");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL("/sales?tab=today");
@@ -116,9 +151,10 @@ test("a due can't be collected twice over, and a sale is deleted only after aski
   const remove = main(page).getByRole("button", { name: /^Delete sale/ }).first();
   const name = (await remove.getAttribute("aria-label")) ?? "";
   await remove.click();
-  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   await remove.click();
+  await page.getByRole("dialog").getByLabel(/Why are you removing this/).fill("Duplicate ledger entry");
   await page.getByRole("dialog").getByRole("button", { name: "Delete Sale" }).click();
   await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   await expect(page).toHaveURL("/sales?tab=all&page=2");
@@ -220,21 +256,24 @@ test("a login that runs out during a memo loses nothing", async ({ browser }) =>
 
 test("assigns multiple co-staff to a single service row without splitting or doubling the bill", async ({ page }) => {
   await page.goto("/sales/new");
-  await page.getByLabel("Row 1 Staff").selectOption("7"); // Sumon Sarkar
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
   await page.getByLabel("Row 1 Car Name").fill("Toyota Land Cruiser");
-  await page.getByLabel("Row 1 Vehicle Color").selectOption("black");
-  await page.getByLabel("Row 1 Service").selectOption("7"); // Full Wash (Sedan) ৳500
-  await page.getByLabel("Row 1 Payment Status").selectOption("nagad");
+  await pick(page, "Row 1 Vehicle Color", "Black");
+  await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
+  await page.getByLabel("Row 1 Payment Status").click();
+  await expect(page.locator('[role="listbox"] img[src="/images/bkash-logo.png"]')).toBeVisible();
+  await expect(page.locator('[role="listbox"] img[src="/images/nagad-logo.png"]')).toBeVisible();
+  await page.getByRole("option", { name: "Nagad Paid" }).click();
 
   // Add two co-staff to Row 1, then remove the second
-  await page.getByLabel("Row 1 Add Co-Staff").selectOption("8"); // Fahim Chowdhury
-  await page.getByLabel("Row 1 Add Co-Staff").selectOption("9"); // Sakib Uddin
-  await expect(main(page)).toContainText("3 staff assigned to this service");
+  await pick(page, "Row 1 Add Co-Staff", "Fahim Chowdhury");
+  await pick(page, "Row 1 Add Co-Staff", "Sakib Uddin");
+  await expect(main(page)).toContainText("3 staff assigned");
   await page.getByRole("button", { name: "Remove Sakib Uddin from row 1" }).click();
-  await expect(main(page)).toContainText("2 staff assigned to this service");
+  await expect(main(page)).toContainText("2 staff assigned");
 
   await page.keyboard.press("Control+Enter");
-  await expect(page.getByRole("dialog")).toContainText("1 service row(s)");
+  await expect(page.getByRole("dialog")).toContainText("1 car row (1 service)");
   await expect(page.getByRole("dialog")).toContainText("৳ 500.00");
   await page.keyboard.press("Enter");
 
@@ -249,30 +288,308 @@ test("assigns multiple co-staff to a single service row without splitting or dou
   await expect(main(page)).toContainText("Sumon Sarkar, Fahim Chowdhury");
 });
 
-test("adds multiple services to a single vehicle in 1 click and saves them under one memo", async ({ page }) => {
+test("adds multiple services and co-staff to a single car row and keeps Add Row blank", async ({ page }) => {
   await page.goto("/sales/new");
-  await page.getByLabel("Row 1 Staff").selectOption("7");
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
   await page.getByLabel("Row 1 Car Name").fill("Toyota Harrier");
-  await page.getByLabel("Row 1 Vehicle Color").selectOption("white");
-  await page.getByLabel("Row 1 Service").selectOption("7"); // Full Wash (Sedan) ৳500
-  await page.getByLabel("Row 1 Payment Status").selectOption("cash");
+  await pick(page, "Row 1 Vehicle Color", /^White$/);
+  await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
+  await pick(page, "Row 1 Payment Status", "Cash Paid");
 
-  // Add a 2nd and 3rd service directly for the same vehicle without retyping car/color/staff
-  await page.getByLabel("Row 1 Add Another Service For This Vehicle").selectOption("11"); // Engine Oil Change ৳300
-  await page.getByLabel("Row 2 Add Another Service For This Vehicle").selectOption("13"); // Regular Polish (Sedan) ৳2500
+  // Add co-staff and multiple services directly on the SAME single car row
+  await pick(page, "Row 1 Add Co-Staff", "Fahim Chowdhury");
+  await pick(page, "Row 1 Add Co-Staff", "Sakib Uddin");
+  await pick(page, "Row 1 Add More Services", /^Engine Oil Change/); // ৳300
+  await pick(page, "Row 1 Add More Services", /^Regular Polish \(Sedan\)/); // ৳2500
 
-  await expect(page.getByLabel("Row 2 Car Name")).toHaveValue("Toyota Harrier");
-  await expect(page.getByLabel("Row 3 Car Name")).toHaveValue("Toyota Harrier");
-  await expect(main(page)).toContainText("3 services");
-  await expect(main(page)).toContainText("৳ 3,300.00");
+  // Must stay on 1 single car row (NOT creating extra rows!) and auto-sum totals
+  await expect(page.getByLabel("Row 2 Car Name")).toHaveCount(0);
+  await expect(page.getByLabel("Row 1 Gross Total")).toHaveValue("3300");
+  await expect(page.getByLabel("Row 1 Amount Paid")).toHaveValue("3300.00");
+  await expect(main(page)).toContainText("1 car · 3 services");
+
+  // Removing a service pill subtracts its charge cleanly; re-adding restores it
+  await page.getByRole("button", { name: "Remove Engine Oil Change from row 1" }).click();
+  await expect(page.getByLabel("Row 1 Gross Total")).toHaveValue("3000");
+  await pick(page, "Row 1 Add More Services", /^Engine Oil Change/);
+  await expect(page.getByLabel("Row 1 Gross Total")).toHaveValue("3300");
+
+  // Clicking + Add Row opens a completely fresh blank car row without modifying Row 1
+  await page.getByRole("button", { name: "Add Row" }).click();
+  await expect(page.getByLabel("Row 2 Car Name")).toHaveValue("");
+  await expect(page.getByLabel("Row 2 Vehicle Color")).toHaveAttribute("data-value", "");
+  await expect(page.getByLabel("Row 2 Customer Mobile")).toHaveValue("01");
+  await expect(page.getByLabel("Row 2 Service")).toHaveAttribute("data-value", "");
+  await page.getByLabel("Row 2 Car Name").fill("Honda Civic");
+  await expect(page.getByLabel("Row 1 Car Name")).toHaveValue("Toyota Harrier");
+  await page.getByRole("button", { name: "Remove row 2" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Entered by mistake" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove Row" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
 
   await page.keyboard.press("Control+Enter");
-  await expect(page.getByRole("dialog")).toContainText("3 service row(s)");
+  await expect(page.getByRole("dialog")).toContainText("1 car row (3 services)");
   await expect(page.getByRole("dialog")).toContainText("৳ 3,300.00");
   await page.keyboard.press("Enter");
 
   await expect(page).toHaveURL("/sales?tab=today");
-  await expect(main(page).getByText("Toyota Harrier")).toHaveCount(3);
-  await expect(main(page)).toContainText("Engine Oil Change");
+  const todayRow = main(page).locator("tr", { hasText: "Toyota Harrier" });
+  await expect(todayRow).toHaveCount(1);
+  await expect(todayRow).toContainText("Full Wash (Sedan), Regular Polish (Sedan), Engine Oil Change");
+  await expect(todayRow).toContainText("Sumon Sarkar, Fahim Chowdhury, Sakib Uddin");
+  await expect(todayRow).toContainText("৳ 3,300.00");
+
+  // All 3 services receive proportional revenue credit in Sales By Service
+  const d = today();
+  await page.goto(`/sales?tab=by-service&start=${d}&end=${d}`);
+  await expect(main(page)).toContainText("Full Wash (Sedan)");
   await expect(main(page)).toContainText("Regular Polish (Sedan)");
+  await expect(main(page)).toContainText("Engine Oil Change");
+});
+
+test("counts paid rows live on Dashboard and Sales Ledger before Confirm & Save, updates on edit/unpaid, persists across visits, and finalizes without double-counting", async ({ page }) => {
+  await page.goto("/sales/new");
+
+  // Row 1: Toyota Premio marked bKash Paid -> must count live immediately without clicking Confirm & Save
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
+  await page.getByLabel("Row 1 Car Name").fill("Toyota Premio Live");
+  await pick(page, "Row 1 Vehicle Color", /^White$/);
+  await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
+  await pick(page, "Row 1 Payment Status", "bKash Paid");
+  await expect(main(page).getByText("Counted", { exact: true })).toHaveCount(1);
+
+  // Row 2: Honda Fit left Unpaid for end-of-day closing
+  await page.getByRole("button", { name: "Add Row" }).click();
+  await pick(page, "Row 2 Staff", "Fahim Chowdhury");
+  await page.getByLabel("Row 2 Customer Mobile").fill("01819283746");
+  await page.getByLabel("Row 2 Car Name").fill("Honda Fit Closing");
+  await pick(page, "Row 2 Vehicle Color", "Black");
+  await pick(page, "Row 2 Service", /^Engine Oil Change/); // ৳300
+
+  // Leave /sales/new WITHOUT clicking Confirm & Save -> Row 1 must ALREADY appear on Today's Sales Ledger
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("link", { name: "Today's Sales" }).click();
+  await expect(page).toHaveURL("/sales?tab=today");
+  await expect(main(page).locator("tr", { hasText: "Toyota Premio Live" })).toHaveCount(1);
+  await expect(main(page).locator("tr", { hasText: "Toyota Premio Live" })).toContainText("৳ 500.00");
+  await expect(main(page).locator("tr", { hasText: "Honda Fit Closing" })).toHaveCount(0);
+
+  // Dashboard also reflects the live bKash sale immediately
+  await page.goto("/");
+  await expect(main(page)).toContainText("bKash:");
+
+  // Return to /sales/new -> entire daily sheet (counted Row 1 + unpaid Row 2) is restored
+  await page.goto("/sales/new");
+  await expect(page.getByLabel("Row 1 Car Name")).toHaveValue("Toyota Premio Live");
+  await expect(page.getByLabel("Row 2 Car Name")).toHaveValue("Honda Fit Closing");
+  await expect(main(page).getByText("Counted", { exact: true })).toHaveCount(1);
+
+  // Edit Row 1 mid-day: switch back to Unpaid (un-counts), then add 2nd service & switch to Nagad Paid
+  await pick(page, "Row 1 Payment Status", "Unpaid");
+  await expect(main(page).getByText("Counted", { exact: true })).toHaveCount(0);
+
+  await pick(page, "Row 1 Add More Services", /^Regular Polish \(Sedan\)/); // ৳2500 -> total ৳3000
+  await pick(page, "Row 1 Payment Status", "Nagad Paid");
+  await expect(main(page).getByText("Counted", { exact: true })).toHaveCount(1);
+  await expect(main(page)).toContainText("Nagad:");
+
+  // End-of-day Confirm & Save finalizes remaining Unpaid row without double-counting Row 1
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("dialog")).toContainText("2 car rows (3 services) — 1 already counted live —");
+  await expect(page.getByRole("dialog")).toContainText("৳ 3,000.00 and creating ৳ 300.00 in customer dues");
+  await page.keyboard.press("Enter");
+
+  await expect(page).toHaveURL("/sales?tab=today");
+  const liveRow = main(page).locator("tr", { hasText: "Toyota Premio Live" });
+  await expect(liveRow).toHaveCount(1);
+  await expect(liveRow).toContainText("Full Wash (Sedan), Regular Polish (Sedan)");
+  await expect(liveRow).toContainText("৳ 3,000.00");
+  await expect(main(page).locator("tr", { hasText: "Honda Fit Closing" })).toHaveCount(1);
+
+  await page.goto("/dues");
+  const dueRow = main(page).locator("tr", { hasText: "Honda Fit Closing" });
+  await expect(dueRow).toHaveCount(1);
+  await expect(dueRow).toContainText("৳ 300.00");
+});
+
+test("enforces Due Reference (4 authorized names) + bill photo upload to unlock Confirm & Save, groups under Counter Dues, and showcases collected Cash on New Sale Memo", async ({ page }) => {
+  await page.goto("/sales/new");
+
+  // Fill a vehicle row and switch Status to Due
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
+  await page.getByLabel("Row 1 Customer Mobile").fill("01755667788");
+  await page.getByLabel("Row 1 Car Name").fill("BMW X5 RefDue");
+  await pick(page, "Row 1 Vehicle Color", "Black");
+  await page.getByLabel("Row 1 Car Registration").fill("Metro-Gha 14-8899");
+  await pick(page, "Row 1 Service", /^Regular Polish \(Sedan\)/); // ৳2500
+  await pick(page, "Row 1 Payment Status", /^Due$/);
+
+  // Confirm & Save MUST be locked while Reference or Due bill photo is missing
+  await expect(main(page).getByRole("button", { name: "Confirm & Save" })).toBeDisabled();
+  await expect(main(page)).toContainText("Closing locked:");
+
+  // Reference picker accepts ONLY the 4 authorized names (Rafsun, Hamid, Ikti, Karim)
+  await page.getByLabel("Row 1 Due Reference").click();
+  await expect(page.getByRole("option")).toHaveCount(4);
+  for (const refName of ["Rafsun", "Hamid", "Ikti", "Karim"]) {
+    await expect(page.getByRole("option", { name: refName, exact: true })).toBeVisible();
+  }
+  await page.getByRole("option", { name: "Rafsun", exact: true }).click();
+
+  // Still locked until the Due bill photo is uploaded
+  await expect(main(page).getByRole("button", { name: "Confirm & Save" })).toBeDisabled();
+
+  // Upload a signed due bill photo directly -> unlocks Confirm & Save
+  const png1x1 = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
+    "base64"
+  );
+  await page.getByLabel("Row 1 Due Bill Photo").setInputFiles({
+    name: "signed-due-bill.png",
+    mimeType: "image/png",
+    buffer: png1x1,
+  });
+  await expect(main(page).getByRole("button", { name: "View Bill" })).toBeVisible();
+  await expect(main(page).getByRole("button", { name: "Confirm & Save" })).toBeEnabled();
+
+  await page.getByRole("button", { name: "Confirm & Save" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm & Save Memo" }).click();
+  await expect(page).toHaveURL("/sales?tab=today");
+
+  // Open Counter -> Dues via sidebar, filter by Rafsun, inspect uploaded bill, and add to Cash
+  await page.getByRole("link", { name: "Dues", exact: true }).click();
+  await expect(page).toHaveURL("/dues");
+  await main(page).getByRole("link", { name: /Rafsun.*Authorized Reference/ }).click();
+  await expect(page).toHaveURL("/dues?ref=Rafsun");
+
+  const refDueRow = main(page).locator("tr", { hasText: "BMW X5 RefDue" });
+  await expect(refDueRow).toHaveCount(1);
+  await expect(refDueRow).toContainText("Ref: Rafsun");
+  await expect(refDueRow).toContainText("৳ 2,500.00");
+
+  // View uploaded bill photo in modal
+  await refDueRow.getByRole("button", { name: "View Due Bill" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Authorized Reference: Rafsun");
+  await page.getByRole("button", { name: "Close due bill viewer" }).click();
+
+  // Add full due bill to Cash
+  await refDueRow.getByRole("button", { name: "Full" }).click();
+  await refDueRow.getByRole("button", { name: "Receive" }).click();
+  await expect(refDueRow).toHaveCount(0);
+
+  // Visit New Sale Memo -> collected due MUST showcase in Dues Added to Cash Register Today & Day Register Total
+  await page.goto("/sales/new");
+  await expect(main(page)).toContainText("Dues Added to Cash Register Today");
+  await expect(main(page)).toContainText("BMW X5 RefDue");
+  await expect(main(page)).toContainText("Ref: Rafsun");
+  await expect(main(page)).toContainText("+৳ 2,500.00");
+  await expect(main(page)).toContainText("Day Register Total");
+});
+
+test("blocks logout until Confirm & Save closes today's counter sheet", async ({ browser }) => {
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const page = await context.newPage();
+  try {
+    await page.goto("/login?next=/sales/new");
+    await signIn(page);
+    await expect(page).toHaveURL("/sales/new");
+
+    // Row 1: Cash Paid (live-counted)
+    await pick(page, "Row 1 Staff", "Sumon Sarkar");
+    await page.getByLabel("Row 1 Car Name").fill("Suzuki Swift Lock");
+    await pick(page, "Row 1 Vehicle Color", "White");
+    await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
+    await pick(page, "Row 1 Payment Status", /^Cash Paid$/);
+    await expect(main(page)).toContainText("1 row already live on Dashboard & Ledger");
+
+    // Row 2: Due (incomplete — locks Confirm & Save)
+    await page.getByRole("button", { name: "Add Row" }).click();
+    await pick(page, "Row 2 Staff", "Sumon Sarkar");
+    await page.getByLabel("Row 2 Car Name").fill("Toyota Vitz Lock");
+    await pick(page, "Row 2 Vehicle Color", "Black");
+    await pick(page, "Row 2 Service", /^Full Wash \(Sedan\)/); // ৳500
+    await pick(page, "Row 2 Payment Status", /^Due$/);
+    await expect(main(page).getByRole("button", { name: "Confirm & Save" })).toBeDisabled();
+
+    // 1. Clicking Out on /sales/new MUST be blocked
+    await page.getByRole("button", { name: "Out" }).click();
+    await expect(page.getByRole("dialog")).toContainText("Confirm & Save Required Before Sign Out");
+    await expect(page.getByRole("dialog")).toContainText("missing an authorized Reference");
+    await page.getByRole("dialog").getByRole("button", { name: "Back to Counter Sheet" }).click();
+    await expect(page).toHaveURL("/sales/new");
+
+    // 2. Navigating away to Dashboard MUST STILL block logout and link back to New Sale Memo
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+    await expect(page).toHaveURL("/");
+
+    await page.getByRole("button", { name: "Out" }).click();
+    await expect(page.getByRole("dialog")).toContainText("Confirm & Save Required Before Sign Out");
+    await page.getByRole("dialog").getByRole("button", { name: "Go to New Sale Memo" }).click();
+    await expect(page).toHaveURL("/sales/new");
+
+    // 3. Complete Due Reference + bill photo, then click Confirm & Save -> unlocks logout
+    await pick(page, "Row 2 Due Reference", /^Karim$/);
+    const png1x1 = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
+      "base64"
+    );
+    await page.getByLabel("Row 2 Due Bill Photo").setInputFiles({
+      name: "karim-due-bill.png",
+      mimeType: "image/png",
+      buffer: png1x1,
+    });
+    await expect(main(page).getByRole("button", { name: "Confirm & Save" })).toBeEnabled();
+
+    await page.getByRole("button", { name: "Confirm & Save" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Confirm & Save Memo" }).click();
+    await expect(page).toHaveURL("/sales?tab=today");
+
+    // 4. Logout now works cleanly
+    await page.getByRole("button", { name: "Out" }).click();
+    await expect(page).toHaveURL(/\/login/);
+  } finally {
+    await context.close();
+  }
+});
+
+test("requires a removal reason popup on Remove and displays reason, date/time, and car info under Reports -> Removed Data", async ({ page }) => {
+  await page.goto("/sales/new");
+
+  // Fill a live-counted paid vehicle on Row 1
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
+  await page.getByLabel("Row 1 Customer Mobile").fill("01788990011");
+  await page.getByLabel("Row 1 Car Name").fill("Nissan X-Trail Audit");
+  await pick(page, "Row 1 Vehicle Color", "Silver");
+  await page.getByLabel("Row 1 Car Registration").fill("Metro-Gha 22-4455");
+  await pick(page, "Row 1 Service", /^Regular Polish \(Sedan\)/); // ৳2500
+  await pick(page, "Row 1 Payment Status", /^Cash Paid$/);
+  await expect(main(page)).toContainText("1 row already live on Dashboard & Ledger");
+
+  // Click Remove -> reason popup opens and refuses empty submission
+  await page.getByRole("button", { name: "Remove row 1" }).click();
+  const dlg = page.getByRole("dialog");
+  await expect(dlg).toContainText("Nissan X-Trail Audit");
+  await dlg.getByRole("button", { name: "Remove Row" }).click();
+  await expect(dlg.getByRole("alert")).toContainText("explain why");
+
+  // Enter reason and confirm -> row resets to blank & un-counts live sale
+  await dlg.getByLabel(/Why are you removing this/).fill("Customer postponed polish to tomorrow");
+  await dlg.getByRole("button", { name: "Remove Row" }).click();
+  await expect(dlg).toBeHidden();
+  await expect(page.getByLabel("Row 1 Car Name")).toHaveValue("");
+
+  // Open Reports -> Removed Data via sidebar and verify full audit row
+  await page.getByRole("link", { name: "Removed Data", exact: true }).click();
+  await expect(page).toHaveURL("/reports/removed");
+
+  const auditRow = main(page).locator("tr", { hasText: "Nissan X-Trail Audit" });
+  await expect(auditRow).toHaveCount(1);
+  await expect(auditRow).toContainText(/silver/i);
+  await expect(auditRow).toContainText("Metro-Gha 22-4455");
+  await expect(auditRow).toContainText("01788990011");
+  await expect(auditRow).toContainText("Regular Polish (Sedan)");
+  await expect(auditRow).toContainText("Customer postponed polish to tomorrow");
+  await expect(auditRow).toContainText("Counter Row");
+  await expect(auditRow).toContainText(/AM|PM/);
 });

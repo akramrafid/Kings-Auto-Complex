@@ -47,7 +47,7 @@ function tableNames(file: string): string[] {
 /** Every row of the shop's data, with whole numbers and decimals told apart. */
 function shopData(file: string): Record<string, unknown[]> {
   const db = new DatabaseSync(file, { readOnly: true });
-  const tables = tableNames(file).filter((name) => name.startsWith("main_") || ["app_sale_meta", "app_sale_staff", "app_due_payment", "app_archived_entity"].includes(name));
+  const tables = tableNames(file).filter((name) => name.startsWith("main_") || ["app_sale_meta", "app_sale_staff", "app_sale_service", "app_due_payment", "app_due_meta", "app_archived_entity", "app_removed_sale"].includes(name));
   const data = Object.fromEntries(
     tables.map((name) => {
       const rows = db.prepare(`SELECT * FROM "${name}" ORDER BY rowid`);

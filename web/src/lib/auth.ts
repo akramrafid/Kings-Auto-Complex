@@ -3,6 +3,7 @@ import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb, runTransaction, type Db } from "@/lib/db";
+import { isMobileOrTabletHeaders } from "@/lib/device";
 
 export const SESSION_COOKIE_NAME = "kac_session";
 const SESSION_TTL_DAYS = 30;
@@ -18,12 +19,23 @@ export interface SessionUser {
   id: number;
   username: string;
   displayName: string;
+  allowMobileWrite: boolean;
+  readOnly: boolean;
 }
 
 export class UnauthorizedError extends Error {
   constructor(message = "Authentication required") {
     super(message);
     this.name = "UnauthorizedError";
+  }
+}
+
+export class ReadOnlyModeError extends Error {
+  constructor(
+    message = "View-only mode on mobile devices. Use the shop PC to make changes."
+  ) {
+    super(message);
+    this.name = "ReadOnlyModeError";
   }
 }
 
@@ -136,7 +148,11 @@ export async function authenticateCredentials(
     username: string;
     password_hash: string;
     display_name: string;
-  }>("SELECT id, username, password_hash, display_name FROM app_user WHERE username = ?", cleanUsername);
+    allow_mobile_write: number | null;
+  }>(
+    "SELECT id, username, password_hash, display_name, allow_mobile_write FROM app_user WHERE username = ?",
+    cleanUsername
+  );
 
   // Checked even for an unknown name, so the answer's speed doesn't reveal which names exist
   const isRight = verifyPassword(password, row?.password_hash ?? UNKNOWN_USER_HASH);
@@ -145,24 +161,29 @@ export async function authenticateCredentials(
     id: row.id,
     username: row.username,
     displayName: row.display_name,
+    allowMobileWrite: Number(row.allow_mobile_write ?? 0) === 1,
+    readOnly: false,
   };
 }
 
 export async function createSessionRecord(
   db: Db,
-  userId: number
+  userId: number,
+  options?: { readOnly?: boolean }
 ): Promise<{ token: string; expiresAt: Date }> {
   const token = crypto.randomBytes(32).toString("hex");
   const tokenHash = hashSessionToken(token);
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
+  const readOnlyFlag = options?.readOnly ? 1 : 0;
 
   // Prune expired sessions opportunistically
   await db.run("DELETE FROM app_session WHERE expires_at <= ?", new Date().toISOString());
   await db.run(
-    "INSERT INTO app_session (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+    "INSERT INTO app_session (token_hash, user_id, expires_at, read_only) VALUES (?, ?, ?, ?)",
     tokenHash,
     userId,
-    expiresAt.toISOString()
+    expiresAt.toISOString(),
+    readOnlyFlag
   );
 
   return { token, expiresAt };
@@ -180,9 +201,11 @@ export async function validateSessionToken(db: Db, token: string): Promise<Sessi
     id: number;
     username: string;
     display_name: string;
+    allow_mobile_write: number | null;
     expires_at: string;
+    read_only: number | null;
   }>(
-    `SELECT u.id, u.username, u.display_name, s.expires_at
+    `SELECT u.id, u.username, u.display_name, u.allow_mobile_write, s.expires_at, s.read_only
      FROM app_session s
      JOIN app_user u ON u.id = s.user_id
      WHERE s.token_hash = ?`,
@@ -195,10 +218,13 @@ export async function validateSessionToken(db: Db, token: string): Promise<Sessi
     return null;
   }
 
+  const allowMobileWrite = Number(row.allow_mobile_write ?? 0) === 1;
   return {
     id: row.id,
     username: row.username,
     displayName: row.display_name,
+    allowMobileWrite,
+    readOnly: allowMobileWrite ? false : Number(row.read_only ?? 0) === 1,
   };
 }
 
@@ -238,7 +264,13 @@ const getSessionCached = cache(async (): Promise<SessionUser | null> => {
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
   const db = await getDb();
-  return validateSessionToken(db, token);
+  const session = await validateSessionToken(db, token);
+  if (!session) return null;
+  const reqHeaders = await headers();
+  const readOnly = session.allowMobileWrite
+    ? false
+    : session.readOnly || isMobileOrTabletHeaders(reqHeaders);
+  return readOnly === session.readOnly ? session : { ...session, readOnly };
 });
 
 export async function getSession(): Promise<SessionUser | null> {
@@ -257,12 +289,28 @@ export async function requirePageSession(): Promise<SessionUser> {
 }
 
 /**
- * Use in Server Actions & Route Handlers: throws UnauthorizedError if unauthenticated.
+ * Use in write-only Server Component pages (create/edit/pay/move):
+ * redirects mobile/tablet view-only sessions to the corresponding read-only page.
+ */
+export async function requireWritePageSession(fallbackPath = "/"): Promise<SessionUser> {
+  const session = await requirePageSession();
+  if (session.readOnly) {
+    redirect(fallbackPath);
+  }
+  return session;
+}
+
+/**
+ * Use in mutating Server Actions & Route Handlers:
+ * throws UnauthorizedError if unauthenticated, or ReadOnlyModeError on mobile/tablet sessions.
  */
 export async function requireActionSession(): Promise<SessionUser> {
   const session = await getSession();
   if (!session) {
     throw new UnauthorizedError();
+  }
+  if (session.readOnly) {
+    throw new ReadOnlyModeError();
   }
   return session;
 }

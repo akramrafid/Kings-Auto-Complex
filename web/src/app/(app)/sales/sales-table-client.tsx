@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { Trash2 } from "@/components/ui/icons";
 import type { SaleListItem } from "@/server/sales";
 import { deleteSaleAction } from "@/app/actions/sales";
+import { pruneDeletedSaleFromCounterSheet } from "@/lib/counter-sheet";
 import { formatDateDisplay } from "@/lib/dates";
 import { formatTaka } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { RemoveReasonDialog } from "@/components/ui/remove-reason-dialog";
+import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
 
@@ -20,21 +22,24 @@ export function SalesLedgerTable({
   mode: "full" | "range";
 }) {
   const router = useRouter();
+  const readOnly = useReadOnly();
   const { toast } = useToast();
   const [targetSale, setTargetSale] = useState<SaleListItem | null>(null);
   const [isPending, save] = useSave();
 
-  const handleDelete = () => {
+  const handleDelete = (reason: string) => {
     if (!targetSale) return;
     const id = targetSale.saleId;
+    const memoId = targetSale.memoId;
     save(async () => {
       setTargetSale(null);
-      const res = await deleteSaleAction(id);
+      const res = await deleteSaleAction(id, reason);
       if (!res.ok) {
         toast(res.error, "error");
         return;
       }
-      toast(`Deleted sale #${id} (Memo #${targetSale.memoId}).`, "success");
+      pruneDeletedSaleFromCounterSheet(id);
+      toast(`Removed sale #${id} (Memo #${memoId}) and logged to Reports → Removed Data.`, "success");
       router.refresh();
     });
   };
@@ -70,7 +75,7 @@ export function SalesLedgerTable({
                 <th>Service &amp; Staff</th>
                 <th className="text-right">Paid</th>
                 <th>Status</th>
-                <th className="no-print text-right">Actions</th>
+                {!readOnly ? <th className="no-print text-right">Actions</th> : null}
               </tr>
             ) : (
               <tr>
@@ -80,7 +85,7 @@ export function SalesLedgerTable({
                 <th>Service</th>
                 <th>Staff</th>
                 <th className="text-right">Amount Paid</th>
-                <th className="no-print text-right">Actions</th>
+                {!readOnly ? <th className="no-print text-right">Actions</th> : null}
               </tr>
             )}
           </thead>
@@ -88,7 +93,7 @@ export function SalesLedgerTable({
             {items.length === 0 ? (
               <tr>
                 <td
-                  colSpan={mode === "full" ? 11 : 7}
+                  colSpan={mode === "full" ? (readOnly ? 10 : 11) : readOnly ? 6 : 7}
                   className="py-10 text-center text-sm"
                   style={{ color: "var(--fg-muted)" }}
                 >
@@ -122,9 +127,9 @@ export function SalesLedgerTable({
                     </td>
                     <td className="font-mono text-xs">{sale.carReg || "—"}</td>
                     <td>
-                      <div className="font-medium">{sale.serviceName}</div>
+                      <div className="font-medium leading-snug">{sale.serviceName}</div>
                       {sale.staffName && sale.staffName !== "—" ? (
-                        <div className="text-[11px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
+                        <div className="text-[11px] mt-0.5 leading-snug" style={{ color: "var(--fg-muted)" }}>
                           {sale.staffName}
                         </div>
                       ) : null}
@@ -135,16 +140,18 @@ export function SalesLedgerTable({
                     <td>
                       <StatusBadge status={sale.paymentStatus} />
                     </td>
-                    <td className="no-print text-right">
-                      <button
-                        type="button"
-                        onClick={() => setTargetSale(sale)}
-                        className="kac-btn kac-btn-danger kac-btn-sm min-h-8 min-w-8 p-1.5"
-                        aria-label={`Delete sale ${sale.saleId}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </td>
+                    {!readOnly ? (
+                      <td className="no-print text-right">
+                        <button
+                          type="button"
+                          onClick={() => setTargetSale(sale)}
+                          className="kac-btn kac-btn-danger kac-btn-sm min-h-8 min-w-8 p-1.5"
+                          aria-label={`Delete sale ${sale.saleId}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    ) : null}
                   </tr>
                 ) : (
                   <tr key={sale.saleId}>
@@ -155,21 +162,23 @@ export function SalesLedgerTable({
                     <td className="whitespace-nowrap text-xs num">
                       {formatDateDisplay(sale.saleDate)}
                     </td>
-                    <td className="font-medium">{sale.serviceName}</td>
-                    <td>{sale.staffName}</td>
+                    <td className="font-medium leading-snug">{sale.serviceName}</td>
+                    <td className="leading-snug">{sale.staffName}</td>
                     <td className="text-right num font-semibold whitespace-nowrap">
                       {formatTaka(sale.amountPaid)}
                     </td>
-                    <td className="no-print text-right">
-                      <button
-                        type="button"
-                        onClick={() => setTargetSale(sale)}
-                        className="kac-btn kac-btn-danger kac-btn-sm min-h-8 min-w-8 p-1.5"
-                        aria-label={`Delete sale ${sale.saleId}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </td>
+                    {!readOnly ? (
+                      <td className="no-print text-right">
+                        <button
+                          type="button"
+                          onClick={() => setTargetSale(sale)}
+                          className="kac-btn kac-btn-danger kac-btn-sm min-h-8 min-w-8 p-1.5"
+                          aria-label={`Delete sale ${sale.saleId}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    ) : null}
                   </tr>
                 );
               })
@@ -178,17 +187,22 @@ export function SalesLedgerTable({
         </table>
       </div>
 
-      <ConfirmDialog
+      <RemoveReasonDialog
         open={Boolean(targetSale)}
         title={targetSale ? `Delete Sale #${targetSale.saleId} (Memo #${targetSale.memoId})?` : ""}
-        description={
+        summary={
           targetSale
-            ? `This permanently deletes "${targetSale.serviceName}" (${formatTaka(
-                targetSale.amountPaid
-              )}) dated ${formatDateDisplay(
-                targetSale.saleDate
-              )} along with any attached unpaid due record.`
-            : ""
+            ? [
+                targetSale.carName || "Vehicle",
+                targetSale.color,
+                targetSale.carReg,
+                targetSale.serviceName,
+                formatTaka(targetSale.amountPaid),
+                formatDateDisplay(targetSale.saleDate),
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined
         }
         confirmLabel="Delete Sale"
         pending={isPending}

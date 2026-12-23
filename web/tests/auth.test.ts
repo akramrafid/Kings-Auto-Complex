@@ -10,9 +10,11 @@ import {
   getSession,
   hashPassword,
   loginAttemptKey,
+  ReadOnlyModeError,
   recordFailedLogin,
   requireActionSession,
   requirePageSession,
+  requireWritePageSession,
   safeNextPath,
   SESSION_COOKIE_NAME,
   setSessionCookie,
@@ -20,14 +22,20 @@ import {
   validateSessionToken,
 } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
+import { isMobileOrTabletHeaders } from "@/lib/device";
 import { userMessage } from "@/lib/errors";
 import { proxy } from "@/proxy";
 import { copyOfAnonDb } from "./anon-db";
 
 const jar = vi.hoisted(() => new Map<string, { value: string; options?: Record<string, unknown> }>());
-const visitor = vi.hoisted(() => ({ address: "203.0.113.5" }));
+const visitor = vi.hoisted(() => ({ address: "203.0.113.5", userAgent: "" }));
 vi.mock("next/headers", () => ({
-  headers: async () => new Headers({ "x-real-ip": visitor.address }),
+  headers: async () =>
+    new Headers(
+      visitor.userAgent
+        ? { "x-real-ip": visitor.address, "user-agent": visitor.userAgent }
+        : { "x-real-ip": visitor.address }
+    ),
   cookies: async () => ({
     get: (name: string) => jar.get(name),
     set: (name: string, value: string, options: Record<string, unknown>) => jar.set(name, { value, options }),
@@ -61,6 +69,7 @@ describe("owner sign-in", () => {
       hashPassword(PASSWORD)
     );
     ownerId = inserted.lastInsertRowid;
+    visitor.userAgent = "";
     jar.clear();
   });
   afterEach(async () => {
@@ -166,6 +175,87 @@ describe("owner sign-in", () => {
     expect(await getSession()).toBeNull();
     expect(await validateSessionToken(db, token)).toBeNull(); // a copied cookie is dead too
     await (await getDb()).close(); // Windows can't delete the copy while the app's own connection is open
+  });
+
+  it("locks mobile and tablet sessions to view-only and blocks writes", async () => {
+    expect(
+      isMobileOrTabletHeaders(
+        new Headers({
+          "user-agent":
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+        })
+      )
+    ).toBe(true);
+    expect(
+      isMobileOrTabletHeaders(
+        new Headers({
+          "user-agent":
+            "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+        })
+      )
+    ).toBe(true);
+    expect(
+      isMobileOrTabletHeaders(new Headers({ "sec-ch-ua-mobile": "?1" }))
+    ).toBe(true);
+    expect(
+      isMobileOrTabletHeaders(
+        new Headers({
+          "user-agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        })
+      )
+    ).toBe(false);
+
+    const { token, expiresAt } = await createSessionRecord(db, ownerId, { readOnly: true });
+    const validated = await validateSessionToken(db, token);
+    expect(validated?.readOnly).toBe(true);
+
+    await setSessionCookie(token, expiresAt);
+    expect((await requirePageSession()).readOnly).toBe(true);
+    await expect(requireWritePageSession("/sales")).rejects.toThrow("redirected to /sales");
+    await expect(requireActionSession()).rejects.toBeInstanceOf(ReadOnlyModeError);
+    expect(userMessage(new ReadOnlyModeError())).toContain("View-only mode on mobile");
+
+    await clearSessionCookie();
+    await (await getDb()).close();
+  });
+
+  it("grants full write access on mobile devices to accounts with allow_mobile_write = 1", async () => {
+    const mobileUa =
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+    const fullAdmin = await db.run(
+      "INSERT INTO app_user (username, password_hash, display_name, allow_mobile_write) VALUES ('rafsun', ?, 'Rafsun', 1)",
+      hashPassword(PASSWORD)
+    );
+    const authUser = await authenticateCredentials(db, "Rafsun", PASSWORD);
+    expect(authUser).toMatchObject({
+      id: fullAdmin.lastInsertRowid,
+      username: "rafsun",
+      allowMobileWrite: true,
+      readOnly: false,
+    });
+
+    visitor.userAgent = mobileUa;
+    const { token, expiresAt } = await createSessionRecord(db, fullAdmin.lastInsertRowid, {
+      readOnly: false,
+    });
+    await setSessionCookie(token, expiresAt);
+
+    const pageSession = await requirePageSession();
+    expect(pageSession.allowMobileWrite).toBe(true);
+    expect(pageSession.readOnly).toBe(false);
+    expect((await requireWritePageSession("/sales")).username).toBe("rafsun");
+    expect((await requireActionSession()).username).toBe("rafsun");
+
+    // Standard owner on the exact same mobile device remains locked to view-only
+    await clearSessionCookie();
+    const ownerSession = await createSessionRecord(db, ownerId, { readOnly: true });
+    await setSessionCookie(ownerSession.token, ownerSession.expiresAt);
+    expect((await requirePageSession()).readOnly).toBe(true);
+    await expect(requireActionSession()).rejects.toBeInstanceOf(ReadOnlyModeError);
+
+    await clearSessionCookie();
+    await (await getDb()).close();
   });
 });
 

@@ -1,22 +1,229 @@
 "use client";
 
 import { useSave } from "@/lib/form-guards";
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { HandCoins, History } from "@/components/ui/icons";
-import type { DueRecord } from "@/server/dues";
+import {
+  Banknote,
+  CreditCard,
+  Eye,
+  HandCoins,
+  History,
+  Search,
+  X,
+} from "@/components/ui/icons";
+import {
+  DUE_COLLECTION_CHANNELS,
+  isDueReference,
+  type DueCollectionChannel,
+  type DueReference,
+} from "@/lib/constants";
+import type { DueRecord, ReferenceDueSummary } from "@/server/dues";
 import { collectDueAction } from "@/app/actions/dues";
 import { formatDateDisplay } from "@/lib/dates";
-import { formatTaka, toDecimal } from "@/lib/money";
+import { addMoney, formatTaka, toDecimal, toMoneyString } from "@/lib/money";
+import { PremiumSelect, type PremiumSelectOption } from "@/components/ui/premium-select";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 
-export function DuesTableClient({ items }: { items: DueRecord[] }) {
+type ReferenceFilter = DueReference | "legacy" | "all";
+
+function buildDuesHref(opts: {
+  q?: string;
+  pendingOnly?: boolean;
+  ref?: ReferenceFilter;
+}): string {
+  const sp = new URLSearchParams();
+  if (opts.pendingOnly) sp.set("filter", "pending");
+  if (opts.ref && opts.ref !== "all") sp.set("ref", opts.ref);
+  if (opts.q?.trim()) sp.set("q", opts.q.trim());
+  const qs = sp.toString();
+  return qs ? `/dues?${qs}` : "/dues";
+}
+
+function formatMobileCell(raw: string): { text: string; muted: boolean } {
+  const clean = raw.trim();
+  if (!clean || clean === "01" || clean === "—") {
+    return { text: "—", muted: true };
+  }
+  return { text: clean, muted: false };
+}
+
+const CHANNEL_OPTIONS: PremiumSelectOption[] = DUE_COLLECTION_CHANNELS.map((ch) => ({
+  value: ch.value,
+  label: ch.label,
+  leading:
+    ch.value === "cash" ? (
+      <span
+        className="kac-badge-jewel"
+        style={{ background: "linear-gradient(180deg, #169458 0%, #0d6e40 100%)" }}
+        aria-hidden="true"
+      >
+        <Banknote className="h-3 w-3" />
+      </span>
+    ) : ch.value === "bkash" ? (
+      <span
+        className="kac-badge-jewel"
+        style={{ background: "#ffffff", border: "1px solid rgba(226, 19, 110, 0.28)" }}
+        aria-hidden="true"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/images/bkash-logo.png"
+          alt=""
+          width={14}
+          height={14}
+          className="h-3.5 w-3.5 object-contain"
+        />
+      </span>
+    ) : ch.value === "nagad" ? (
+      <span
+        className="kac-badge-jewel"
+        style={{ background: "#ffffff", border: "1px solid rgba(242, 101, 34, 0.34)" }}
+        aria-hidden="true"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/images/nagad-logo.png"
+          alt=""
+          width={14}
+          height={14}
+          className="h-3.5 w-3.5 object-contain"
+        />
+      </span>
+    ) : (
+      <span
+        className="kac-badge-jewel"
+        style={{ background: "linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)" }}
+        aria-hidden="true"
+      >
+        <CreditCard className="h-3 w-3" />
+      </span>
+    ),
+}));
+
+const EXPOSURE_COLORS: Record<string, string> = {
+  Rafsun: "#f0be28",
+  Hamid: "#38bdf8",
+  Ikti: "#a78bfa",
+  Karim: "#34d399",
+  legacy: "#f87171",
+};
+
+export function DuesTableClient({
+  items,
+  referenceSummaries,
+  legacySummary,
+  initialReference = "all",
+  query = "",
+  pendingOnly = false,
+}: {
+  items: DueRecord[];
+  referenceSummaries: ReferenceDueSummary[];
+  legacySummary: { count: number; totalOutstanding: string };
+  initialReference?: ReferenceFilter;
+  query?: string;
+  pendingOnly?: boolean;
+}) {
   const router = useRouter();
+  const readOnly = useReadOnly();
   const { toast } = useToast();
+  const [activeReference, setActiveReference] = useState<ReferenceFilter>(initialReference);
   const [amounts, setAmounts] = useState<Record<number, string>>({});
+  const [channels, setChannels] = useState<Record<number, DueCollectionChannel>>({});
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [pendingId, setPendingId] = useState<number | null>(null);
+  const [billModal, setBillModal] = useState<{
+    image: string;
+    memoId: number;
+    carName: string;
+    referenceName: DueReference | null;
+  } | null>(null);
   const [, save] = useSave();
+
+  useEffect(() => {
+    const onPopState = () => {
+      const sp = new URLSearchParams(window.location.search);
+      const raw = sp.get("ref")?.trim() ?? "all";
+      const next: ReferenceFilter =
+        raw === "legacy" ? "legacy" : isDueReference(raw) ? raw : "all";
+      setActiveReference(next);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (!billModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setBillModal(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [billModal]);
+
+  const selectReference = (nextRef: ReferenceFilter) => {
+    setActiveReference(nextRef);
+    const nextHref = buildDuesHref({ q: query, pendingOnly, ref: nextRef });
+    if (typeof window !== "undefined") {
+      window.history.replaceState(window.history.state, "", nextHref);
+    }
+  };
+
+  const handleRefLinkClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    nextRef: ReferenceFilter
+  ) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    selectReference(nextRef);
+  };
+
+  const visibleItems = useMemo(() => {
+    if (activeReference === "all") return items;
+    if (activeReference === "legacy") return items.filter((d) => d.referenceName === null);
+    return items.filter((d) => d.referenceName === activeReference);
+  }, [items, activeReference]);
+
+  const visibleTotalOutstanding = useMemo(
+    () => toMoneyString(addMoney(...visibleItems.map((d) => d.remaining))),
+    [visibleItems]
+  );
+
+  const visibleTotalDec = useMemo(
+    () => toDecimal(visibleTotalOutstanding),
+    [visibleTotalOutstanding]
+  );
+
+  const totalAllCount = useMemo(
+    () => referenceSummaries.reduce((s, r) => s + r.count, 0) + legacySummary.count,
+    [referenceSummaries, legacySummary.count]
+  );
+
+  const exposureSegments = useMemo(() => {
+    const segments = [
+      ...referenceSummaries.map((r) => ({
+        key: r.reference,
+        label: r.reference,
+        amount: toDecimal(r.totalOutstanding),
+        color: EXPOSURE_COLORS[r.reference] ?? "#f0be28",
+      })),
+      ...(legacySummary.count > 0
+        ? [
+            {
+              key: "legacy",
+              label: "Legacy",
+              amount: toDecimal(legacySummary.totalOutstanding),
+              color: EXPOSURE_COLORS.legacy,
+            },
+          ]
+        : []),
+    ];
+    const sum = segments.reduce((acc, s) => acc.plus(s.amount), toDecimal(0));
+    return { segments, sum };
+  }, [referenceSummaries, legacySummary]);
 
   const handleCollect = (due: DueRecord) => {
     const raw = amounts[due.dueId]?.trim() ?? "";
@@ -30,12 +237,17 @@ export function DuesTableClient({ items }: { items: DueRecord[] }) {
       return;
     }
 
+    const paymentMethod = channels[due.dueId] ?? "cash";
+    const channelLabel =
+      DUE_COLLECTION_CHANNELS.find((c) => c.value === paymentMethod)?.label ?? "Cash";
+
     setPendingId(due.dueId);
     save(async () => {
       setPendingId(null);
       const res = await collectDueAction({
         dueId: due.dueId,
         amount: Number(parsed.toFixed(2)),
+        paymentMethod,
       });
       if (!res.ok) {
         toast(res.error, "error");
@@ -43,7 +255,7 @@ export function DuesTableClient({ items }: { items: DueRecord[] }) {
       }
       setAmounts((prev) => ({ ...prev, [due.dueId]: "" }));
       toast(
-        `Collected ${formatTaka(parsed)} on Memo #${due.memoId}. Remaining: ${formatTaka(
+        `Added ${formatTaka(parsed)} to ${channelLabel} (Memo #${due.memoId} — shown on New Sale Memo). Remaining: ${formatTaka(
           res.newRemaining
         )}.`,
         "success"
@@ -53,146 +265,705 @@ export function DuesTableClient({ items }: { items: DueRecord[] }) {
   };
 
   return (
-    <div className="kac-sheet overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="kac-table">
-          <thead>
-            <tr>
-              <th>Memo</th>
-              <th>Due ID</th>
-              <th>Date</th>
-              <th>Mobile</th>
-              <th>Car &amp; Service</th>
-              <th className="text-right">Due Total</th>
-              <th className="text-right">Received</th>
-              <th className="text-right">Remaining</th>
-              <th className="w-72">Collect Payment</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.length === 0 ? (
-              <tr>
-                <td colSpan={9} className="py-12 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
-                  No outstanding customer dues match this filter.
-                </td>
-              </tr>
-            ) : (
-              items.map((due) => {
-                const isBusy = pendingId === due.dueId;
-                const val = amounts[due.dueId] ?? "";
-                const showHistory = expandedId === due.dueId;
+    <>
+      {/* Flagship Obsidian Receivables Command Deck */}
+      <section className="kac-exec-deck">
+        {/* Top Deck Header */}
+        <div className="px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08]">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl sm:text-[24px] font-bold tracking-[-0.025em] text-white">
+                Counter Dues
+              </h1>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-semibold text-[#F5CA4C] num">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#34d399]" aria-hidden="true" />
+                {totalAllCount} {totalAllCount === 1 ? "open bill" : "open bills"}
+              </span>
+            </div>
+            <p className="mt-1 text-xs sm:text-[13px] text-[#B5B2A8] max-w-[66ch]">
+              Authorized credit ledger for Rafsun, Hamid, Ikti &amp; Karim with signed bill proof.
+            </p>
+          </div>
 
-                return (
-                  <React.Fragment key={due.dueId}>
-                    <tr>
-                      <td className="font-mono font-bold">#{due.memoId}</td>
-                      <td className="font-mono text-xs" style={{ color: "var(--fg-muted)" }}>
-                        {due.dueId}
-                      </td>
-                      <td className="num text-xs whitespace-nowrap">
-                        {formatDateDisplay(due.dueDate)}
-                      </td>
-                      <td className="font-mono text-xs">{due.customerMobile || "—"}</td>
-                      <td>
-                        <div className="font-medium leading-snug">{due.carName || "—"}</div>
-                        <div className="text-xs" style={{ color: "var(--fg-muted)" }}>
-                          {due.serviceName}
-                          {due.carReg ? ` · ${due.carReg}` : ""}
-                        </div>
-                      </td>
-                      <td className="text-right num font-medium">{formatTaka(due.dueTotal)}</td>
-                      <td className="text-right num text-xs" style={{ color: "var(--success-fg)" }}>
-                        <div>{formatTaka(due.dueReceived)}</div>
-                        {due.payments.length > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => setExpandedId(showHistory ? null : due.dueId)}
-                            className="inline-flex items-center gap-1 underline text-[11px] mt-0.5 cursor-pointer"
-                            style={{ color: "var(--fg-muted)" }}
-                          >
-                            <History className="h-3 w-3" />
-                            {due.payments.length} log{due.payments.length === 1 ? "" : "s"}
-                          </button>
-                        ) : null}
-                      </td>
-                      <td
-                        className="text-right num font-bold"
-                        style={{ color: "var(--status-unpaid-fg)" }}
-                      >
-                        {formatTaka(due.remaining)}
-                      </td>
-                      <td>
-                        <form
-                          className="flex items-center gap-1.5"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            handleCollect(due);
-                          }}
+          <div
+            className="inline-flex items-center gap-1 rounded-[10px] border border-white/10 bg-white/[0.05] p-1 shrink-0"
+            role="group"
+            aria-label="Due balance scope"
+          >
+            <Link
+              href={buildDuesHref({ q: query, pendingOnly: false, ref: activeReference })}
+              prefetch={false}
+              aria-current={!pendingOnly ? "page" : undefined}
+              className="rounded-[7px] px-3 py-1.5 text-xs font-semibold transition-colors"
+              style={
+                !pendingOnly
+                  ? {
+                      backgroundColor: "#F0BE28",
+                      color: "#111214",
+                      boxShadow: "0 1px 2px rgba(0, 0, 0, 0.35)",
+                    }
+                  : { color: "#D5D3CB" }
+              }
+            >
+              Outstanding
+            </Link>
+            <Link
+              href={buildDuesHref({ q: query, pendingOnly: true, ref: activeReference })}
+              prefetch={false}
+              aria-current={pendingOnly ? "page" : undefined}
+              className="rounded-[7px] px-3 py-1.5 text-xs font-semibold transition-colors"
+              style={
+                pendingOnly
+                  ? {
+                      backgroundColor: "#F0BE28",
+                      color: "#111214",
+                      boxShadow: "0 1px 2px rgba(0, 0, 0, 0.35)",
+                    }
+                  : { color: "#D5D3CB" }
+              }
+            >
+              Pending Only
+            </Link>
+          </div>
+        </div>
+
+        {/* Integrated 5-Column Reference Telemetry Strip */}
+        <div
+          aria-label="Dues by Authorized Reference"
+          className="grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08]"
+        >
+          {referenceSummaries.map((refSummary) => {
+            const isActive = activeReference === refSummary.reference;
+            const nextRef: ReferenceFilter = isActive ? "all" : refSummary.reference;
+            const hasOpen = toDecimal(refSummary.totalOutstanding).gt(0);
+
+            return (
+              <a
+                key={refSummary.reference}
+                href={buildDuesHref({ q: query, pendingOnly, ref: nextRef })}
+                onClick={(e) => handleRefLinkClick(e, nextRef)}
+                aria-current={isActive ? "page" : undefined}
+                className="group relative px-4 py-3.5 flex flex-col justify-between gap-2.5 transition-colors hover:bg-white/[0.05] focus-visible:outline-offset-[-2px]"
+                style={
+                  isActive
+                    ? {
+                        backgroundColor: "rgba(240, 190, 40, 0.12)",
+                        boxShadow: "inset 0 2px 0 #F0BE28",
+                      }
+                    : undefined
+                }
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="inline-flex items-center justify-center h-7 w-7 rounded-full font-bold text-[11px] shrink-0 transition-colors"
+                      style={
+                        isActive
+                          ? {
+                              backgroundColor: "#F0BE28",
+                              color: "#111214",
+                            }
+                          : {
+                              backgroundColor: "rgba(240, 190, 40, 0.14)",
+                              color: "#F5CA4C",
+                              border: "1px solid rgba(240, 190, 40, 0.25)",
+                            }
+                      }
+                      aria-hidden="true"
+                    >
+                      {refSummary.reference[0]}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-bold tracking-tight text-white leading-tight truncate">
+                        {refSummary.reference}
+                      </div>
+                      <div className="text-[10.5px] text-[#A8A59E] leading-tight truncate">
+                        Authorized Reference
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold num shrink-0"
+                    style={
+                      hasOpen
+                        ? {
+                            backgroundColor: "rgba(248, 113, 113, 0.16)",
+                            color: "#FCA5A5",
+                            border: "1px solid rgba(248, 113, 113, 0.3)",
+                          }
+                        : {
+                            backgroundColor: "rgba(255, 255, 255, 0.06)",
+                            color: "#A8A59E",
+                            border: "1px solid rgba(255, 255, 255, 0.08)",
+                          }
+                    }
+                  >
+                    {refSummary.count} {refSummary.count === 1 ? "bill" : "bills"}
+                  </span>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-2 pt-1">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#9C9990]">
+                    {isActive ? "Active Filter" : "Open Due"}
+                  </span>
+                  <span
+                    className="num text-lg font-bold tracking-tight"
+                    style={{ color: hasOpen ? "#FCA5A5" : "#D5D3CB" }}
+                  >
+                    {formatTaka(refSummary.totalOutstanding)}
+                  </span>
+                </div>
+              </a>
+            );
+          })}
+
+          {/* Column 5: Focal Total / Active Receivable Readout */}
+          <div className="col-span-2 lg:col-span-1 px-5 py-4 bg-white/[0.03] flex flex-row lg:flex-col items-baseline lg:items-end justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.11em] text-[#F5CA4C]">
+              <HandCoins className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {activeReference === "all"
+                  ? "Total Receivable"
+                  : activeReference === "legacy"
+                    ? "Legacy Receivable"
+                    : `${activeReference}'s Due`}
+              </span>
+            </div>
+            <div className="text-right">
+              <div
+                className="num text-2xl sm:text-[26px] font-bold tracking-tight leading-none"
+                style={{ color: visibleTotalDec.gt(0) ? "#FCA5A5" : "#6EE7B7" }}
+              >
+                {formatTaka(visibleTotalOutstanding)}
+              </div>
+              <div className="mt-1 text-[11px] text-[#B5B2A8] num">
+                {visibleItems.length} {visibleItems.length === 1 ? "bill shown" : "bills shown"}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Deck Sync & Exposure Ribbon */}
+        <div className="px-5 sm:px-6 py-2.5 border-t border-white/[0.08] bg-black/25 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-start sm:items-center gap-2 text-[#C9C7C0]">
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-[#34d399] shrink-0 mt-1.5 sm:mt-0"
+              aria-hidden="true"
+            />
+            <span>
+              Collections received in Cash sync straight into today&apos;s{" "}
+              <strong className="text-white font-semibold">New Sale Memo</strong> cash drawer.
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div
+              className="h-1.5 w-36 rounded-full overflow-hidden flex gap-0.5 bg-white/10"
+              aria-hidden="true"
+            >
+              {exposureSegments.sum.gt(0) ? (
+                exposureSegments.segments.map((seg) => {
+                  const pct = seg.amount.dividedBy(exposureSegments.sum).times(100).toNumber();
+                  if (pct <= 0) return null;
+                  return (
+                    <span
+                      key={seg.key}
+                      style={{ width: `${Math.max(4, pct)}%`, backgroundColor: seg.color }}
+                      className="h-full rounded-full"
+                    />
+                  );
+                })
+              ) : (
+                <span className="h-full w-full bg-[#34d399]/60 rounded-full" />
+              )}
+            </div>
+            <span className="text-[11px] text-[#A8A59E] num">
+              {legacySummary.count > 0 ? `${legacySummary.count} legacy` : "100% referenced"}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Unified Precision Receivables Ledger Sheet */}
+      <section className="kac-sheet overflow-hidden">
+        {/* Integrated Filter & Search Toolbar */}
+        <div
+          className="px-4 sm:px-5 py-3 border-b flex flex-wrap items-center justify-between gap-3"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-subtle)",
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <nav aria-label="Filter dues by reference" className="kac-tablist">
+              <a
+                href={buildDuesHref({ q: query, pendingOnly, ref: "all" })}
+                onClick={(e) => handleRefLinkClick(e, "all")}
+                aria-current={activeReference === "all" ? "page" : undefined}
+                className="kac-tab py-1.5 px-3 text-xs"
+              >
+                All ({totalAllCount})
+              </a>
+              {legacySummary.count > 0 ? (
+                <a
+                  href={buildDuesHref({ q: query, pendingOnly, ref: "legacy" })}
+                  onClick={(e) => handleRefLinkClick(e, "legacy")}
+                  aria-current={activeReference === "legacy" ? "page" : undefined}
+                  className="kac-tab py-1.5 px-3 text-xs"
+                >
+                  Legacy / Unassigned ({legacySummary.count})
+                </a>
+              ) : null}
+            </nav>
+
+            {activeReference !== "all" && activeReference !== "legacy" ? (
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold"
+                style={{
+                  backgroundColor: "var(--gold-soft)",
+                  borderColor: "var(--border-strong)",
+                  color: "var(--gold-text)",
+                }}
+              >
+                <span>Reference: {activeReference}</span>
+                <button
+                  type="button"
+                  onClick={() => selectReference("all")}
+                  aria-label={`Clear ${activeReference} reference filter`}
+                  className="inline-flex items-center justify-center rounded-full h-4.5 w-4.5 hover:opacity-75 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ) : null}
+          </div>
+
+          <form
+            method="GET"
+            action="/dues"
+            className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-auto"
+          >
+            {pendingOnly ? <input type="hidden" name="filter" value="pending" /> : null}
+            {activeReference !== "all" ? (
+              <input type="hidden" name="ref" value={activeReference} />
+            ) : null}
+            <div className="relative flex-1 sm:flex-initial sm:w-72">
+              <Search
+                className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                style={{ color: "var(--fg-muted)" }}
+                aria-hidden="true"
+              />
+              <label htmlFor="dues-search" className="sr-only">
+                Search dues by mobile, car name, reference, or memo number
+              </label>
+              <input
+                id="dues-search"
+                name="q"
+                type="search"
+                defaultValue={query}
+                placeholder="Car, reg #, mobile, ref, or memo #..."
+                className="kac-input kac-input-compact pl-8 w-full"
+              />
+            </div>
+            <button type="submit" className="kac-btn kac-btn-secondary kac-btn-sm h-9 px-3">
+              Search
+            </button>
+            {query ? (
+              <Link
+                href={buildDuesHref({ pendingOnly, ref: "all" })}
+                prefetch={false}
+                className="kac-btn kac-btn-ghost kac-btn-sm h-9 px-2.5"
+              >
+                Reset
+              </Link>
+            ) : null}
+          </form>
+        </div>
+
+        {/* Precision Receivables Table */}
+        <div className="overflow-x-auto">
+          <table className="kac-table [&_thead_th]:px-2.5 [&_tbody_td]:px-2.5 [&_thead_th:first-child]:pl-4 [&_tbody_td:first-child]:pl-4 [&_thead_th:last-child]:pr-4 [&_tbody_td:last-child]:pr-4">
+            <thead>
+              <tr>
+                <th>Memo &amp; Ref</th>
+                <th>ID</th>
+                <th>Date</th>
+                <th>Mobile</th>
+                <th>Vehicle · Service</th>
+                <th className="text-right">Total</th>
+                <th className="text-right">Paid</th>
+                <th className="text-right">Remaining</th>
+                {!readOnly ? <th className="w-[19.5rem]">Add to Cash / Collect</th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {visibleItems.length === 0 ? (
+                <tr>
+                  <td colSpan={readOnly ? 8 : 9} className="py-14 px-6 text-center">
+                    <div className="inline-flex flex-col items-center gap-2 max-w-sm">
+                      <span className="kac-icon-plate kac-icon-plate-lg" aria-hidden="true">
+                        <HandCoins className="h-4.5 w-4.5" />
+                      </span>
+                      <div className="text-sm font-semibold">
+                        {activeReference !== "all" && activeReference !== "legacy"
+                          ? `No open dues under ${activeReference}`
+                          : "No outstanding dues match this view"}
+                      </div>
+                      <p className="text-xs leading-relaxed" style={{ color: "var(--fg-muted)" }}>
+                        {activeReference !== "all"
+                          ? "All bills for this filter are settled, or switch back to All to inspect every credit bill."
+                          : "When a row is marked Due on New Sale Memo with an authorized Reference and bill photo, it appears here."}
+                      </p>
+                      {activeReference !== "all" ? (
+                        <button
+                          type="button"
+                          onClick={() => selectReference("all")}
+                          className="mt-1 kac-btn kac-btn-secondary kac-btn-sm"
                         >
-                          <label htmlFor={`due-pay-${due.dueId}`} className="sr-only">
-                            Amount received for due #{due.dueId}
-                          </label>
-                          <input
-                            id={`due-pay-${due.dueId}`}
-                            type="number"
-                            min="0.01"
-                            max={due.remaining}
-                            step="0.01"
-                            value={val}
-                            onChange={(e) =>
-                              setAmounts((prev) => ({ ...prev, [due.dueId]: e.target.value }))
-                            }
-                            placeholder={due.remaining}
-                            className="kac-input kac-input-compact num w-28 text-right"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setAmounts((prev) => ({ ...prev, [due.dueId]: due.remaining }))
-                            }
-                            className="kac-btn kac-btn-secondary kac-btn-sm px-2 text-xs"
-                            title="Fill full remaining balance"
-                          >
-                            Full
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={isBusy}
-                            className="kac-btn kac-btn-primary kac-btn-sm"
-                          >
-                            <HandCoins className="h-3.5 w-3.5" />
-                            {isBusy ? "..." : "Receive"}
-                          </button>
-                        </form>
-                      </td>
-                    </tr>
-                    {showHistory && due.payments.length > 0 ? (
+                          Show All Dues
+                        </button>
+                      ) : null}
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                visibleItems.map((due) => {
+                  const isBusy = pendingId === due.dueId;
+                  const val = amounts[due.dueId] ?? "";
+                  const ch = channels[due.dueId] ?? "cash";
+                  const showHistory = expandedId === due.dueId;
+                  const mobile = formatMobileCell(due.customerMobile);
+                  const carTitle = due.carName?.trim() || "Walk-in vehicle";
+
+                  return (
+                    <React.Fragment key={due.dueId}>
                       <tr>
-                        <td colSpan={9} className="px-6 py-2.5" style={{ backgroundColor: "var(--bg-subtle)" }}>
-                          <div className="text-xs font-semibold mb-1.5">Collection History</div>
-                          <ul className="space-y-1 text-xs">
-                            {due.payments.map((p) => (
-                              <li key={p.id} className="flex items-center gap-4 num">
-                                <span style={{ color: "var(--fg-muted)" }}>
-                                  {formatDateDisplay(p.paidDate)}
-                                </span>
-                                <span className="font-semibold" style={{ color: "var(--success-fg)" }}>
-                                  +{formatTaka(p.amount)}
-                                </span>
-                                {p.note ? <span style={{ color: "var(--fg-secondary)" }}>{p.note}</span> : null}
-                              </li>
-                            ))}
-                          </ul>
+                        <td className="align-middle whitespace-nowrap">
+                          <div className="font-bold num text-sm tracking-tight">#{due.memoId}</div>
+                          {due.referenceName ? (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold mt-1"
+                              style={{
+                                backgroundColor: "var(--gold-soft)",
+                                borderColor: "var(--border-strong)",
+                                color: "var(--gold-text)",
+                              }}
+                            >
+                              Ref: {due.referenceName}
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-medium mt-1"
+                              style={{
+                                backgroundColor: "var(--bg-subtle)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--fg-muted)",
+                              }}
+                            >
+                              Legacy
+                            </span>
+                          )}
                         </td>
+
+                        <td
+                          className="num text-xs align-middle whitespace-nowrap"
+                          style={{ color: "var(--fg-muted)" }}
+                        >
+                          #{due.dueId}
+                        </td>
+
+                        <td className="num text-xs whitespace-nowrap align-middle">
+                          {formatDateDisplay(due.dueDate)}
+                        </td>
+
+                        <td
+                          className="num text-xs align-middle whitespace-nowrap"
+                          style={{ color: mobile.muted ? "var(--fg-muted)" : "var(--fg-primary)" }}
+                        >
+                          {mobile.text}
+                        </td>
+
+                        <td className="align-middle">
+                          <div className="flex flex-wrap items-center gap-1.5 leading-snug">
+                            <span
+                              className="font-semibold text-sm"
+                              style={{
+                                color: due.carName?.trim()
+                                  ? "var(--fg-primary)"
+                                  : "var(--fg-muted)",
+                              }}
+                            >
+                              {carTitle}
+                            </span>
+                            {due.carColor ? (
+                              <span
+                                className="capitalize text-[11px] font-medium rounded px-1.5 py-0.5"
+                                style={{
+                                  backgroundColor: "var(--bg-subtle)",
+                                  color: "var(--fg-secondary)",
+                                }}
+                              >
+                                {due.carColor}
+                              </span>
+                            ) : null}
+                            {due.carReg ? (
+                              <span
+                                className="text-[11px] num"
+                                style={{ color: "var(--fg-muted)" }}
+                              >
+                                {due.carReg}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div
+                            className="text-xs leading-snug mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1"
+                            style={{ color: "var(--fg-secondary)" }}
+                          >
+                            <span>{due.serviceName}</span>
+                            {due.staffName && due.staffName !== "—" ? (
+                              <span className="text-[11px]" style={{ color: "var(--fg-muted)" }}>
+                                · {due.staffName}
+                              </span>
+                            ) : null}
+                            {due.billImage ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBillModal({
+                                    image: due.billImage!,
+                                    memoId: due.memoId,
+                                    carName: due.carName,
+                                    referenceName: due.referenceName,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-80"
+                                style={{
+                                  backgroundColor: "var(--gold-soft)",
+                                  borderColor: "var(--border-strong)",
+                                  color: "var(--gold-text)",
+                                }}
+                              >
+                                <Eye className="h-3 w-3" />
+                                View Due Bill
+                              </button>
+                            ) : null}
+                          </div>
+                        </td>
+
+                        <td className="text-right num font-medium align-middle whitespace-nowrap">
+                          <div>{formatTaka(due.dueTotal)}</div>
+                          {due.grossTotal &&
+                          toDecimal(due.grossTotal).gt(toDecimal(due.dueTotal)) ? (
+                            <div className="text-[10.5px]" style={{ color: "var(--fg-muted)" }}>
+                              Bill {formatTaka(due.grossTotal)}
+                            </div>
+                          ) : null}
+                        </td>
+
+                        <td
+                          className="text-right num text-xs align-middle whitespace-nowrap"
+                          style={{ color: "var(--success-fg)" }}
+                        >
+                          <div className="font-semibold">{formatTaka(due.dueReceived)}</div>
+                          {due.payments.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedId(showHistory ? null : due.dueId)}
+                              className="inline-flex items-center gap-1 underline text-[11px] mt-0.5 cursor-pointer"
+                              style={{ color: "var(--fg-muted)" }}
+                            >
+                              <History className="h-3 w-3" />
+                              {due.payments.length} log{due.payments.length === 1 ? "" : "s"}
+                            </button>
+                          ) : null}
+                        </td>
+
+                        <td className="text-right num align-middle whitespace-nowrap">
+                          <span
+                            className="inline-flex items-center rounded-md px-2 py-1 text-sm font-bold"
+                            style={{
+                              backgroundColor: "var(--status-unpaid-bg)",
+                              color: "var(--status-unpaid-fg)",
+                            }}
+                          >
+                            {formatTaka(due.remaining)}
+                          </span>
+                        </td>
+
+                        {!readOnly ? (
+                          <td className="align-middle">
+                            <form
+                              className="flex items-center gap-1.5 flex-nowrap"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                handleCollect(due);
+                              }}
+                            >
+                              <div className="flex items-center shrink-0">
+                                <label htmlFor={`due-pay-${due.dueId}`} className="sr-only">
+                                  Amount received for due #{due.dueId}
+                                </label>
+                                <input
+                                  id={`due-pay-${due.dueId}`}
+                                  type="number"
+                                  min="0.01"
+                                  max={due.remaining}
+                                  step="0.01"
+                                  value={val}
+                                  onChange={(e) =>
+                                    setAmounts((prev) => ({
+                                      ...prev,
+                                      [due.dueId]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={due.remaining}
+                                  className="kac-input kac-input-compact num w-[4.85rem] px-2 text-right rounded-r-none border-r-0"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAmounts((prev) => ({
+                                      ...prev,
+                                      [due.dueId]: due.remaining,
+                                    }))
+                                  }
+                                  className="kac-btn kac-btn-secondary kac-btn-sm rounded-l-none px-1.5 h-[34px] text-[11px] font-bold"
+                                  title="Fill full remaining balance"
+                                >
+                                  Full
+                                </button>
+                              </div>
+
+                              <div className="w-[6.35rem] shrink-0">
+                                <label htmlFor={`due-ch-${due.dueId}`} className="sr-only">
+                                  Payment channel for due #{due.dueId}
+                                </label>
+                                <PremiumSelect
+                                  id={`due-ch-${due.dueId}`}
+                                  value={ch}
+                                  options={CHANNEL_OPTIONS}
+                                  compact
+                                  minMenuWidth={145}
+                                  onChange={(nextCh) =>
+                                    setChannels((prev) => ({
+                                      ...prev,
+                                      [due.dueId]: nextCh as DueCollectionChannel,
+                                    }))
+                                  }
+                                />
+                              </div>
+
+                              <button
+                                type="submit"
+                                disabled={isBusy}
+                                className="kac-btn kac-btn-primary kac-btn-sm h-[34px] px-2.5 whitespace-nowrap shrink-0"
+                                title="Receive payment and showcase on today's New Sale Memo register"
+                              >
+                                <HandCoins className="h-3.5 w-3.5" />
+                                {isBusy ? "..." : "Receive"}
+                              </button>
+                            </form>
+                          </td>
+                        ) : null}
                       </tr>
-                    ) : null}
-                  </React.Fragment>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+                      {showHistory && due.payments.length > 0 ? (
+                        <tr>
+                          <td
+                            colSpan={readOnly ? 8 : 9}
+                            className="px-6 py-3"
+                            style={{ backgroundColor: "var(--bg-subtle)" }}
+                          >
+                            <div
+                              className="text-[11px] font-bold uppercase tracking-wider mb-1.5"
+                              style={{ color: "var(--fg-muted)" }}
+                            >
+                              Collection History
+                            </div>
+                            <ul className="space-y-1.5 text-xs">
+                              {due.payments.map((p) => (
+                                <li key={p.id} className="flex flex-wrap items-center gap-3 num">
+                                  <span style={{ color: "var(--fg-muted)" }}>
+                                    {formatDateDisplay(p.paidDate)}
+                                  </span>
+                                  <span
+                                    className="font-semibold"
+                                    style={{ color: "var(--success-fg)" }}
+                                  >
+                                    +{formatTaka(p.amount)}
+                                  </span>
+                                  <StatusBadge status={p.paymentMethod} />
+                                  {p.note ? (
+                                    <span style={{ color: "var(--fg-secondary)" }}>{p.note}</span>
+                                  ) : null}
+                                </li>
+                              ))}
+                            </ul>
+                          </td>
+                        </tr>
+                      ) : null}
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {billModal ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Due bill photo for Memo #${billModal.memoId}`}
+          className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/75 backdrop-blur-[2px]"
+          onClick={() => setBillModal(null)}
+        >
+          <div
+            className="kac-sheet max-w-2xl w-full overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="px-5 py-3.5 flex items-center justify-between gap-3 border-b"
+              style={{
+                backgroundColor: "#111214",
+                borderColor: "#262930",
+                color: "#F4F3EF",
+              }}
+            >
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-white truncate">
+                  Due Bill Proof · Memo #{billModal.memoId} ({billModal.carName || "Vehicle"})
+                </h2>
+                {billModal.referenceName ? (
+                  <p className="text-xs mt-0.5 text-[#F5CA4C]">
+                    Authorized Reference: <strong>{billModal.referenceName}</strong>
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => setBillModal(null)}
+                aria-label="Close due bill viewer"
+                className="p-1.5 rounded-lg text-[#D5D3CB] hover:bg-white/10 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div
+              className="p-4 flex items-center justify-center max-h-[75vh]"
+              style={{ backgroundColor: "var(--bg-subtle)" }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={billModal.image}
+                alt={`Signed due bill for Memo #${billModal.memoId}`}
+                className="max-h-[70vh] w-auto object-contain rounded-lg border"
+                style={{ borderColor: "var(--border-subtle)" }}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }

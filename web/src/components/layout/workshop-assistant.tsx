@@ -188,8 +188,12 @@ export function WorkshopAssistant() {
         <span className="kac-assistant-fab-dot" aria-hidden="true">
           <ChatDots className="h-3.5 w-3.5" />
         </span>
-        <span className="hidden sm:inline text-xs font-semibold tracking-[-0.01em]">
-          Assistant
+        <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold tracking-[-0.01em]">
+          <span>Assistant</span>
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-[#34d399]"
+            aria-hidden="true"
+          />
         </span>
       </button>
 

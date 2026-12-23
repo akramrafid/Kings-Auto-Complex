@@ -1,7 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import { ClipboardList } from "@/components/ui/icons";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { getNextJobcardOrderId } from "@/server/jobcards";
@@ -11,7 +11,7 @@ import { JobcardBuilderClient } from "./jobcard-builder-client";
 export const metadata = { title: "New Job Card" };
 
 export default async function NewJobcardPage() {
-  await requirePageSession();
+  await requireWritePageSession("/job-cards");
   const db = await getDb();
   const nextOrderId = await getNextJobcardOrderId(db);
   const today = todayInDhaka();

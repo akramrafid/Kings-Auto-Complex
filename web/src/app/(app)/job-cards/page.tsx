@@ -14,7 +14,7 @@ export default async function JobcardsListPage({
 }: {
   searchParams: Promise<{ q?: string }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const params = await searchParams;
   const query = params.q?.trim() ?? "";
   const db = await getDb();
@@ -26,10 +26,12 @@ export default async function JobcardsListPage({
         title="Workshop Job Cards"
         subtitle="Customer intake orders, inspection notes, and store/workshop parts requisitions."
         actions={
-          <Link href="/job-cards/new" className="kac-btn kac-btn-primary kac-btn-sm">
-            <Plus className="h-4 w-4" />
-            New Job Card
-          </Link>
+          !session.readOnly ? (
+            <Link href="/job-cards/new" className="kac-btn kac-btn-primary kac-btn-sm">
+              <Plus className="h-4 w-4" />
+              New Job Card
+            </Link>
+          ) : undefined
         }
       />
 

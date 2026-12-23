@@ -21,20 +21,22 @@ import {
 import type { GlobalSearchResult } from "@/server/reports";
 import { formatTaka } from "@/lib/money";
 import { formatDateDisplay } from "@/lib/dates";
+import { useReadOnly } from "@/components/layout/read-only-context";
 
 const QUICK_ROUTES = [
-  { label: "New Sale Memo", href: "/sales/new", hint: "Counter POS", icon: <Receipt className="h-4 w-4" /> },
-  { label: "New Job Card", href: "/job-cards/new", hint: "Workshop", icon: <ClipboardList className="h-4 w-4" /> },
-  { label: "New Estimate / Quotation", href: "/estimates/new", hint: "A4 Print", icon: <FileText className="h-4 w-4" /> },
-  { label: "Add Expenses", href: "/expenses/new", hint: "Money", icon: <Wallet className="h-4 w-4" /> },
-  { label: "Collect Customer Dues", href: "/dues", hint: "Money", icon: <HandCoins className="h-4 w-4" /> },
-  { label: "Pay Staff Salary", href: "/salary/pay", hint: "Payroll", icon: <Banknote className="h-4 w-4" /> },
-  { label: "Stock Buy / Sell", href: "/stock/move", hint: "Inventory", icon: <ArrowLeftRight className="h-4 w-4" /> },
+  { label: "New Sale Memo", href: "/sales/new", hint: "Counter POS", icon: <Receipt className="h-4 w-4" />, writeOnly: true },
+  { label: "New Job Card", href: "/job-cards/new", hint: "Workshop", icon: <ClipboardList className="h-4 w-4" />, writeOnly: true },
+  { label: "New Estimate / Quotation", href: "/estimates/new", hint: "A4 Print", icon: <FileText className="h-4 w-4" />, writeOnly: true },
+  { label: "Add Expenses", href: "/expenses/new", hint: "Money", icon: <Wallet className="h-4 w-4" />, writeOnly: true },
+  { label: "Counter Dues", href: "/dues", hint: "Counter", icon: <HandCoins className="h-4 w-4" /> },
+  { label: "Pay Staff Salary", href: "/salary/pay", hint: "Payroll", icon: <Banknote className="h-4 w-4" />, writeOnly: true },
+  { label: "Stock Buy / Sell", href: "/stock/move", hint: "Inventory", icon: <ArrowLeftRight className="h-4 w-4" />, writeOnly: true },
   { label: "Monthly Profit Statement", href: "/reports/monthly", hint: "Reports", icon: <FileSpreadsheet className="h-4 w-4" /> },
 ];
 
 export function CommandSearch() {
   const router = useRouter();
+  const readOnly = useReadOnly();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
@@ -110,25 +112,16 @@ export function CommandSearch() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex items-center gap-2.5 rounded-[9px] border px-3 h-9 text-sm transition-[border-color] cursor-pointer min-w-0 flex-1 max-w-sm hover:border-[var(--fg-muted)]"
-        style={{
-          backgroundColor: "var(--bg-subtle)",
-          borderColor: "var(--border-subtle)",
-          color: "var(--fg-muted)",
-        }}
+        className="kac-cmd-search min-w-0 flex-1 max-w-[340px]"
       >
-        <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="truncate text-left flex-1 text-[13px]">Search memos, reg, staff...</span>
-        <kbd
-          className="hidden sm:inline-block rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold"
-          style={{
-            borderColor: "var(--border-strong)",
-            backgroundColor: "var(--bg-surface)",
-            color: "var(--fg-secondary)",
-          }}
-        >
-          Ctrl K
-        </kbd>
+        <Search className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+        <span className="truncate text-left flex-1 text-[13px] font-medium">
+          Search memos, reg, staff...
+        </span>
+        <span className="hidden sm:inline-flex lg:hidden xl:inline-flex items-center gap-1 shrink-0" aria-hidden="true">
+          <kbd className="kac-keycap">Ctrl</kbd>
+          <kbd className="kac-keycap">K</kbd>
+        </span>
       </button>
 
       <dialog
@@ -189,7 +182,7 @@ export function CommandSearch() {
                 Quick Jump
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {QUICK_ROUTES.map((item) => (
+                {(readOnly ? QUICK_ROUTES.filter((r) => !r.writeOnly) : QUICK_ROUTES).map((item) => (
                   <button
                     key={item.href}
                     type="button"

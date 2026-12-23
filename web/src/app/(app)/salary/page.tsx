@@ -15,7 +15,7 @@ export default async function SalaryListPage({
 }: {
   searchParams: Promise<{ q?: string; page?: string }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const params = await searchParams;
   const query = params.q?.trim() ?? "";
   const db = await getDb();
@@ -32,10 +32,12 @@ export default async function SalaryListPage({
               <Users className="h-4 w-4" />
               Staff Overview
             </Link>
-            <Link href="/salary/pay" className="kac-btn kac-btn-primary kac-btn-sm">
-              <Plus className="h-4 w-4" />
-              Pay Salary
-            </Link>
+            {!session.readOnly ? (
+              <Link href="/salary/pay" className="kac-btn kac-btn-primary kac-btn-sm">
+                <Plus className="h-4 w-4" />
+                Pay Salary
+              </Link>
+            ) : null}
           </>
         }
       />

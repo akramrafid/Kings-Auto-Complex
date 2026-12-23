@@ -41,11 +41,7 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/images") ||
     PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
   ) {
-    const response = NextResponse.next();
-  if (pathname.startsWith("/api/")) {
-    response.headers.set("Cache-Control", "private, no-store");
-  }
-  return response;
+    return NextResponse.next();
   }
 
   const sessionToken = request.cookies.get(SESSION_COOKIE)?.value;

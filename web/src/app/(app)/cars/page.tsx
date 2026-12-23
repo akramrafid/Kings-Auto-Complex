@@ -14,7 +14,7 @@ export default async function CarsPage({
 }: {
   searchParams: Promise<{ search?: string }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const params = await searchParams;
   const search = params.search?.trim() ?? "";
   const db = await getDb();
@@ -26,10 +26,12 @@ export default async function CarsPage({
         title="Cars Directory"
         subtitle="Saved vehicle models and colors (now session-protected)."
         actions={
-          <Link href="/cars/new" className="kac-btn kac-btn-primary kac-btn-sm">
-            <Plus className="h-4 w-4" />
-            Add Car
-          </Link>
+          !session.readOnly ? (
+            <Link href="/cars/new" className="kac-btn kac-btn-primary kac-btn-sm">
+              <Plus className="h-4 w-4" />
+              Add Car
+            </Link>
+          ) : undefined
         }
       />
 

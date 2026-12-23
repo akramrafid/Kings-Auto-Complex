@@ -43,6 +43,7 @@ const PAGES: Record<string, string> = {
   reports: "/reports",
   monthly: `/reports/monthly?${NOVEMBER}`,
   month_to_month: "/reports/month-to-month",
+  removed_data: "/reports/removed",
   account: "/account",
   not_found: "/no-such-page",
 };

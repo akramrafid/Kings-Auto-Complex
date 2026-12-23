@@ -1,0 +1,342 @@
+"use client";
+
+import React, { useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle, Check, ShieldCheck, Trash2, X } from "@/components/ui/icons";
+
+const QUICK_REASONS = [
+  "Customer cancelled",
+  "Duplicate entry",
+  "Wrong car or service",
+  "Entered by mistake",
+] as const;
+
+interface RemoveReasonDialogProps {
+  open: boolean;
+  title: string;
+  summary?: string;
+  confirmLabel?: string;
+  pending?: boolean;
+  onConfirm: (reason: string) => void;
+  onCancel: () => void;
+}
+
+export function RemoveReasonDialog(props: RemoveReasonDialogProps) {
+  if (!props.open) return null;
+  return <RemoveReasonDialogOpen {...props} />;
+}
+
+function RemoveReasonDialogOpen({
+  title,
+  summary,
+  confirmLabel = "Remove & Log",
+  pending = false,
+  onConfirm,
+  onCancel,
+}: RemoveReasonDialogProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const headingId = useId();
+  const fieldId = useId();
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (!dialog.open) {
+      dialog.showModal();
+      inputRef.current?.focus();
+    }
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+
+  const summaryParts = summary
+    ? summary
+        .split("·")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pending) return;
+    const clean = reason.trim();
+    if (clean.length < 2) {
+      setError("Please explain why you are removing this entry (at least 2 characters).");
+      inputRef.current?.focus();
+      return;
+    }
+    setError(null);
+    onConfirm(clean);
+  };
+
+  return (
+    <dialog
+      ref={ref}
+      className="kac-dialog kac-dialog-audit"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!pending) onCancel();
+      }}
+      aria-labelledby={headingId}
+    >
+      <form onSubmit={handleSubmit}>
+        {/* Reversed Obsidian Audit Header Plate */}
+        <div
+          className="px-5 pt-5 pb-4 border-b"
+          style={{
+            background:
+              "radial-gradient(ellipse 55% 110% at 94% 0%, rgba(220, 38, 38, 0.2), transparent 72%), linear-gradient(155deg, #16181c 0%, #0e0f12 68%, #151010 100%)",
+            borderColor: "#262930",
+            color: "#F4F3EF",
+          }}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className="inline-flex items-center justify-center h-9 w-9 rounded-[10px] shrink-0"
+                style={{
+                  backgroundColor: "rgba(220, 38, 38, 0.16)",
+                  border: "1px solid rgba(248, 113, 113, 0.34)",
+                  color: "#FCA5A5",
+                }}
+                aria-hidden="true"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 pt-0.5">
+                <h2
+                  id={headingId}
+                  className="text-[16px] font-bold tracking-[-0.015em] text-white leading-snug"
+                >
+                  {title}
+                </h2>
+                <p className="text-[11.5px] text-[#A8A59E] mt-0.5">
+                  Requires a mandatory audit reason before removing.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={pending}
+              aria-label="Close dialog"
+              className="p-1.5 rounded-lg text-[#B5B2A8] hover:bg-white/10 hover:text-white transition-colors cursor-pointer shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {summaryParts.length > 0 ? (
+            <div
+              className="mt-3.5 rounded-[10px] border px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs"
+              style={{
+                backgroundColor: "rgba(255, 255, 255, 0.045)",
+                borderColor: "rgba(255, 255, 255, 0.09)",
+              }}
+            >
+              {summaryParts.map((part, idx) => {
+                const isMoney = part.includes("৳");
+                return (
+                  <React.Fragment key={`${part}-${idx}`}>
+                    {idx > 0 ? (
+                      <span className="text-white/25" aria-hidden="true">
+                        /
+                      </span>
+                    ) : null}
+                    <span
+                      className={
+                        isMoney
+                          ? "font-bold num text-[#F5CA4C]"
+                          : idx === 0
+                            ? "font-semibold text-white"
+                            : "text-[#D5D3CB]"
+                      }
+                    >
+                      {part}
+                    </span>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Precision Form Body */}
+        <div className="px-5 py-4 space-y-3.5">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <label
+                htmlFor={fieldId}
+                className="text-[11px] font-bold uppercase tracking-[0.09em]"
+                style={{ color: "var(--fg-secondary)" }}
+              >
+                Why are you removing this? *
+              </label>
+              <span
+                className="text-[11px] num"
+                style={{ color: "var(--fg-muted)" }}
+                aria-hidden="true"
+              >
+                {reason.length}/500
+              </span>
+            </div>
+
+            {/* Balanced 2x2 Tactile Quick-Reason Grid (1-col on narrow phones to prevent truncation) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2.5">
+              {QUICK_REASONS.map((preset) => {
+                const active = reason.trim() === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={pending}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setReason(preset);
+                      setError(null);
+                      inputRef.current?.focus();
+                    }}
+                    className="group rounded-[9px] border px-3 py-2 text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                    style={
+                      active
+                        ? {
+                            backgroundColor: "var(--gold-soft)",
+                            borderColor: "var(--gold-fill)",
+                            color: "var(--gold-text)",
+                            boxShadow:
+                              "0 0 0 1px color-mix(in srgb, var(--gold-fill) 35%, transparent)",
+                          }
+                        : {
+                            backgroundColor: "var(--bg-subtle)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--fg-secondary)",
+                          }
+                    }
+                  >
+                    <span className="truncate">{preset}</span>
+                    <span
+                      className="inline-flex items-center justify-center h-4 w-4 rounded-full shrink-0 transition-colors"
+                      style={
+                        active
+                          ? { backgroundColor: "var(--gold-fill)", color: "var(--gold-ink)" }
+                          : {
+                              border: "1px solid var(--border-strong)",
+                              backgroundColor: "var(--bg-surface)",
+                            }
+                      }
+                      aria-hidden="true"
+                    >
+                      {active ? <Check className="h-2.5 w-2.5" /> : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <textarea
+              ref={inputRef}
+              id={fieldId}
+              rows={3}
+              maxLength={500}
+              value={reason}
+              data-gramm="false"
+              data-gramm_editor="false"
+              data-enable-grammarly="false"
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="Write the exact reason (e.g. customer cancelled wash, duplicate entry, wrong vehicle)..."
+              className="kac-input w-full py-2.5 px-3 text-[13.5px] leading-relaxed resize-none"
+              style={
+                error
+                  ? {
+                      borderColor: "var(--danger-bg)",
+                      boxShadow: "0 0 0 2px color-mix(in srgb, var(--danger-bg) 16%, transparent)",
+                    }
+                  : undefined
+              }
+              aria-invalid={error ? "true" : undefined}
+              disabled={pending}
+            />
+
+            {error ? (
+              <div
+                role="alert"
+                className="mt-2 rounded-lg border px-3 py-2 flex items-center gap-2 text-xs font-semibold"
+                style={{
+                  backgroundColor: "var(--danger-soft)",
+                  borderColor: "var(--status-unpaid-bd)",
+                  color: "var(--danger-fg)",
+                }}
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{error}</span>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Permanent Audit Trail Strip */}
+          <div
+            className="rounded-[9px] border px-3 py-2 flex items-start gap-2.5 text-[11.5px] leading-snug"
+            style={{
+              backgroundColor: "var(--bg-subtle)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--fg-muted)",
+            }}
+          >
+            <ShieldCheck
+              className="h-4 w-4 shrink-0 mt-0.5"
+              style={{ color: "var(--gold-text)" }}
+              aria-hidden="true"
+            />
+            <span>
+              Reason, exact Bangladesh date &amp; time, and vehicle info are recorded permanently
+              under <strong style={{ color: "var(--fg-primary)" }}>Reports → Removed Data</strong>.
+            </span>
+          </div>
+        </div>
+
+        {/* Recessed Action Footer */}
+        <div
+          className="px-5 py-3.5 border-t flex items-center justify-between gap-3"
+          style={{
+            backgroundColor: "var(--bg-subtle)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <span className="hidden sm:inline text-[11px]" style={{ color: "var(--fg-muted)" }}>
+            Press <kbd className="font-semibold">Esc</kbd> to cancel
+          </span>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={pending}
+              className="kac-btn kac-btn-secondary kac-btn-sm h-9 px-3.5"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={pending}
+              className="kac-btn kac-btn-sm h-9 px-4 text-white inline-flex items-center gap-1.5 font-semibold"
+              style={{
+                background: "linear-gradient(180deg, #dc2626 0%, #b91c1c 100%)",
+                borderColor: "#991b1b",
+                boxShadow:
+                  "inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(153, 27, 27, 0.35)",
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {pending ? "Removing..." : confirmLabel}
+            </button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+  );
+}

@@ -10,6 +10,7 @@ import { collectDuePayment } from "@/server/dues";
 const collectSchema = z.object({
   dueId: z.coerce.number().int().positive(),
   amount: z.coerce.number().positive("Enter a payment amount greater than 0."),
+  paymentMethod: z.enum(["cash", "bkash", "nagad", "card"]).default("cash"),
   note: z.string().trim().max(120).optional(),
 });
 
@@ -27,12 +28,14 @@ export async function collectDueAction(
     dueId: parsed.data.dueId,
     amount: parsed.data.amount,
     today: todayInDhaka(),
+    paymentMethod: parsed.data.paymentMethod,
     note: parsed.data.note,
   });
 
   if (result.ok) {
     revalidatePath("/");
     revalidatePath("/dues");
+    revalidatePath("/sales/new");
     revalidatePath("/reports/monthly");
     revalidatePath("/reports/month-to-month");
   }

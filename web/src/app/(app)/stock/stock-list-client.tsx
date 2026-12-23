@@ -8,11 +8,13 @@ import { deleteStockAction, updateStockQtyAction } from "@/app/actions/stock";
 import { formatTaka } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
 
 export function StockListClient({ items }: { items: StockRecord[] }) {
   const router = useRouter();
+  const readOnly = useReadOnly();
   const { toast } = useToast();
   const [edits, setEdits] = useState<Record<number, string>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -71,13 +73,13 @@ export function StockListClient({ items }: { items: StockRecord[] }) {
                 <th className="text-right">Unit Cost</th>
                 <th className="text-right">Unit Sale</th>
                 <th className="w-40">Quantity</th>
-                <th className="w-44 text-right">Actions</th>
+                {!readOnly ? <th className="w-44 text-right">Actions</th> : null}
               </tr>
             </thead>
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
+                  <td colSpan={readOnly ? 5 : 6} className="py-12 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
                     No stock rows match this filter.
                   </td>
                 </tr>
@@ -103,42 +105,50 @@ export function StockListClient({ items }: { items: StockRecord[] }) {
                       {st.isOrphan ? "—" : formatTaka(st.itemCharge)}
                     </td>
                     <td>
-                      <label htmlFor={`stock-qty-${st.stockId}`} className="sr-only">
-                        Quantity for {st.itemName}
-                      </label>
-                      <input
-                        id={`stock-qty-${st.stockId}`}
-                        type="number"
-                        min={0}
-                        step={1}
-                        value={edits[st.stockId] ?? String(st.qty)}
-                        onChange={(e) =>
-                          setEdits((prev) => ({ ...prev, [st.stockId]: e.target.value }))
-                        }
-                        className="kac-input kac-input-compact num w-28 text-right font-semibold"
-                      />
+                      {readOnly ? (
+                        <span className="num font-semibold">{st.qty}</span>
+                      ) : (
+                        <>
+                          <label htmlFor={`stock-qty-${st.stockId}`} className="sr-only">
+                            Quantity for {st.itemName}
+                          </label>
+                          <input
+                            id={`stock-qty-${st.stockId}`}
+                            type="number"
+                            min={0}
+                            step={1}
+                            value={edits[st.stockId] ?? String(st.qty)}
+                            onChange={(e) =>
+                              setEdits((prev) => ({ ...prev, [st.stockId]: e.target.value }))
+                            }
+                            className="kac-input kac-input-compact num w-28 text-right font-semibold"
+                          />
+                        </>
+                      )}
                     </td>
-                    <td className="text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busyId === st.stockId}
-                          onClick={() => handleSaveQty(st)}
-                          className="kac-btn kac-btn-primary kac-btn-sm py-1 px-2.5"
-                        >
-                          <Save className="h-3.5 w-3.5" />
-                          {busyId === st.stockId ? "..." : "Save"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(st)}
-                          aria-label={`Delete stock ${st.stockId}`}
-                          className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
+                    {!readOnly ? (
+                      <td className="text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyId === st.stockId}
+                            onClick={() => handleSaveQty(st)}
+                            className="kac-btn kac-btn-primary kac-btn-sm py-1 px-2.5"
+                          >
+                            <Save className="h-3.5 w-3.5" />
+                            {busyId === st.stockId ? "..." : "Save"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(st)}
+                            aria-label={`Delete stock ${st.stockId}`}
+                            className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    ) : null}
                   </tr>
                 ))
               )}

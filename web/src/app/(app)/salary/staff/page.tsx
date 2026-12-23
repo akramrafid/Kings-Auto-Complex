@@ -22,7 +22,7 @@ export default async function SalaryStaffOverviewPage({
 }: {
   searchParams: Promise<{ start?: string; end?: string }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const params = await searchParams;
   const db = await getDb();
   const today = todayInDhaka();
@@ -37,10 +37,12 @@ export default async function SalaryStaffOverviewPage({
         title="Staff Salary Overview"
         subtitle={`Payroll progress for ${formatDateDisplay(startDate)} — ${formatDateDisplay(endDate)}. Select any staff member for a detailed statement.`}
         actions={
-          <Link href="/salary/pay" className="kac-btn kac-btn-primary kac-btn-sm">
-            <Plus className="h-4 w-4" />
-            Pay Salary
-          </Link>
+          !session.readOnly ? (
+            <Link href="/salary/pay" className="kac-btn kac-btn-primary kac-btn-sm">
+              <Plus className="h-4 w-4" />
+              Pay Salary
+            </Link>
+          ) : undefined
         }
       />
 

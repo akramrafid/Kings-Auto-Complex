@@ -34,7 +34,7 @@ export default async function ExpensesPage({
     search?: string;
   }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const params = await searchParams;
   const tab: ExpenseTab =
     params.tab === "range" || params.tab === "all" ? params.tab : "today";
@@ -70,10 +70,12 @@ export default async function ExpensesPage({
         title="Shop Expenses"
         subtitle="Daily petty cash, workshop overhead, parts purchases, and overtime logs."
         actions={
-          <Link href="/expenses/new" className="kac-btn kac-btn-primary kac-btn-sm">
-            <Plus className="h-4 w-4" />
-            Add Expenses
-          </Link>
+          !session.readOnly ? (
+            <Link href="/expenses/new" className="kac-btn kac-btn-primary kac-btn-sm">
+              <Plus className="h-4 w-4" />
+              Add Expenses
+            </Link>
+          ) : undefined
         }
       />
 

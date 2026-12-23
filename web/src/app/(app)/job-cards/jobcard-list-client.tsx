@@ -9,11 +9,13 @@ import { deleteJobcardAction } from "@/app/actions/jobcards";
 import { formatDateDisplay } from "@/lib/dates";
 import { formatTaka } from "@/lib/money";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
 
 export function JobcardListClient({ items }: { items: JobcardSummary[] }) {
   const router = useRouter();
+  const readOnly = useReadOnly();
   const { toast } = useToast();
   const [target, setTarget] = useState<JobcardSummary | null>(null);
   const [isPending, save] = useSave();
@@ -81,14 +83,16 @@ export function JobcardListClient({ items }: { items: JobcardSummary[] }) {
                           <Eye className="h-3.5 w-3.5" />
                           View / Print
                         </Link>
-                        <button
-                          type="button"
-                          onClick={() => setTarget(jc)}
-                          className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
-                          aria-label={`Delete job card ${jc.orderId}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {!readOnly ? (
+                          <button
+                            type="button"
+                            onClick={() => setTarget(jc)}
+                            className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
+                            aria-label={`Delete job card ${jc.orderId}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
                       </div>
                     </td>
                   </tr>

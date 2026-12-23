@@ -1,6 +1,6 @@
 import React from "react";
 import { notFound } from "next/navigation";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { formatDateDisplay } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { getExpenseById } from "@/server/expenses";
@@ -14,7 +14,7 @@ export default async function EditExpensePage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  await requirePageSession();
+  await requireWritePageSession("/expenses");
   const { id } = await params;
   const costId = Number(id);
   if (!Number.isInteger(costId) || costId <= 0) notFound();

@@ -1,4 +1,10 @@
 import Decimal from "decimal.js";
+import {
+  DUE_REFERENCES,
+  isDueReference,
+  type DueCollectionChannel,
+  type DueReference,
+} from "@/lib/constants";
 import { runTransaction, type Db } from "@/lib/db";
 import { subMoney, toDecimal, toMoneyNumber, toMoneyString } from "@/lib/money";
 
@@ -6,6 +12,7 @@ export interface DuePaymentLog {
   id: number;
   amount: string;
   paidDate: string;
+  paymentMethod: DueCollectionChannel;
   note: string;
 }
 
@@ -17,71 +24,176 @@ export interface DueRecord {
   dueReceivedDate: string | null;
   customerMobile: string;
   carName: string;
+  carColor: string;
   carReg: string;
   serviceName: string;
+  staffName: string;
+  grossTotal: string | null;
+  discountPercent: string | null;
+  referenceName: DueReference | null;
+  billImage: string | null;
   dueTotal: string;
   dueReceived: string;
   remaining: string;
   payments: DuePaymentLog[];
 }
 
+export interface ReferenceDueSummary {
+  reference: DueReference;
+  count: number;
+  totalOutstanding: string;
+}
+
+export interface TodayDueCollectionItem {
+  id: number;
+  dueId: number;
+  memoId: number;
+  carName: string;
+  carReg: string;
+  customerMobile: string;
+  referenceName: DueReference | null;
+  paymentMethod: DueCollectionChannel;
+  amount: string;
+  paidDate: string;
+}
+
+export interface TodayDueCollectionsSummary {
+  items: TodayDueCollectionItem[];
+  totalAmount: string;
+  byChannel: Record<DueCollectionChannel, string>;
+}
+
+function normalizeChannel(raw: string | null | undefined): DueCollectionChannel {
+  const lower = (raw ?? "cash").toLowerCase();
+  if (lower === "bkash" || lower === "nagad" || lower === "card") return lower;
+  return "cash";
+}
+
 export async function listDues(
   db: Db,
-  options?: { query?: string; pendingOnly?: boolean }
-): Promise<{ items: DueRecord[]; totalOutstanding: string; totalCount: number }> {
+  options?: {
+    query?: string;
+    pendingOnly?: boolean;
+    reference?: DueReference | "legacy" | "all";
+  }
+): Promise<{
+  items: DueRecord[];
+  totalOutstanding: string;
+  totalCount: number;
+  referenceSummaries: ReferenceDueSummary[];
+  legacySummary: { count: number; totalOutstanding: string };
+}> {
   const query = options?.query?.trim() ?? "";
+  const refFilter = options?.reference ?? "all";
   const pendingClause = options?.pendingOnly
     ? "CAST(d.due_total AS REAL) > 0 AND CAST(d.due_received AS REAL) < CAST(d.due_total AS REAL)"
     : "CAST(d.due_total AS REAL) > CAST(d.due_received AS REAL)";
 
-  const [rows, paymentRows] = await Promise.all([
-    db.all<{
-      due_id: number;
-      sale_id: number;
-      memo_id: number;
-      due_date: string;
-      due_received_date: string | null;
-      customer_name: string;
-      car_name: string;
-      car_reg: string;
-      service_name: string;
-      due_total: string;
-      due_received: string;
-    }>(
-      `SELECT
-         d.due_id,
-         d.memo_id_id AS sale_id,
-         COALESCE(s.memo_id, 0) AS memo_id,
-         d.due_date,
-         d.due_received_date,
-         COALESCE(s.customer_name, '') AS customer_name,
-         COALESCE(s.car_name, '') AS car_name,
-         COALESCE(s.car_reg, '') AS car_reg,
-         COALESCE(sv.service_name, '—') AS service_name,
-         CAST(d.due_total AS TEXT) AS due_total,
-         CAST(d.due_received AS TEXT) AS due_received
-       FROM main_dues d
-       JOIN main_sale s ON s.sale_id = d.memo_id_id
-       LEFT JOIN main_service sv ON sv.service_id = s.service_id
-       WHERE ${pendingClause}
-         AND (
-           ? = ''
-           OR COALESCE(s.customer_name, '') LIKE '%' || ? || '%'
-           OR COALESCE(s.car_name, '') LIKE '%' || ? || '%'
-           OR COALESCE(s.car_reg, '') LIKE '%' || ? || '%'
-           OR CAST(s.memo_id AS TEXT) LIKE '%' || ? || '%'
-         )
-       ORDER BY s.memo_id DESC, d.due_id DESC`,
-      query,
-      query,
-      query,
-      query,
-      query
-    ),
-    db.all<{ id: number; due_id: number; amount: string; paid_date: string; note: string }>(
-      "SELECT id, due_id, amount, paid_date, COALESCE(note, '') AS note FROM app_due_payment ORDER BY paid_date DESC, id DESC"
-    ),
+  const [rowsRaw, paymentRowsRaw, svcLinksRaw, staffLinksRaw] = await db.batchRead([
+    {
+      sql: `SELECT
+              d.due_id,
+              d.memo_id_id AS sale_id,
+              COALESCE(s.memo_id, 0) AS memo_id,
+              d.due_date,
+              d.due_received_date,
+              COALESCE(s.customer_name, '') AS customer_name,
+              COALESCE(s.car_name, '') AS car_name,
+              COALESCE(s.color, '') AS color,
+              COALESCE(s.car_reg, '') AS car_reg,
+              COALESCE(sv.service_name, '—') AS service_name,
+              COALESCE(st.stuff_name, '—') AS stuff_name,
+              m.gross_total,
+              m.discount_percent,
+              dm.reference_name,
+              dm.bill_image,
+              CAST(d.due_total AS TEXT) AS due_total,
+              CAST(d.due_received AS TEXT) AS due_received
+            FROM main_dues d
+            JOIN main_sale s ON s.sale_id = d.memo_id_id
+            LEFT JOIN main_service sv ON sv.service_id = s.service_id
+            LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
+            LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
+            LEFT JOIN app_due_meta dm ON dm.due_id = d.due_id
+            WHERE ${pendingClause}
+              AND (
+                ? = ''
+                OR COALESCE(s.customer_name, '') LIKE '%' || ? || '%'
+                OR COALESCE(s.car_name, '') LIKE '%' || ? || '%'
+                OR COALESCE(s.car_reg, '') LIKE '%' || ? || '%'
+                OR COALESCE(dm.reference_name, '') LIKE '%' || ? || '%'
+                OR CAST(s.memo_id AS TEXT) LIKE '%' || ? || '%'
+              )
+            ORDER BY s.memo_id DESC, d.due_id DESC`,
+      args: [query, query, query, query, query, query],
+    },
+    {
+      sql: `SELECT id, due_id, amount, paid_date, COALESCE(payment_method, 'cash') AS payment_method,
+                   COALESCE(note, '') AS note
+            FROM app_due_payment
+            ORDER BY paid_date DESC, id DESC`,
+      args: [],
+    },
+    {
+      sql: `SELECT asv.sale_id, COALESCE(sv.service_name, '—') AS service_name
+            FROM app_sale_service asv
+            LEFT JOIN main_service sv ON sv.service_id = asv.service_id
+            WHERE asv.sale_id IN (SELECT memo_id_id FROM main_dues WHERE CAST(due_total AS REAL) > CAST(due_received AS REAL))
+            ORDER BY asv.sale_id ASC, asv.sort_order ASC, asv.service_id ASC`,
+      args: [],
+    },
+    {
+      sql: `SELECT ass.sale_id, COALESCE(st.stuff_name, '—') AS stuff_name
+            FROM app_sale_staff ass
+            LEFT JOIN main_stuff st ON st.stuff_id = ass.stuff_id
+            WHERE ass.sale_id IN (SELECT memo_id_id FROM main_dues WHERE CAST(due_total AS REAL) > CAST(due_received AS REAL))
+            ORDER BY ass.sale_id ASC, ass.sort_order ASC, ass.stuff_id ASC`,
+      args: [],
+    },
   ]);
+
+  const rows = (rowsRaw ?? []) as Array<{
+    due_id: number;
+    sale_id: number;
+    memo_id: number;
+    due_date: string;
+    due_received_date: string | null;
+    customer_name: string;
+    car_name: string;
+    color: string;
+    car_reg: string;
+    service_name: string;
+    stuff_name: string;
+    gross_total: string | null;
+    discount_percent: string | null;
+    reference_name: string | null;
+    bill_image: string | null;
+    due_total: string;
+    due_received: string;
+  }>;
+
+  const paymentRows = (paymentRowsRaw ?? []) as Array<{
+    id: number;
+    due_id: number;
+    amount: string;
+    paid_date: string;
+    payment_method: string;
+    note: string;
+  }>;
+
+  const servicesBySale = new Map<number, string[]>();
+  for (const s of (svcLinksRaw ?? []) as Array<{ sale_id: number; service_name: string }>) {
+    const arr = servicesBySale.get(s.sale_id) ?? [];
+    arr.push(s.service_name.trim() || "—");
+    servicesBySale.set(s.sale_id, arr);
+  }
+
+  const staffBySale = new Map<number, string[]>();
+  for (const s of (staffLinksRaw ?? []) as Array<{ sale_id: number; stuff_name: string }>) {
+    const arr = staffBySale.get(s.sale_id) ?? [];
+    arr.push(s.stuff_name.trim() || "—");
+    staffBySale.set(s.sale_id, arr);
+  }
 
   const paymentsByDue = new Map<number, DuePaymentLog[]>();
   for (const p of paymentRows) {
@@ -90,15 +202,34 @@ export async function listDues(
       id: p.id,
       amount: toMoneyString(p.amount),
       paidDate: p.paid_date,
+      paymentMethod: normalizeChannel(p.payment_method),
       note: p.note,
     });
     paymentsByDue.set(p.due_id, arr);
   }
 
-  let totalOutstanding = new Decimal(0);
-  const items: DueRecord[] = rows.map((r) => {
+  // Compute live summaries across all 4 authorized references + legacy dues
+  const refTotals = new Map<DueReference, { count: number; total: Decimal }>();
+  for (const ref of DUE_REFERENCES) {
+    refTotals.set(ref, { count: 0, total: new Decimal(0) });
+  }
+  let legacyCount = 0;
+  let legacyTotal = new Decimal(0);
+
+  const allItems: DueRecord[] = rows.map((r) => {
     const remaining = Decimal.max(0, subMoney(r.due_total, r.due_received));
-    totalOutstanding = totalOutstanding.plus(remaining);
+    const refName = isDueReference(r.reference_name) ? r.reference_name : null;
+    if (refName) {
+      const bucket = refTotals.get(refName)!;
+      bucket.count += 1;
+      bucket.total = bucket.total.plus(remaining);
+    } else {
+      legacyCount += 1;
+      legacyTotal = legacyTotal.plus(remaining);
+    }
+
+    const multiSvc = servicesBySale.get(r.sale_id);
+    const multiStaff = staffBySale.get(r.sale_id);
     return {
       dueId: r.due_id,
       saleId: r.sale_id,
@@ -107,8 +238,14 @@ export async function listDues(
       dueReceivedDate: r.due_received_date,
       customerMobile: r.customer_name,
       carName: r.car_name,
+      carColor: r.color,
       carReg: r.car_reg,
-      serviceName: r.service_name,
+      serviceName: multiSvc && multiSvc.length > 0 ? multiSvc.join(", ") : r.service_name,
+      staffName: multiStaff && multiStaff.length > 0 ? multiStaff.join(", ") : r.stuff_name,
+      grossTotal: r.gross_total ? toMoneyString(r.gross_total) : null,
+      discountPercent: r.discount_percent ? toMoneyString(r.discount_percent) : null,
+      referenceName: refName,
+      billImage: r.bill_image || null,
       dueTotal: toMoneyString(r.due_total),
       dueReceived: toMoneyString(r.due_received),
       remaining: toMoneyString(remaining),
@@ -116,29 +253,140 @@ export async function listDues(
     };
   });
 
+  const filteredItems =
+    refFilter === "all"
+      ? allItems
+      : refFilter === "legacy"
+        ? allItems.filter((item) => item.referenceName === null)
+        : allItems.filter((item) => item.referenceName === refFilter);
+
+  const totalOutstanding = filteredItems.reduce(
+    (acc, item) => acc.plus(toDecimal(item.remaining)),
+    new Decimal(0)
+  );
+
   return {
-    items,
+    items: filteredItems,
     totalOutstanding: toMoneyString(totalOutstanding),
-    totalCount: items.length,
+    totalCount: filteredItems.length,
+    referenceSummaries: DUE_REFERENCES.map((reference) => {
+      const bucket = refTotals.get(reference)!;
+      return {
+        reference,
+        count: bucket.count,
+        totalOutstanding: toMoneyString(bucket.total),
+      };
+    }),
+    legacySummary: {
+      count: legacyCount,
+      totalOutstanding: toMoneyString(legacyTotal),
+    },
   };
 }
 
 /**
- * Records a partial or full due collection.
+ * Returns all due bills collected into Cash/bKash/Nagad/Card on a given date
+ * so New Sale Memo can display them alongside new counter sales for exact
+ * end-of-day cash drawer reconciliation.
+ */
+export async function listDueCollectionsForDate(
+  db: Db,
+  date: string
+): Promise<TodayDueCollectionsSummary> {
+  const rows = await db.all<{
+    id: number;
+    due_id: number;
+    memo_id: number;
+    car_name: string;
+    car_reg: string;
+    customer_name: string;
+    reference_name: string | null;
+    payment_method: string;
+    amount: string;
+    paid_date: string;
+  }>(
+    `SELECT
+       p.id,
+       p.due_id,
+       COALESCE(s.memo_id, 0) AS memo_id,
+       COALESCE(s.car_name, '') AS car_name,
+       COALESCE(s.car_reg, '') AS car_reg,
+       COALESCE(s.customer_name, '') AS customer_name,
+       dm.reference_name,
+       COALESCE(p.payment_method, 'cash') AS payment_method,
+       CAST(p.amount AS TEXT) AS amount,
+       p.paid_date
+     FROM app_due_payment p
+     JOIN main_dues d ON d.due_id = p.due_id
+     JOIN main_sale s ON s.sale_id = d.memo_id_id
+     LEFT JOIN app_due_meta dm ON dm.due_id = d.due_id
+     WHERE p.paid_date = ?
+     ORDER BY p.id DESC`,
+    date
+  );
+
+  const byChannelDec: Record<DueCollectionChannel, Decimal> = {
+    cash: new Decimal(0),
+    bkash: new Decimal(0),
+    nagad: new Decimal(0),
+    card: new Decimal(0),
+  };
+  let total = new Decimal(0);
+
+  const items: TodayDueCollectionItem[] = rows.map((r) => {
+    const amt = toDecimal(r.amount);
+    const channel = normalizeChannel(r.payment_method);
+    byChannelDec[channel] = byChannelDec[channel].plus(amt);
+    total = total.plus(amt);
+    return {
+      id: r.id,
+      dueId: r.due_id,
+      memoId: r.memo_id,
+      carName: r.car_name,
+      carReg: r.car_reg,
+      customerMobile: r.customer_name,
+      referenceName: isDueReference(r.reference_name) ? r.reference_name : null,
+      paymentMethod: channel,
+      amount: toMoneyString(amt),
+      paidDate: r.paid_date,
+    };
+  });
+
+  return {
+    items,
+    totalAmount: toMoneyString(total),
+    byChannel: {
+      cash: toMoneyString(byChannelDec.cash),
+      bkash: toMoneyString(byChannelDec.bkash),
+      nagad: toMoneyString(byChannelDec.nagad),
+      card: toMoneyString(byChannelDec.card),
+    },
+  };
+}
+
+/**
+ * Records a partial or full due collection into Cash / bKash / Nagad / Card.
  * Fixes Approved Issues #4 & #13:
  *  - Validates amount > 0 and amount <= remaining (using exact Decimal math).
- *  - Inserts a dedicated dated payment row in app_due_payment so statements attribute
- *    each collection to the exact day it was received, while also updating main_dues
- *    for full legacy rollback compatibility.
+ *  - Inserts a dedicated dated payment row in app_due_payment so statements and
+ *    New Sale Memo's daily cash drawer reconcile to the exact Taka, while also
+ *    updating main_dues for full legacy rollback compatibility.
  */
 export async function collectDuePayment(
   db: Db,
-  input: { dueId: number; amount: string | number; today: string; note?: string }
+  input: {
+    dueId: number;
+    amount: string | number;
+    today: string;
+    paymentMethod?: DueCollectionChannel;
+    note?: string;
+  }
 ): Promise<{ ok: true; newReceived: string; newRemaining: string } | { ok: false; error: string }> {
   const receiveAmt = toDecimal(input.amount).toDecimalPlaces(2);
   if (receiveAmt.lte(0)) {
     return { ok: false, error: "Payment amount must be greater than ৳ 0.00." };
   }
+  const paymentMethod = normalizeChannel(input.paymentMethod);
 
   return runTransaction(db, async (tx) => {
     const row = await tx.get<{
@@ -183,7 +431,7 @@ export async function collectDuePayment(
       );
       if ((existing?.c ?? 0) === 0) {
         await tx.run(
-          "INSERT INTO app_due_payment (due_id, amount, paid_date, note) VALUES (?, ?, ?, ?)",
+          "INSERT INTO app_due_payment (due_id, amount, paid_date, payment_method, note) VALUES (?, ?, ?, 'cash', ?)",
           input.dueId,
           toMoneyString(prevReceived),
           row.due_received_date && row.due_received_date.trim() ? row.due_received_date : row.due_date,
@@ -196,10 +444,11 @@ export async function collectDuePayment(
     const newRemaining = total.minus(newReceived).toDecimalPlaces(2);
 
     await tx.run(
-      "INSERT INTO app_due_payment (due_id, amount, paid_date, note) VALUES (?, ?, ?, ?)",
+      "INSERT INTO app_due_payment (due_id, amount, paid_date, payment_method, note) VALUES (?, ?, ?, ?, ?)",
       input.dueId,
       toMoneyString(receiveAmt),
       input.today,
+      paymentMethod,
       input.note?.trim() ?? ""
     );
 

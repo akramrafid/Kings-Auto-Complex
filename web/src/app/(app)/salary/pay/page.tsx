@@ -1,7 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import { ListOrdered, Users } from "@/components/ui/icons";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { defaultSalaryPeriod, todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { listStaff } from "@/server/catalog";
@@ -15,7 +15,7 @@ export default async function PaySalaryPage({
 }: {
   searchParams: Promise<{ staffId?: string }>;
 }) {
-  await requirePageSession();
+  await requireWritePageSession("/salary");
   const params = await searchParams;
   const db = await getDb();
   const today = todayInDhaka();

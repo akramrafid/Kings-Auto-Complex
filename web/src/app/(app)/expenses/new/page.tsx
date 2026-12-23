@@ -1,7 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import { ListOrdered } from "@/components/ui/icons";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { todayInDhaka } from "@/lib/dates";
 import { PageHeader } from "@/components/ui/page-header";
 import { NewExpenseClient } from "./expense-form-client";
@@ -9,7 +9,7 @@ import { NewExpenseClient } from "./expense-form-client";
 export const metadata = { title: "Add Expenses" };
 
 export default async function NewExpensePage() {
-  await requirePageSession();
+  await requireWritePageSession("/expenses");
   const today = todayInDhaka();
 
   return (

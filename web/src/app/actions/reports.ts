@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireActionSession } from "@/lib/auth";
+import { getSession, UnauthorizedError } from "@/lib/auth";
 import { isValidIsoDate } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { saveReportRangePref } from "@/server/prefs";
@@ -21,7 +21,14 @@ const rangeSchema = z
 export async function saveReportRangeAction(
   payload: z.input<typeof rangeSchema>
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  await requireActionSession();
+  const session = await getSession();
+  if (!session) {
+    throw new UnauthorizedError();
+  }
+  // In mobile/tablet view-only mode, allow URL date-range filtering without mutating saved DB prefs.
+  if (session.readOnly) {
+    return { ok: true };
+  }
   const parsed = rangeSchema.safeParse(payload);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid date range." };

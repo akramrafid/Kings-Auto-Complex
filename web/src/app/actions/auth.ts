@@ -1,5 +1,6 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import {
@@ -9,6 +10,7 @@ import {
   clearLoginRateLimit,
   clearSessionCookie,
   createSessionRecord,
+  getSession,
   loginAttemptKey,
   recordFailedLogin,
   requireActionSession,
@@ -16,6 +18,8 @@ import {
   setSessionCookie,
 } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { isMobileOrTabletHeaders } from "@/lib/device";
+import { getOpenCounterMemos } from "@/server/sales";
 
 const loginSchema = z.object({
   username: z.string().trim().min(1, "Enter your username.").max(100, "Username is too long."),
@@ -58,13 +62,26 @@ export async function loginAction(
   }
 
   await clearLoginRateLimit(db, key);
-  const { token, expiresAt } = await createSessionRecord(db, user.id);
+  const readOnly = user.allowMobileWrite ? false : isMobileOrTabletHeaders(await headers());
+  const { token, expiresAt } = await createSessionRecord(db, user.id, { readOnly });
   await setSessionCookie(token, expiresAt);
 
   redirect(safeNextPath(parsed.data.next));
 }
 
-export async function logoutAction(): Promise<void> {
+export async function logoutAction(): Promise<{ ok: false; error: string } | void> {
+  const session = await getSession();
+  if (!session?.readOnly) {
+    const db = await getDb();
+    const openMemos = await getOpenCounterMemos(db);
+    if (openMemos.length > 0) {
+      const totalRows = openMemos.reduce((sum, m) => sum + m.rowCount, 0);
+      return {
+        ok: false,
+        error: `Cannot sign out yet: ${totalRows} live counter row${totalRows === 1 ? "" : "s"} in Memo #${openMemos[0]!.memoId} have not been closed with Confirm & Save. Open New Sale Memo and click Confirm & Save first.`,
+      };
+    }
+  }
   await clearSessionCookie();
   redirect("/login");
 }

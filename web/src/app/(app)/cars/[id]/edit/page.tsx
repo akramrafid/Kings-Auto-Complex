@@ -1,6 +1,6 @@
 import React from "react";
 import { notFound } from "next/navigation";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getCarById } from "@/server/catalog";
 import { PageHeader } from "@/components/ui/page-header";
@@ -13,7 +13,7 @@ export default async function EditCarPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  await requirePageSession();
+  await requireWritePageSession("/cars");
   const { id } = await params;
   const carId = Number(id);
   if (!Number.isInteger(carId) || carId <= 0) notFound();

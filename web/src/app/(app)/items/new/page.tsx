@@ -1,12 +1,12 @@
 import React from "react";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { PageHeader } from "@/components/ui/page-header";
 import { ItemFormClient } from "../item-form-client";
 
 export const metadata = { title: "New Item" };
 
 export default async function NewItemPage() {
-  await requirePageSession();
+  await requireWritePageSession("/items");
   return (
     <div>
       <PageHeader

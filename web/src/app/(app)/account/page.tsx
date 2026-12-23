@@ -18,7 +18,14 @@ export default async function AccountPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-6 kac-sheet p-6">
           <h2 className="text-base font-bold mb-4">Change Password</h2>
-          <ChangePasswordForm minLength={minPasswordLength()} />
+          {session.readOnly ? (
+            <p className="text-sm leading-relaxed" style={{ color: "var(--fg-secondary)" }}>
+              Password changes are locked in mobile View-Only mode. Sign in from the shop PC to
+              update your password.
+            </p>
+          ) : (
+            <ChangePasswordForm minLength={minPasswordLength()} />
+          )}
         </section>
 
         <section className="lg:col-span-6 kac-sheet p-6 space-y-4">
@@ -27,6 +34,14 @@ export default async function AccountPage() {
             <div className="py-2.5 flex justify-between gap-4">
               <dt style={{ color: "var(--fg-muted)" }}>Account Username</dt>
               <dd className="font-mono font-semibold">@{session.username}</dd>
+            </div>
+            <div className="py-2.5 flex justify-between gap-4">
+              <dt style={{ color: "var(--fg-muted)" }}>Device Access</dt>
+              <dd className="font-semibold">
+                {session.allowMobileWrite
+                  ? "Full Access (Phone, Tablet & PC)"
+                  : "PC Write · Mobile View-Only"}
+              </dd>
             </div>
             <div className="py-2.5 flex justify-between gap-4">
               <dt style={{ color: "var(--fg-muted)" }}>Session Isolation</dt>

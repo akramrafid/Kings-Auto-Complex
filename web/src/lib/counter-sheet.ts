@@ -1,0 +1,187 @@
+import { isDueReference } from "@/lib/constants";
+
+export const COUNTER_SHEET_STORAGE_KEY = "kac-daily-counter-sheet-v1";
+export const COUNTER_SHEET_EVENT = "kac-counter-sheet-change";
+
+export interface CounterSheetDraftRow {
+  uid: number;
+  saleId: number | null;
+  staffId: string;
+  extraStaffIds: string[];
+  customerMobile: string;
+  carName: string;
+  color: string;
+  customColor: string;
+  isCustomColor: boolean;
+  carReg: string;
+  serviceId: string;
+  extraServiceIds: string[];
+  grossTotal: string;
+  discountPercent: string;
+  amountPaid: string;
+  paymentStatus: string;
+  dueReference: string;
+  dueBillImage: string;
+}
+
+export interface CounterSheetDraft {
+  version: 1;
+  saleDate: string;
+  activeMemoId: number | null;
+  rows: CounterSheetDraftRow[];
+}
+
+export interface CounterSheetStatus {
+  hasUnconfirmed: boolean;
+  rowCount: number;
+  liveCount: number;
+  incompleteDueCount: number;
+}
+
+export const EMPTY_COUNTER_SHEET_STATUS: CounterSheetStatus = Object.freeze({
+  hasUnconfirmed: false,
+  rowCount: 0,
+  liveCount: 0,
+  incompleteDueCount: 0,
+});
+
+function rowHasMeaningfulContent(r: Partial<CounterSheetDraftRow>): boolean {
+  const mobile = typeof r.customerMobile === "string" ? r.customerMobile.trim() : "";
+  const carName = typeof r.carName === "string" ? r.carName.trim() : "";
+  const serviceId = typeof r.serviceId === "string" ? r.serviceId.trim() : "";
+  const saleId = typeof r.saleId === "number" && r.saleId > 0 ? r.saleId : null;
+  return (
+    saleId !== null ||
+    Boolean(carName) ||
+    Boolean(serviceId) ||
+    (Boolean(mobile) && mobile !== "01")
+  );
+}
+
+function parseCounterSheetRaw(raw: string | null): CounterSheetStatus {
+  if (!raw) return EMPTY_COUNTER_SHEET_STATUS;
+  try {
+    const parsed = JSON.parse(raw) as Partial<CounterSheetDraft>;
+    if (parsed?.version !== 1 || !Array.isArray(parsed.rows) || parsed.rows.length === 0) {
+      return EMPTY_COUNTER_SHEET_STATUS;
+    }
+    const meaningfulRows = parsed.rows.filter((r) => rowHasMeaningfulContent(r));
+    const hasUnconfirmed = parsed.rows.length > 1 || meaningfulRows.length > 0;
+    if (!hasUnconfirmed) return EMPTY_COUNTER_SHEET_STATUS;
+
+    let liveCount = 0;
+    let incompleteDueCount = 0;
+    for (const r of parsed.rows) {
+      if (typeof r.saleId === "number" && r.saleId > 0) liveCount += 1;
+      if (
+        r.paymentStatus === "due" &&
+        (!isDueReference(r.dueReference) || !(typeof r.dueBillImage === "string" && r.dueBillImage))
+      ) {
+        incompleteDueCount += 1;
+      }
+    }
+
+    return Object.freeze({
+      hasUnconfirmed: true,
+      rowCount: meaningfulRows.length > 0 ? meaningfulRows.length : parsed.rows.length,
+      liveCount,
+      incompleteDueCount,
+    });
+  } catch {
+    return EMPTY_COUNTER_SHEET_STATUS;
+  }
+}
+
+let cachedRaw: string | null | undefined = undefined;
+let cachedStatus: CounterSheetStatus = EMPTY_COUNTER_SHEET_STATUS;
+
+export function getCounterSheetSnapshot(): CounterSheetStatus {
+  if (typeof window === "undefined") return EMPTY_COUNTER_SHEET_STATUS;
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(COUNTER_SHEET_STORAGE_KEY);
+  } catch {
+    return EMPTY_COUNTER_SHEET_STATUS;
+  }
+  if (raw === cachedRaw) return cachedStatus;
+  cachedRaw = raw;
+  cachedStatus = parseCounterSheetRaw(raw);
+  return cachedStatus;
+}
+
+export function getServerCounterSheetSnapshot(): CounterSheetStatus {
+  return EMPTY_COUNTER_SHEET_STATUS;
+}
+
+export function subscribeCounterSheet(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === COUNTER_SHEET_STORAGE_KEY) {
+      onStoreChange();
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(COUNTER_SHEET_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(COUNTER_SHEET_EVENT, onStoreChange);
+  };
+}
+
+function notifyCounterSheetChange(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(COUNTER_SHEET_EVENT));
+  }
+}
+
+export function writeCounterSheetDraft(draft: CounterSheetDraft): void {
+  try {
+    window.localStorage.setItem(COUNTER_SHEET_STORAGE_KEY, JSON.stringify(draft));
+  } catch {
+    // ignore storage quota failure
+  }
+  notifyCounterSheetChange();
+}
+
+export function clearCounterSheetDraft(): void {
+  try {
+    window.localStorage.removeItem(COUNTER_SHEET_STORAGE_KEY);
+  } catch {
+    // ignore storage failure
+  }
+  notifyCounterSheetChange();
+}
+
+/**
+ * Removes a deleted live-counted sale from the locally cached counter sheet
+ * so deleting a row from Sales Ledger does not leave a stale logout lock.
+ */
+export function pruneDeletedSaleFromCounterSheet(saleId: number): void {
+  if (typeof window === "undefined" || !Number.isInteger(saleId) || saleId <= 0) return;
+  try {
+    const raw = window.localStorage.getItem(COUNTER_SHEET_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Partial<CounterSheetDraft>;
+    if (parsed?.version !== 1 || !Array.isArray(parsed.rows)) return;
+    const remaining = parsed.rows.filter((r) => r.saleId !== saleId);
+    if (remaining.length === parsed.rows.length) return;
+    const stillHasContent =
+      remaining.length > 1 || remaining.some((r) => rowHasMeaningfulContent(r));
+    if (!stillHasContent) {
+      window.localStorage.removeItem(COUNTER_SHEET_STORAGE_KEY);
+    } else {
+      const stillHasLive = remaining.some((r) => typeof r.saleId === "number" && r.saleId > 0);
+      window.localStorage.setItem(
+        COUNTER_SHEET_STORAGE_KEY,
+        JSON.stringify({
+          ...parsed,
+          activeMemoId: stillHasLive ? parsed.activeMemoId ?? null : null,
+          rows: remaining,
+        })
+      );
+    }
+    notifyCounterSheetChange();
+  } catch {
+    // ignore malformed draft
+  }
+}

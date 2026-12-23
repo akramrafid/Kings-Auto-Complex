@@ -27,6 +27,7 @@ export const CAR_COLORS = [
 
 export const PAYMENT_STATUSES = [
   { value: "unpaid", label: "Unpaid", shortLabel: "Unpaid" },
+  { value: "due", label: "Due", shortLabel: "Due" },
   { value: "cash", label: "Cash Paid", shortLabel: "Cash" },
   { value: "bkash", label: "bKash Paid", shortLabel: "bKash" },
   { value: "nagad", label: "Nagad Paid", shortLabel: "Nagad" },
@@ -34,5 +35,22 @@ export const PAYMENT_STATUSES = [
 ] as const;
 
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number]["value"];
+
+/** Only these 4 authorized references can issue a Counter Due. */
+export const DUE_REFERENCES = ["Rafsun", "Hamid", "Ikti", "Karim"] as const;
+export type DueReference = (typeof DUE_REFERENCES)[number];
+
+export function isDueReference(value: string | null | undefined): value is DueReference {
+  return typeof value === "string" && (DUE_REFERENCES as readonly string[]).includes(value);
+}
+
+export const DUE_COLLECTION_CHANNELS = [
+  { value: "cash", label: "Cash" },
+  { value: "bkash", label: "bKash" },
+  { value: "nagad", label: "Nagad" },
+  { value: "card", label: "Card" },
+] as const;
+
+export type DueCollectionChannel = (typeof DUE_COLLECTION_CHANNELS)[number]["value"];
 
 export const PAGE_SIZE = 20;

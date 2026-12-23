@@ -14,6 +14,7 @@ const REPORT_SECTIONS = [
     links: [
       { label: "Cash Sale / Monthly Statement", href: "/reports/monthly", detail: "Daily sales, dues, costs, salaries & profit" },
       { label: "Month-to-Month Profit Statement", href: "/reports/month-to-month", detail: "12 editable bi-monthly periods + grand profit" },
+      { label: "Removed Data", href: "/reports/removed", detail: "Audit log of removed car entries with reason, date, time & vehicle info" },
     ],
   },
   {

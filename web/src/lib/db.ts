@@ -38,7 +38,7 @@ const globalForDb = globalThis as unknown as {
   __kacInitPromise?: Promise<Db>;
 };
 
-const APP_SCHEMA_VERSION = "v3-perf-indexes";
+const APP_SCHEMA_VERSION = "v9-user-mobile-write";
 
 const PERF_INDEXES_SQL = `
   CREATE INDEX IF NOT EXISTS idx_kac_sale_date ON main_sale(sale_date, payment_status, sale_total);
@@ -54,6 +54,7 @@ const APP_SCHEMA_SQL = `
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     display_name TEXT NOT NULL DEFAULT 'Owner',
+    allow_mobile_write INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -62,6 +63,7 @@ const APP_SCHEMA_SQL = `
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
     expires_at TEXT NOT NULL,
+    read_only INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -90,11 +92,21 @@ const APP_SCHEMA_SQL = `
     amount TEXT NOT NULL,
     paid_date TEXT NOT NULL,
     note TEXT,
+    payment_method TEXT NOT NULL DEFAULT 'cash',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
   CREATE INDEX IF NOT EXISTS idx_app_due_payment_date ON app_due_payment(paid_date);
   CREATE INDEX IF NOT EXISTS idx_app_due_payment_due ON app_due_payment(due_id);
+
+  CREATE TABLE IF NOT EXISTS app_due_meta (
+    due_id INTEGER PRIMARY KEY REFERENCES main_dues(due_id) ON DELETE CASCADE,
+    reference_name TEXT NOT NULL CHECK (reference_name IN ('Rafsun', 'Hamid', 'Ikti', 'Karim')),
+    bill_image TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_app_due_meta_ref ON app_due_meta(reference_name);
 
   CREATE TABLE IF NOT EXISTS app_sale_meta (
     sale_id INTEGER PRIMARY KEY REFERENCES main_sale(sale_id) ON DELETE CASCADE,
@@ -112,12 +124,54 @@ const APP_SCHEMA_SQL = `
 
   CREATE INDEX IF NOT EXISTS idx_app_sale_staff_stuff ON app_sale_staff(stuff_id);
 
+  CREATE TABLE IF NOT EXISTS app_sale_service (
+    sale_id INTEGER NOT NULL REFERENCES main_sale(sale_id) ON DELETE CASCADE,
+    service_id INTEGER NOT NULL REFERENCES main_service(service_id) ON DELETE CASCADE,
+    service_charge TEXT NOT NULL DEFAULT '0',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (sale_id, service_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_app_sale_service_svc ON app_sale_service(service_id);
+
   CREATE TABLE IF NOT EXISTS app_report_prefs (
     pref_key TEXT PRIMARY KEY,
     start_date TEXT NOT NULL,
     end_date TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  CREATE TABLE IF NOT EXISTS app_open_counter (
+    memo_id INTEGER PRIMARY KEY,
+    sale_date TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS app_removed_sale (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL DEFAULT 'counter' CHECK (source IN ('counter', 'ledger')),
+    memo_id INTEGER,
+    sale_id INTEGER,
+    sale_date TEXT NOT NULL,
+    removed_date TEXT NOT NULL,
+    removed_time TEXT NOT NULL,
+    removed_at TEXT NOT NULL,
+    removed_by TEXT NOT NULL DEFAULT 'Owner',
+    reason TEXT NOT NULL,
+    customer_mobile TEXT NOT NULL DEFAULT '',
+    car_name TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '',
+    car_reg TEXT NOT NULL DEFAULT '',
+    service_names TEXT NOT NULL DEFAULT '',
+    staff_names TEXT NOT NULL DEFAULT '',
+    gross_total TEXT NOT NULL DEFAULT '0.00',
+    discount_percent TEXT NOT NULL DEFAULT '0.00',
+    amount_paid TEXT NOT NULL DEFAULT '0.00',
+    payment_status TEXT NOT NULL DEFAULT 'unpaid',
+    due_reference TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_app_removed_sale_date ON app_removed_sale(removed_date DESC, id DESC);
 `;
 
 function toPlainRow<T>(columns: string[], row: Row): T {
@@ -380,6 +434,27 @@ export async function ensureAppSchema(db: Db): Promise<void> {
     `);
   }
   await db.exec(APP_SCHEMA_SQL);
+  try {
+    await db.exec(
+      "ALTER TABLE app_due_payment ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash';"
+    );
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db.exec(
+      "ALTER TABLE app_session ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0;"
+    );
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db.exec(
+      "ALTER TABLE app_user ADD COLUMN allow_mobile_write INTEGER NOT NULL DEFAULT 0;"
+    );
+  } catch {
+    // Column already exists
+  }
   try {
     await db.exec(PERF_INDEXES_SQL);
   } catch {

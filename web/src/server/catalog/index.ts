@@ -60,7 +60,7 @@ export async function listServices(
        s.service_id,
        s.service_name,
        CAST(s.service_charge AS TEXT) AS service_charge,
-       (SELECT COUNT(*) FROM main_sale ms WHERE ms.service_id = s.service_id) AS sale_count,
+       (SELECT COUNT(*) FROM main_sale ms WHERE ms.service_id = s.service_id OR EXISTS (SELECT 1 FROM app_sale_service asv WHERE asv.sale_id = ms.sale_id AND asv.service_id = s.service_id)) AS sale_count,
        CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
      FROM main_service s
      LEFT JOIN app_archived_entity a
@@ -94,7 +94,7 @@ export async function getServiceById(db: Db, serviceId: number): Promise<Service
        s.service_id,
        s.service_name,
        CAST(s.service_charge AS TEXT) AS service_charge,
-       (SELECT COUNT(*) FROM main_sale ms WHERE ms.service_id = s.service_id) AS sale_count,
+       (SELECT COUNT(*) FROM main_sale ms WHERE ms.service_id = s.service_id OR EXISTS (SELECT 1 FROM app_sale_service asv WHERE asv.sale_id = ms.sale_id AND asv.service_id = s.service_id)) AS sale_count,
        CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
      FROM main_service s
      LEFT JOIN app_archived_entity a
@@ -144,7 +144,10 @@ export async function deleteServiceSafe(
 ): Promise<{ ok: true } | { ok: false; error: string; saleCount: number }> {
   return runTransaction(db, async (tx) => {
     const row = (await tx.get<{ c: number }>(
-      "SELECT COUNT(*) as c FROM main_sale WHERE service_id = ?",
+      `SELECT COUNT(*) as c FROM main_sale ms
+       WHERE ms.service_id = ?
+          OR EXISTS (SELECT 1 FROM app_sale_service asv WHERE asv.sale_id = ms.sale_id AND asv.service_id = ?)`,
+      serviceId,
       serviceId
     )) ?? { c: 0 };
     if (row.c > 0) {

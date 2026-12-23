@@ -14,7 +14,7 @@ export default async function StaffPage({
 }: {
   searchParams: Promise<{ search?: string }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const params = await searchParams;
   const search = params.search?.trim() ?? "";
   const db = await getDb();
@@ -26,10 +26,12 @@ export default async function StaffPage({
         title="Staff Directory"
         subtitle="Technicians, workshop sections, salaries, and contact records. Records with history are safely deactivated rather than deleted."
         actions={
-          <Link href="/staff/new" className="kac-btn kac-btn-primary kac-btn-sm">
-            <Plus className="h-4 w-4" />
-            Add Staff
-          </Link>
+          !session.readOnly ? (
+            <Link href="/staff/new" className="kac-btn kac-btn-primary kac-btn-sm">
+              <Plus className="h-4 w-4" />
+              Add Staff
+            </Link>
+          ) : undefined
         }
       />
 

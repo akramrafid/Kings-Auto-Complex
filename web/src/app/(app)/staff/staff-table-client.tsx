@@ -10,11 +10,13 @@ import { formatDateDisplay } from "@/lib/dates";
 import { formatTaka } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
 
 export function StaffTableClient({ items }: { items: StaffRecord[] }) {
   const router = useRouter();
+  const readOnly = useReadOnly();
   const { toast } = useToast();
   const [target, setTarget] = useState<StaffRecord | null>(null);
   const [isPending, save] = useSave();
@@ -64,13 +66,13 @@ export function StaffTableClient({ items }: { items: StaffRecord[] }) {
                 <th>Mobile</th>
                 <th>Address</th>
                 <th>Status</th>
-                <th className="w-44 text-right">Actions</th>
+                {!readOnly ? <th className="w-44 text-right">Actions</th> : null}
               </tr>
             </thead>
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
+                  <td colSpan={readOnly ? 10 : 11} className="py-12 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
                     No staff records match this search.
                   </td>
                 </tr>
@@ -106,50 +108,52 @@ export function StaffTableClient({ items }: { items: StaffRecord[] }) {
                           label={st.isArchived ? "Inactive" : "Active"}
                         />
                       </td>
-                      <td className="text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <Link
-                            href={`/staff/${st.staffId}/edit`}
-                            className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2"
-                            aria-label={`Edit ${st.staffName}`}
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Link>
-                          {st.isArchived || hasHistory ? (
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={() => handleToggleArchive(st)}
-                              className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2 text-xs"
-                              title={
-                                st.isArchived
-                                  ? "Restore staff member"
-                                  : `Deactivate (${st.saleCount} sales, ${st.salaryCount} salaries)`
-                              }
+                      {!readOnly ? (
+                        <td className="text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Link
+                              href={`/staff/${st.staffId}/edit`}
+                              className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2"
+                              aria-label={`Edit ${st.staffName}`}
                             >
-                              {st.isArchived ? (
-                                <>
-                                  <ArchiveRestore className="h-3.5 w-3.5" /> Restore
-                                </>
-                              ) : (
-                                <>
-                                  <Archive className="h-3.5 w-3.5" /> Deactivate
-                                </>
-                              )}
-                            </button>
-                          ) : null}
-                          {!hasHistory ? (
-                            <button
-                              type="button"
-                              onClick={() => setTarget(st)}
-                              className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
-                              aria-label={`Delete ${st.staffName}`}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          ) : null}
-                        </div>
-                      </td>
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Link>
+                            {st.isArchived || hasHistory ? (
+                              <button
+                                type="button"
+                                disabled={isPending}
+                                onClick={() => handleToggleArchive(st)}
+                                className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2 text-xs"
+                                title={
+                                  st.isArchived
+                                    ? "Restore staff member"
+                                    : `Deactivate (${st.saleCount} sales, ${st.salaryCount} salaries)`
+                                }
+                              >
+                                {st.isArchived ? (
+                                  <>
+                                    <ArchiveRestore className="h-3.5 w-3.5" /> Restore
+                                  </>
+                                ) : (
+                                  <>
+                                    <Archive className="h-3.5 w-3.5" /> Deactivate
+                                  </>
+                                )}
+                              </button>
+                            ) : null}
+                            {!hasHistory ? (
+                              <button
+                                type="button"
+                                onClick={() => setTarget(st)}
+                                className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
+                                aria-label={`Delete ${st.staffName}`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            ) : null}
+                          </div>
+                        </td>
+                      ) : null}
                     </tr>
                   );
                 })

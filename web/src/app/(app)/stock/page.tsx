@@ -14,7 +14,7 @@ export default async function StockListPage({
 }: {
   searchParams: Promise<{ search?: string; legacy?: string }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const params = await searchParams;
   const search = params.search?.trim() ?? "";
   const showOrphans = params.legacy === "show";
@@ -33,10 +33,12 @@ export default async function StockListPage({
               <Package className="h-4 w-4" />
               Parts Catalog
             </Link>
-            <Link href="/stock/move" className="kac-btn kac-btn-primary kac-btn-sm">
-              <ArrowLeftRight className="h-4 w-4" />
-              Buy / Sell Stock
-            </Link>
+            {!session.readOnly ? (
+              <Link href="/stock/move" className="kac-btn kac-btn-primary kac-btn-sm">
+                <ArrowLeftRight className="h-4 w-4" />
+                Buy / Sell Stock
+              </Link>
+            ) : null}
           </>
         }
       />

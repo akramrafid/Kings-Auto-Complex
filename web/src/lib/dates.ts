@@ -47,6 +47,18 @@ export function todayInDhaka(now: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Returns the current wall-clock time formatted in Asia/Dhaka (e.g. "02:45 PM").
+ */
+export function nowTimeInDhaka(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Dhaka",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(now);
+}
+
 export function isValidIsoDate(value: string | null | undefined): value is string {
   if (!value || !ISO_DATE_RE.test(value)) return false;
   const [yStr, mStr, dStr] = value.split("-");

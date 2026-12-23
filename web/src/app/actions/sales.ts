@@ -6,27 +6,54 @@ import { requireActionSession } from "@/lib/auth";
 import { userMessage } from "@/lib/errors";
 import { getDb } from "@/lib/db";
 import { isValidIsoDate } from "@/lib/dates";
+import { DUE_REFERENCES } from "@/lib/constants";
 import { createSaleMemo, deleteSale } from "@/server/sales";
 
-const saleRowSchema = z.object({
-  staffId: z.coerce.number().int().positive("Select a staff member."),
-  staffIds: z.array(z.coerce.number().int().positive("Select a valid staff member.")).min(1).max(30).optional(),
-  customerMobile: z
-    .string()
-    .trim()
-    .refine((v) => v === "01" || /^01\d{9}$/.test(v), "Enter the full 11-digit mobile number, or leave it as 01."),
-  carName: z.string().trim().min(1, "Enter car name.").max(100),
-  color: z.string().trim().min(1, "Select or enter vehicle color.").max(50),
-  carReg: z.string().trim().max(20).default(""),
-  serviceId: z.coerce.number().int().positive("Select a service."),
-  grossTotal: z.coerce.number().min(0, "Total cannot be negative."),
-  discountPercent: z.coerce.number().min(0, "Min 0%").max(100, "Max 100%").default(0),
-  amountPaid: z.coerce.number().min(0, "Paid amount cannot be negative."),
-  paymentStatus: z.enum(["unpaid", "cash", "bkash", "nagad", "card"]),
-});
+const BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+const saleRowSchema = z
+  .object({
+    staffId: z.coerce.number().int().positive("Select a staff member."),
+    staffIds: z.array(z.coerce.number().int().positive("Select a valid staff member.")).min(1).max(30).optional(),
+    customerMobile: z
+      .string()
+      .trim()
+      .refine((v) => v === "01" || /^01\d{9}$/.test(v), "Enter the full 11-digit mobile number, or leave it as 01."),
+    carName: z.string().trim().min(1, "Enter car name.").max(100),
+    color: z.string().trim().min(1, "Select or enter vehicle color.").max(50),
+    carReg: z.string().trim().max(20).default(""),
+    serviceId: z.coerce.number().int().positive("Select a service."),
+    serviceIds: z.array(z.coerce.number().int().positive("Select a valid service.")).min(1).max(30).optional(),
+    grossTotal: z.coerce.number().min(0, "Total cannot be negative."),
+    discountPercent: z.coerce.number().min(0, "Min 0%").max(100, "Max 100%").default(0),
+    amountPaid: z.coerce.number().min(0, "Paid amount cannot be negative."),
+    paymentStatus: z.enum(["unpaid", "due", "cash", "bkash", "nagad", "card"]),
+    dueReference: z.enum(DUE_REFERENCES).nullable().optional(),
+    dueBillImage: z.string().max(1_600_000).nullable().optional(),
+    existingSaleId: z.coerce.number().int().positive().nullable().optional(),
+  })
+  .superRefine((row, ctx) => {
+    if (row.paymentStatus === "due") {
+      if (!row.dueReference) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["dueReference"],
+          message: "Select an authorized Reference (Rafsun, Hamid, Ikti, or Karim) for every Due row.",
+        });
+      }
+      if (!row.dueBillImage || !BILL_IMAGE_RE.test(row.dueBillImage.trim())) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["dueBillImage"],
+          message: "Upload the signed Due bill photo from phone or device before closing.",
+        });
+      }
+    }
+  });
 
 const createMemoSchema = z.object({
   saleDate: z.string().refine(isValidIsoDate, "Select a valid sale date."),
+  existingMemoId: z.coerce.number().int().positive().nullable().optional(),
   rows: z.array(saleRowSchema).min(1, "Add at least one row to the sale memo.").max(100, "Maximum 100 rows per memo."),
 });
 
@@ -70,18 +97,31 @@ export async function createSaleMemoAction(
 }
 
 export async function deleteSaleAction(
-  saleId: number
+  saleId: number,
+  reason: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  await requireActionSession();
+  const session = await requireActionSession();
   if (!Number.isInteger(saleId) || saleId <= 0) {
     return { ok: false, error: "Invalid sale ID." };
   }
+  const cleanReason = typeof reason === "string" ? reason.trim() : "";
+  if (cleanReason.length < 2 || cleanReason.length > 500) {
+    return { ok: false, error: "Enter a reason for removing this sale (2 to 500 characters)." };
+  }
   try {
     const db = await getDb();
-    await deleteSale(db, saleId);
+    const removedBy = session.displayName
+      ? `${session.displayName} (@${session.username})`
+      : `@${session.username}`;
+    await deleteSale(db, saleId, {
+      reason: cleanReason,
+      removedBy,
+      source: "ledger",
+    });
     revalidatePath("/");
     revalidatePath("/sales");
     revalidatePath("/dues");
+    revalidatePath("/reports/removed");
     revalidatePath("/reports/monthly");
     revalidatePath("/reports/month-to-month");
     return { ok: true };

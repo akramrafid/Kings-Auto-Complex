@@ -4,10 +4,12 @@ import React, { useState } from "react";
 import { Printer, Trash2 } from "@/components/ui/icons";
 import { deleteJobcardAction } from "@/app/actions/jobcards";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
 
 export function JobcardDetailActions({ orderId }: { orderId: number }) {
+  const readOnly = useReadOnly();
   const { toast } = useToast();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isPending, save] = useSave();
@@ -36,14 +38,16 @@ export function JobcardDetailActions({ orderId }: { orderId: number }) {
           <Printer className="h-4 w-4" />
           Print A4
         </button>
-        <button
-          type="button"
-          onClick={() => setConfirmOpen(true)}
-          className="kac-btn kac-btn-danger kac-btn-sm"
-        >
-          <Trash2 className="h-4 w-4" />
-          Delete
-        </button>
+        {!readOnly ? (
+          <button
+            type="button"
+            onClick={() => setConfirmOpen(true)}
+            className="kac-btn kac-btn-danger kac-btn-sm"
+          >
+            <Trash2 className="h-4 w-4" />
+            Delete
+          </button>
+        ) : null}
       </div>
 
       <ConfirmDialog

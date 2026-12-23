@@ -6,6 +6,7 @@ import { Check, Printer } from "@/components/ui/icons";
 import type { MonthToMonthRow } from "@/server/reports";
 import { saveReportRangeAction } from "@/app/actions/reports";
 import { formatTaka, toDecimal } from "@/lib/money";
+import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
 
@@ -17,6 +18,7 @@ export function MonthToMonthClient({
   grandProfit: string;
 }) {
   const router = useRouter();
+  const readOnly = useReadOnly();
   const { toast } = useToast();
   const [ranges, setRanges] = useState<Record<string, { startDate: string; endDate: string }>>(() =>
     Object.fromEntries(
@@ -73,7 +75,7 @@ export function MonthToMonthClient({
                 <th className="w-28">Period</th>
                 <th className="w-44">Start Date</th>
                 <th className="w-44">End Date</th>
-                <th className="no-print w-36">Action</th>
+                {!readOnly ? <th className="no-print w-36">Action</th> : null}
                 <th className="text-right">Sales</th>
                 <th className="text-right">Dues Collected</th>
                 <th className="text-right">Costs + Salary</th>
@@ -89,50 +91,64 @@ export function MonthToMonthClient({
                   <tr key={row.key}>
                     <td className="font-bold">{row.name}</td>
                     <td>
-                      <label htmlFor={`m2m-s-${row.key}`} className="sr-only">
-                        {row.name} start date
-                      </label>
-                      <input
-                        id={`m2m-s-${row.key}`}
-                        type="date"
-                        value={r.startDate}
-                        onChange={(e) =>
-                          setRanges((prev) => ({
-                            ...prev,
-                            [row.key]: { ...r, startDate: e.target.value },
-                          }))
-                        }
-                        className="kac-input kac-input-compact num"
-                      />
+                      {readOnly ? (
+                        <span className="num text-xs">{r.startDate}</span>
+                      ) : (
+                        <>
+                          <label htmlFor={`m2m-s-${row.key}`} className="sr-only">
+                            {row.name} start date
+                          </label>
+                          <input
+                            id={`m2m-s-${row.key}`}
+                            type="date"
+                            value={r.startDate}
+                            onChange={(e) =>
+                              setRanges((prev) => ({
+                                ...prev,
+                                [row.key]: { ...r, startDate: e.target.value },
+                              }))
+                            }
+                            className="kac-input kac-input-compact num"
+                          />
+                        </>
+                      )}
                     </td>
                     <td>
-                      <label htmlFor={`m2m-e-${row.key}`} className="sr-only">
-                        {row.name} end date
-                      </label>
-                      <input
-                        id={`m2m-e-${row.key}`}
-                        type="date"
-                        value={r.endDate}
-                        onChange={(e) =>
-                          setRanges((prev) => ({
-                            ...prev,
-                            [row.key]: { ...r, endDate: e.target.value },
-                          }))
-                        }
-                        className="kac-input kac-input-compact num"
-                      />
+                      {readOnly ? (
+                        <span className="num text-xs">{r.endDate}</span>
+                      ) : (
+                        <>
+                          <label htmlFor={`m2m-e-${row.key}`} className="sr-only">
+                            {row.name} end date
+                          </label>
+                          <input
+                            id={`m2m-e-${row.key}`}
+                            type="date"
+                            value={r.endDate}
+                            onChange={(e) =>
+                              setRanges((prev) => ({
+                                ...prev,
+                                [row.key]: { ...r, endDate: e.target.value },
+                              }))
+                            }
+                            className="kac-input kac-input-compact num"
+                          />
+                        </>
+                      )}
                     </td>
-                    <td className="no-print">
-                      <button
-                        type="button"
-                        disabled={busyKey === row.key}
-                        onClick={() => handleSave(row)}
-                        className="kac-btn kac-btn-secondary kac-btn-sm"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        {busyKey === row.key ? "Saving..." : "Set Range"}
-                      </button>
-                    </td>
+                    {!readOnly ? (
+                      <td className="no-print">
+                        <button
+                          type="button"
+                          disabled={busyKey === row.key}
+                          onClick={() => handleSave(row)}
+                          className="kac-btn kac-btn-secondary kac-btn-sm"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {busyKey === row.key ? "Saving..." : "Set Range"}
+                        </button>
+                      </td>
+                    ) : null}
                     <td className="text-right num text-xs">{formatTaka(row.sales)}</td>
                     <td className="text-right num text-xs" style={{ color: "var(--status-cash-fg)" }}>
                       {formatTaka(row.duesReceived)}
@@ -157,7 +173,7 @@ export function MonthToMonthClient({
             <tfoot>
               <tr>
                 <td colSpan={3} />
-                <td className="no-print" />
+                {!readOnly ? <td className="no-print" /> : null}
                 <td colSpan={3} className="text-right text-base">
                   Grand Profit
                 </td>

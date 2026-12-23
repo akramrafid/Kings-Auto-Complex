@@ -9,11 +9,13 @@ import { deleteExpenseAction } from "@/app/actions/expenses";
 import { formatDateDisplay } from "@/lib/dates";
 import { formatTaka } from "@/lib/money";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
 
 export function ExpensesTableClient({ items }: { items: ExpenseRecord[] }) {
   const router = useRouter();
+  const readOnly = useReadOnly();
   const { toast } = useToast();
   const [target, setTarget] = useState<ExpenseRecord | null>(null);
   const [isPending, save] = useSave();
@@ -43,13 +45,13 @@ export function ExpensesTableClient({ items }: { items: ExpenseRecord[] }) {
               <th className="w-36">Date</th>
               <th>Description</th>
               <th className="w-36 text-right">Amount</th>
-              <th className="no-print w-36 text-right">Actions</th>
+              {!readOnly ? <th className="no-print w-36 text-right">Actions</th> : null}
             </tr>
           </thead>
           <tbody>
             {items.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-10 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
+                <td colSpan={readOnly ? 4 : 5} className="py-10 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
                   No expenses recorded for this selection.
                 </td>
               </tr>
@@ -72,25 +74,27 @@ export function ExpensesTableClient({ items }: { items: ExpenseRecord[] }) {
                   <td className="text-right num font-semibold whitespace-nowrap">
                     {formatTaka(cost.costAmount)}
                   </td>
-                  <td className="no-print text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <Link
-                        href={`/expenses/${cost.costId}/edit`}
-                        className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2"
-                        aria-label={`Edit expense ${cost.costId}`}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => setTarget(cost)}
-                        className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
-                        aria-label={`Delete expense ${cost.costId}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
+                  {!readOnly ? (
+                    <td className="no-print text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Link
+                          href={`/expenses/${cost.costId}/edit`}
+                          className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2"
+                          aria-label={`Edit expense ${cost.costId}`}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setTarget(cost)}
+                          className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2"
+                          aria-label={`Delete expense ${cost.costId}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  ) : null}
                 </tr>
               ))
             )}

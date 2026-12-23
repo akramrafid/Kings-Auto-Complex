@@ -124,11 +124,11 @@ test("leaving a half-typed memo asks first", async ({ page }) => {
   await page.goto("/sales/new");
   await page.getByLabel("Row 1 Car Name").fill("Toyota Axio");
   page.once("dialog", (dialog) => dialog.dismiss());
-  await page.getByRole("link", { name: "Customer Dues" }).click();
+  await page.getByRole("link", { name: "Dues", exact: true }).click();
   await expect(page).toHaveURL("/sales/new");
   await expect(page.getByLabel("Row 1 Car Name")).toHaveValue("Toyota Axio");
   page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("link", { name: "Customer Dues" }).click();
+  await page.getByRole("link", { name: "Dues", exact: true }).click();
   await expect(page).toHaveURL("/dues");
 });
 

@@ -63,7 +63,7 @@ export default async function SalesPage({
     registration?: string;
   }>;
 }) {
-  await requirePageSession();
+  const session = await requirePageSession();
   const params = await searchParams;
   const tab: SalesTab =
     params.tab === "range" || params.tab === "by-service" || params.tab === "all"
@@ -107,10 +107,12 @@ export default async function SalesPage({
         title="Sales Ledger"
         subtitle="Daily counter collections, date-range print statements, service breakdown, and searchable history."
         actions={
-          <Link href="/sales/new" className="kac-btn kac-btn-primary kac-btn-sm">
-            <Plus className="h-4 w-4" />
-            New Sale Memo
-          </Link>
+          !session.readOnly ? (
+            <Link href="/sales/new" className="kac-btn kac-btn-primary kac-btn-sm">
+              <Plus className="h-4 w-4" />
+              New Sale Memo
+            </Link>
+          ) : undefined
         }
       />
 

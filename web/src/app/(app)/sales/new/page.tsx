@@ -1,22 +1,25 @@
 import React from "react";
 import Link from "next/link";
 import { ListOrdered } from "@/components/ui/icons";
-import { requirePageSession } from "@/lib/auth";
+import { requireWritePageSession } from "@/lib/auth";
 import { todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { listServices, listStaff } from "@/server/catalog";
-import { getNextMemoId } from "@/server/sales";
+import { listDueCollectionsForDate } from "@/server/dues";
+import { getNextMemoId, listRecentSaleIds } from "@/server/sales";
 import { PageHeader } from "@/components/ui/page-header";
 import { SaleMemoClient } from "./sale-memo-client";
 
 export const metadata = { title: "New Sale Memo" };
 
 export default async function NewSaleMemoPage() {
-  await requirePageSession();
+  await requireWritePageSession("/sales");
   const db = await getDb();
   const today = todayInDhaka();
-  const [nextMemoId, staff, services] = await Promise.all([
+  const [nextMemoId, recentSaleIds, todayDueCollections, staff, services] = await Promise.all([
     getNextMemoId(db),
+    listRecentSaleIds(db),
+    listDueCollectionsForDate(db, today),
     listStaff(db, { includeArchived: false }),
     listServices(db, { includeArchived: false }),
   ]);
@@ -25,7 +28,7 @@ export default async function NewSaleMemoPage() {
     <div>
       <PageHeader
         title="New Sale Memo"
-        subtitle="Multi-service counter checkout with automatic service pricing, discount calculation, and due tracking."
+        subtitle="Multi-service counter checkout — marking Cash, bKash, Nagad, or Card counts sales live while keeping the daily sheet open until closing."
         actions={
           <Link href="/sales?tab=today" className="kac-btn kac-btn-secondary kac-btn-sm">
             <ListOrdered className="h-4 w-4" />
@@ -37,6 +40,8 @@ export default async function NewSaleMemoPage() {
       <SaleMemoClient
         initialDate={today}
         nextMemoId={nextMemoId}
+        recentSaleIds={recentSaleIds}
+        todayDueCollections={todayDueCollections}
         staff={staff.map((s) => ({ staffId: s.staffId, staffName: s.staffName }))}
         services={services.map((sv) => ({
           serviceId: sv.serviceId,

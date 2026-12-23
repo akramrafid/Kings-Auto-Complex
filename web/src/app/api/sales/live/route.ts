@@ -1,0 +1,134 @@
+import { revalidatePath } from "next/cache";
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { getSession } from "@/lib/auth";
+import { isValidIsoDate } from "@/lib/dates";
+import { getDb } from "@/lib/db";
+import { userMessage } from "@/lib/errors";
+import { deleteSale, upsertLiveSaleRow } from "@/server/sales";
+
+const liveRowSchema = z.object({
+  saleDate: z.string().refine(isValidIsoDate, "Select a valid sale date."),
+  memoId: z.coerce.number().int().positive().nullable().optional(),
+  saleId: z.coerce.number().int().positive().nullable().optional(),
+  row: z.object({
+    staffId: z.coerce.number().int().positive("Select a staff member."),
+    staffIds: z.array(z.coerce.number().int().positive()).min(1).max(30).optional(),
+    customerMobile: z
+      .string()
+      .trim()
+      .refine((v) => v === "01" || /^01\d{9}$/.test(v), "Invalid mobile number."),
+    carName: z.string().trim().min(1).max(100),
+    color: z.string().trim().min(1).max(50),
+    carReg: z.string().trim().max(20).default(""),
+    serviceId: z.coerce.number().int().positive("Select a service."),
+    serviceIds: z.array(z.coerce.number().int().positive()).min(1).max(30).optional(),
+    grossTotal: z.coerce.number().min(0),
+    discountPercent: z.coerce.number().min(0).max(100).default(0),
+    amountPaid: z.coerce.number().min(0),
+    paymentStatus: z.enum(["cash", "bkash", "nagad", "card"]),
+  }),
+});
+
+const deleteSchema = z.object({
+  saleId: z.coerce.number().int().positive(),
+});
+
+const NO_STORE = { headers: { "Cache-Control": "private, no-store" } } as const;
+
+function isSameOrigin(request: NextRequest): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
+  const host = request.headers.get("host");
+  if (!host) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function revalidateLedgerViews() {
+  revalidatePath("/");
+  revalidatePath("/sales");
+  revalidatePath("/dues");
+  revalidatePath("/reports/monthly");
+  revalidatePath("/reports/month-to-month");
+}
+
+export async function POST(request: NextRequest) {
+  if (!isSameOrigin(request)) {
+    return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403, ...NO_STORE });
+  }
+  const session = await getSession();
+  if (!session) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401, ...NO_STORE });
+  }
+  if (session.readOnly) {
+    return NextResponse.json(
+      { ok: false, error: "View-only mode on mobile devices. Use the shop PC to make changes." },
+      { status: 403, ...NO_STORE }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Invalid request payload." }, { status: 400, ...NO_STORE });
+  }
+
+  const parsed = liveRowSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { ok: false, error: parsed.error.issues[0]?.message ?? "Complete required fields to count this sale." },
+      { status: 400, ...NO_STORE }
+    );
+  }
+
+  try {
+    const db = await getDb();
+    const res = await upsertLiveSaleRow(db, parsed.data);
+    revalidateLedgerViews();
+    return NextResponse.json({ ok: true, ...res }, NO_STORE);
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: userMessage(err) }, { status: 500, ...NO_STORE });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  if (!isSameOrigin(request)) {
+    return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403, ...NO_STORE });
+  }
+  const session = await getSession();
+  if (!session) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401, ...NO_STORE });
+  }
+  if (session.readOnly) {
+    return NextResponse.json(
+      { ok: false, error: "View-only mode on mobile devices. Use the shop PC to make changes." },
+      { status: 403, ...NO_STORE }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Invalid request payload." }, { status: 400, ...NO_STORE });
+  }
+
+  const parsed = deleteSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ ok: false, error: "Invalid sale ID." }, { status: 400, ...NO_STORE });
+  }
+
+  try {
+    const db = await getDb();
+    await deleteSale(db, parsed.data.saleId);
+    revalidateLedgerViews();
+    return NextResponse.json({ ok: true }, NO_STORE);
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: userMessage(err) }, { status: 500, ...NO_STORE });
+  }
+}
