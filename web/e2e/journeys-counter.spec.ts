@@ -627,8 +627,10 @@ test("supports Accounts Pay with Rafsun, Ikti, Karim, Hamid recipient selection 
   const ledgerRow = main(page).locator("tr", { hasText: "Toyota Axio AccPay" });
   await expect(ledgerRow).toContainText("Accounts · Ikti");
 
-  // Dashboard Settlement Mix shows Accounts total + Ikti breakdown
+  // Dashboard Settlement Mix & Recent Sale Memos both show Accounts holder name (Ikti)
   await page.goto("/");
   await expect(main(page)).toContainText("Accounts:");
   await expect(main(page)).toContainText(/Ikti:\s*৳\s*700\.00/);
+  const recentMemoRow = main(page).locator("tr", { hasText: "Toyota Axio AccPay" });
+  await expect(recentMemoRow).toContainText("Accounts · Ikti");
 });

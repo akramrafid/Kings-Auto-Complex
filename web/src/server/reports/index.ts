@@ -97,6 +97,7 @@ export interface DashboardData {
     rowCount: number;
     totalPaid: string;
     statuses: string[];
+    accountHolders: AccountPayHolder[];
   }>;
   latestJobcards: Array<{
     orderId: number;
@@ -565,23 +566,25 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
     },
     {
       sql: `SELECT
-              memo_id,
-              MAX(sale_date) AS sale_date,
-              MAX(COALESCE(car_name, '')) AS car_name,
-              MAX(COALESCE(customer_name, '')) AS customer_name,
+              s.memo_id,
+              MAX(s.sale_date) AS sale_date,
+              MAX(COALESCE(s.car_name, '')) AS car_name,
+              MAX(COALESCE(s.customer_name, '')) AS customer_name,
               COUNT(*) AS row_count,
-              SUM(sale_total) AS total_paid,
-              GROUP_CONCAT(DISTINCT payment_status) AS statuses
-            FROM main_sale
-            WHERE memo_id IN (
+              SUM(s.sale_total) AS total_paid,
+              GROUP_CONCAT(DISTINCT s.payment_status) AS statuses,
+              GROUP_CONCAT(DISTINCT CASE WHEN s.payment_status = 'account' AND m.account_holder IS NOT NULL THEN m.account_holder END) AS account_holders
+            FROM main_sale s
+            LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
+            WHERE s.memo_id IN (
               SELECT DISTINCT memo_id
               FROM main_sale
               WHERE memo_id IS NOT NULL
               ORDER BY memo_id DESC
               LIMIT 8
             )
-            GROUP BY memo_id
-            ORDER BY memo_id DESC`,
+            GROUP BY s.memo_id
+            ORDER BY s.memo_id DESC`,
       args: [],
     },
     {
@@ -683,6 +686,7 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
     row_count: number;
     total_paid: number | string;
     statuses: string | null;
+    account_holders: string | null;
   }>;
   const latestJobcards = (latestJobcardsRaw ?? []) as Array<{
     order_id: number;
@@ -723,6 +727,10 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
       rowCount: m.row_count,
       totalPaid: toMoneyString(m.total_paid),
       statuses: (m.statuses ?? "").split(",").filter(Boolean),
+      accountHolders: (m.account_holders ?? "")
+        .split(",")
+        .map((h) => h.trim())
+        .filter((h): h is AccountPayHolder => isAccountPayHolder(h)),
     })),
     latestJobcards: latestJobcards.map((j) => ({
       orderId: j.order_id,

@@ -301,9 +301,17 @@ export default async function DashboardPage() {
                         <td className="text-center num text-xs font-medium">{memo.rowCount}</td>
                         <td>
                           <div className="flex flex-wrap gap-1">
-                            {memo.statuses.map((st) => (
-                              <StatusBadge key={st} status={st} />
-                            ))}
+                            {memo.statuses.flatMap((st) =>
+                              st === "account" && memo.accountHolders.length > 0
+                                ? memo.accountHolders.map((holder) => (
+                                    <StatusBadge
+                                      key={`account-${holder}`}
+                                      status="account"
+                                      label={`Accounts · ${holder}`}
+                                    />
+                                  ))
+                                : [<StatusBadge key={st} status={st} />]
+                            )}
                           </div>
                         </td>
                         <td className="text-right num font-bold whitespace-nowrap">
@@ -343,9 +351,17 @@ export default async function DashboardPage() {
                         {formatDateDisplay(memo.saleDate)} · {formatMobileDisplay(memo.customerMobile)} · {memo.rowCount}L
                       </span>
                       <div className="flex flex-wrap gap-1">
-                        {memo.statuses.map((st) => (
-                          <StatusBadge key={st} status={st} />
-                        ))}
+                        {memo.statuses.flatMap((st) =>
+                          st === "account" && memo.accountHolders.length > 0
+                            ? memo.accountHolders.map((holder) => (
+                                <StatusBadge
+                                  key={`account-${holder}`}
+                                  status="account"
+                                  label={`Accounts · ${holder}`}
+                                />
+                              ))
+                            : [<StatusBadge key={st} status={st} />]
+                        )}
                       </div>
                     </div>
                   </li>
