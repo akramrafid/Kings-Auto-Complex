@@ -466,3 +466,33 @@ export async function collectDuePayment(
     };
   });
 }
+
+const BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+/**
+ * Replaces the stored due bill proof photo for an existing due record.
+ */
+export async function updateDueBillImage(
+  db: Db,
+  input: { dueId: number; billImage: string }
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const cleaned = input.billImage.trim();
+  if (!cleaned || cleaned.length > 1_600_000 || !BILL_IMAGE_RE.test(cleaned)) {
+    return { ok: false, error: "Please upload a valid due bill photo (JPG, PNG, or WebP)." };
+  }
+
+  const existing = await db.get<{ due_id: number }>(
+    "SELECT due_id FROM app_due_meta WHERE due_id = ?",
+    input.dueId
+  );
+  if (!existing) {
+    return { ok: false, error: "Due bill record not found." };
+  }
+
+  await db.run(
+    "UPDATE app_due_meta SET bill_image = ? WHERE due_id = ?",
+    cleaned,
+    input.dueId
+  );
+  return { ok: true };
+}

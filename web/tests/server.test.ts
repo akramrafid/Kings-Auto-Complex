@@ -5,8 +5,8 @@ import { defaultSalaryPeriod, resolveDatePreset, resolveDateRangeParams } from "
 import { getDb, runTransaction, type Db } from "@/lib/db";
 import { toDecimal } from "@/lib/money";
 import { createCar, createItem, createService, createStaff, deleteServiceSafe, deleteStaffSafe, getCarById, getItemById, getServiceById, getStaffById, updateStaff } from "@/server/catalog";
-import { collectDuePayment, listDueCollectionsForDate, listDues } from "@/server/dues";
-import { createExpenses, deleteExpense, getExpenseById, updateExpense } from "@/server/expenses";
+import { collectDuePayment, listDueCollectionsForDate, listDues, updateDueBillImage } from "@/server/dues";
+import { createExpenses, deleteExpense, getExpenseById, listExpensesRange, updateExpense, upsertLiveExpenseRow } from "@/server/expenses";
 import { createJobcard, deleteJobcard, getJobcardDetail, listJobcards } from "@/server/jobcards";
 import { getReportRangePref, saveReportRangePref } from "@/server/prefs";
 import { getDashboardData, getMonthlyStatement, getTodayPaymentBreakdown, globalSearch } from "@/server/reports";
@@ -580,6 +580,23 @@ it("enforces authorized Reference and bill image for Due rows, groups by 4 refer
   const hamidDues = await listDues(db, { reference: "Hamid" });
   expect(hamidDues.items).toHaveLength(0);
 
+  // Replacing a dark/blurry due bill photo updates app_due_meta in place
+  const replacementBill =
+    "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+  const replaced = await updateDueBillImage(db, {
+    dueId: saved.dueIds[0]!,
+    billImage: replacementBill,
+  });
+  expect(replaced.ok).toBe(true);
+  const afterReplace = await listDues(db, { reference: "Rafsun" });
+  expect(afterReplace.items[0]?.billImage).toBe(replacementBill);
+
+  const badReplace = await updateDueBillImage(db, {
+    dueId: saved.dueIds[0]!,
+    billImage: "not-an-image",
+  });
+  expect(badReplace.ok).toBe(false);
+
   // Collecting that due into Cash appears immediately in listDueCollectionsForDate for New Sale Memo
   const collected = await collectDuePayment(db, {
     dueId: saved.dueIds[0]!,
@@ -847,6 +864,44 @@ it("requires account holder (Rafsun, Ikti, Karim, Hamid) for Accounts Pay and at
     Karim: "0.00",
     Hamid: "0.00",
   });
+});
+
+it("adds expenses live via upsertLiveExpenseRow, updates in place, and finalizes without double-counting", async () => {
+  const cleanDate = "2026-12-30";
+  const live1 = await upsertLiveExpenseRow(db, {
+    costDate: cleanDate,
+    costName: "Tea & Snacks",
+    costAmount: 150,
+  });
+  let day = await listExpensesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(day.items).toHaveLength(1);
+  expect(day.totalAmount).toBe("150.00");
+
+  // Update same live row in place
+  const updated = await upsertLiveExpenseRow(db, {
+    costId: live1.costId,
+    costDate: cleanDate,
+    costName: "Tea & Snacks (Updated)",
+    costAmount: 200,
+  });
+  expect(updated.costId).toBe(live1.costId);
+  day = await listExpensesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(day.items).toHaveLength(1);
+  expect(day.totalAmount).toBe("200.00");
+
+  // End-of-day Confirm & Save updates Row 1 in place and inserts Row 2 without duplicating Row 1
+  const ids = await createExpenses(db, {
+    costDate: cleanDate,
+    rows: [
+      { existingCostId: live1.costId, costName: "Tea & Snacks (Updated)", costAmount: 200 },
+      { costName: "Car Shampoo", costAmount: 450 },
+    ],
+  });
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(live1.costId);
+  day = await listExpensesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(day.items).toHaveLength(2);
+  expect(day.totalAmount).toBe("650.00");
 });
 
 it("undoes a half-finished save, and refuses to start on a missing database", async () => {

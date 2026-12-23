@@ -3,6 +3,8 @@ import Link from "next/link";
 import { ListOrdered } from "@/components/ui/icons";
 import { requireWritePageSession } from "@/lib/auth";
 import { todayInDhaka } from "@/lib/dates";
+import { getDb } from "@/lib/db";
+import { listRecentExpenseIds } from "@/server/expenses";
 import { PageHeader } from "@/components/ui/page-header";
 import { NewExpenseClient } from "./expense-form-client";
 
@@ -11,12 +13,14 @@ export const metadata = { title: "Add Expenses" };
 export default async function NewExpensePage() {
   await requireWritePageSession("/expenses");
   const today = todayInDhaka();
+  const db = await getDb();
+  const recentExpenseIds = await listRecentExpenseIds(db);
 
   return (
     <div>
       <PageHeader
         title="Add Shop Expenses"
-        subtitle="Enter one or more daily expenses for a single date. Press Enter on the amount box to append a row."
+        subtitle="Click Add Row (or press Enter) to record each expense live on Dashboard & Today's Expenses, then click Confirm & Save at closing."
         actions={
           <Link href="/expenses?tab=today" className="kac-btn kac-btn-secondary kac-btn-sm">
             <ListOrdered className="h-4 w-4" />
@@ -24,7 +28,7 @@ export default async function NewExpensePage() {
           </Link>
         }
       />
-      <NewExpenseClient today={today} />
+      <NewExpenseClient today={today} recentExpenseIds={recentExpenseIds} />
     </div>
   );
 }

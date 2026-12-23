@@ -5,7 +5,9 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Banknote,
+  Camera,
   CreditCard,
   Eye,
   HandCoins,
@@ -19,8 +21,9 @@ import {
   type DueCollectionChannel,
   type DueReference,
 } from "@/lib/constants";
+import { compressBillImage } from "@/lib/image-compress";
 import type { DueRecord, ReferenceDueSummary } from "@/server/dues";
-import { collectDueAction } from "@/app/actions/dues";
+import { collectDueAction, updateDueBillImageAction } from "@/app/actions/dues";
 import { formatDateDisplay } from "@/lib/dates";
 import { addMoney, formatTaka, toDecimal, toMoneyString } from "@/lib/money";
 import { PremiumSelect, type PremiumSelectOption } from "@/components/ui/premium-select";
@@ -136,12 +139,72 @@ export function DuesTableClient({
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [pendingId, setPendingId] = useState<number | null>(null);
   const [billModal, setBillModal] = useState<{
+    dueId: number;
     image: string;
     memoId: number;
     carName: string;
     referenceName: DueReference | null;
   } | null>(null);
+  const [billOverrides, setBillOverrides] = useState<Record<number, string>>({});
+  const [billLoadError, setBillLoadError] = useState(false);
+  const [billLooksDark, setBillLooksDark] = useState(false);
+  const [replacingBill, setReplacingBill] = useState(false);
   const [, save] = useSave();
+
+  const handleBillImageLoad = (imgEl: HTMLImageElement) => {
+    setBillLoadError(false);
+    setBillLooksDark(false);
+    try {
+      const w = imgEl.naturalWidth;
+      const h = imgEl.naturalHeight;
+      // Only check real camera/photo images (skip tiny synthetic test fixtures)
+      if (w < 16 || h < 16) return;
+      const sample = document.createElement("canvas");
+      sample.width = 16;
+      sample.height = 16;
+      const ctx = sample.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(imgEl, 0, 0, 16, 16);
+      const data = ctx.getImageData(0, 0, 16, 16).data;
+      let sum = 0;
+      const pxCount = data.length / 4;
+      for (let i = 0; i < data.length; i += 4) {
+        sum += (data[i]! + data[i + 1]! + data[i + 2]!) / 3;
+      }
+      const avg = sum / Math.max(1, pxCount);
+      if (avg < 8) {
+        setBillLooksDark(true);
+      }
+    } catch {
+      // Ignore canvas read errors
+    }
+  };
+
+  const handleReplaceBillPhoto = async (file: File | undefined) => {
+    if (!file || !billModal) return;
+    setReplacingBill(true);
+    try {
+      const compressed = await compressBillImage(file);
+      const res = await updateDueBillImageAction({
+        dueId: billModal.dueId,
+        billImage: compressed,
+      });
+      if (!res.ok) {
+        toast(res.error, "error");
+        return;
+      }
+      setBillOverrides((prev) => ({ ...prev, [billModal.dueId]: compressed }));
+      setBillLoadError(false);
+      setBillLooksDark(false);
+      setBillModal((prev) => (prev ? { ...prev, image: compressed } : null));
+      toast(`Updated due bill photo for Memo #${billModal.memoId}.`, "success");
+      router.refresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not process bill photo.", "error");
+    } finally {
+      setReplacingBill(false);
+    }
+  };
 
   useEffect(() => {
     const onPopState = () => {
@@ -725,17 +788,20 @@ export function DuesTableClient({
                                 · {due.staffName}
                               </span>
                             ) : null}
-                            {due.billImage ? (
+                            {billOverrides[due.dueId] || due.billImage ? (
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  setBillLoadError(false);
+                                  setBillLooksDark(false);
                                   setBillModal({
-                                    image: due.billImage!,
+                                    dueId: due.dueId,
+                                    image: billOverrides[due.dueId] ?? due.billImage!,
                                     memoId: due.memoId,
                                     carName: due.carName,
                                     referenceName: due.referenceName,
-                                  })
-                                }
+                                  });
+                                }}
                                 className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-80"
                                 style={{
                                   backgroundColor: "var(--gold-soft)",
@@ -950,16 +1016,103 @@ export function DuesTableClient({
               </button>
             </div>
             <div
-              className="p-4 flex items-center justify-center max-h-[75vh]"
+              className="p-4 flex flex-col items-center justify-center gap-3 max-h-[72vh] overflow-auto"
               style={{ backgroundColor: "var(--bg-subtle)" }}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={billModal.image}
-                alt={`Signed due bill for Memo #${billModal.memoId}`}
-                className="max-h-[70vh] w-auto object-contain rounded-lg border"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
+              {billLoadError ? (
+                <div
+                  className="rounded-xl border px-5 py-8 text-center max-w-md space-y-2"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <AlertTriangle
+                    className="h-6 w-6 mx-auto"
+                    style={{ color: "var(--gold-text)" }}
+                    aria-hidden="true"
+                  />
+                  <p className="text-sm font-semibold">Unable to display this bill photo</p>
+                  <p className="text-xs" style={{ color: "var(--fg-muted)" }}>
+                    The stored image data could not be rendered. Upload a fresh photo of the due bill below.
+                  </p>
+                </div>
+              ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  key={billModal.image.slice(-32)}
+                  src={billModal.image}
+                  alt={`Signed due bill for Memo #${billModal.memoId}`}
+                  onLoad={(e) => handleBillImageLoad(e.currentTarget)}
+                  onError={() => setBillLoadError(true)}
+                  className="max-h-[60vh] max-w-full w-auto object-contain rounded-lg border"
+                  style={{ borderColor: "var(--border-subtle)", backgroundColor: "#ffffff" }}
+                />
+              )}
+
+              {billLooksDark && !billLoadError ? (
+                <div
+                  role="status"
+                  className="w-full rounded-lg border px-3.5 py-2.5 text-xs flex items-start gap-2"
+                  style={{
+                    backgroundColor: "var(--gold-soft)",
+                    borderColor: "var(--border-strong)",
+                    color: "var(--fg-primary)",
+                  }}
+                >
+                  <AlertTriangle
+                    className="h-4 w-4 shrink-0 mt-0.5"
+                    style={{ color: "var(--gold-text)" }}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    This saved photo is completely dark (captured with lens covered or in total darkness). Use{" "}
+                    <strong>Replace Photo</strong> below to upload a clear bill image.
+                  </span>
+                </div>
+              ) : null}
+            </div>
+
+            <div
+              className="px-5 py-3 border-t flex flex-wrap items-center justify-between gap-2"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--bg-surface)",
+              }}
+            >
+              <a
+                href={billModal.image}
+                download={`due-bill-memo-${billModal.memoId}.jpg`}
+                className="kac-btn kac-btn-secondary kac-btn-sm"
+              >
+                Download Photo
+              </a>
+
+              {!readOnly ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    id="replace-due-bill-input"
+                    type="file"
+                    accept="image/*"
+                    aria-label="Replace due bill photo"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      void handleReplaceBillPhoto(f);
+                      e.target.value = "";
+                    }}
+                    className="sr-only"
+                  />
+                  <button
+                    type="button"
+                    disabled={replacingBill}
+                    onClick={() => document.getElementById("replace-due-bill-input")?.click()}
+                    className="kac-btn kac-btn-primary kac-btn-sm"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    {replacingBill ? "Uploading..." : "Replace Photo"}
+                  </button>
+                </div>
+              ) : null}
             </div>
           </div>
         </div>

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Pencil, Trash2 } from "@/components/ui/icons";
 import type { ExpenseRecord } from "@/server/expenses";
 import { deleteExpenseAction } from "@/app/actions/expenses";
+import { pruneDeletedExpenseFromSheet } from "@/lib/expense-sheet";
 import { formatDateDisplay } from "@/lib/dates";
 import { formatTaka } from "@/lib/money";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -30,6 +31,7 @@ export function ExpensesTableClient({ items }: { items: ExpenseRecord[] }) {
         toast(res.error, "error");
         return;
       }
+      pruneDeletedExpenseFromSheet(id);
       toast(`Deleted expense #${id}.`, "success");
       router.refresh();
     });

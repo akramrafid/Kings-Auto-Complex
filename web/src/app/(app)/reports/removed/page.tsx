@@ -14,10 +14,14 @@ import { PageHeader } from "@/components/ui/page-header";
 import { PrintLetterhead } from "@/components/ui/print-letterhead";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { DateRangePicker } from "@/components/ui/calendar-range-select";
+import { PremiumSelect } from "@/components/ui/premium-select";
 import {
   AlertTriangle,
   Calendar,
   Car,
+  History,
+  ListOrdered,
+  Receipt,
   Search,
   Trash2,
 } from "@/components/ui/icons";
@@ -219,16 +223,42 @@ export default async function RemovedDataPage({
               >
                 Origin
               </label>
-              <select
+              <PremiumSelect
+                key={source}
                 id="removed-source"
                 name="source"
                 defaultValue={source}
-                className="kac-select w-full"
-              >
-                <option value="all">All Origins</option>
-                <option value="counter">New Sale Memo</option>
-                <option value="ledger">Sales Ledger</option>
-              </select>
+                minMenuWidth={196}
+                options={[
+                  {
+                    value: "all",
+                    label: "All Origins",
+                    leading: (
+                      <span className="kac-icon-plate kac-icon-plate-sm" aria-hidden="true">
+                        <History className="h-3.5 w-3.5" />
+                      </span>
+                    ),
+                  },
+                  {
+                    value: "counter",
+                    label: "New Sale Memo",
+                    leading: (
+                      <span className="kac-icon-plate kac-icon-plate-sm" aria-hidden="true">
+                        <Receipt className="h-3.5 w-3.5" />
+                      </span>
+                    ),
+                  },
+                  {
+                    value: "ledger",
+                    label: "Sales Ledger",
+                    leading: (
+                      <span className="kac-icon-plate kac-icon-plate-sm" aria-hidden="true">
+                        <ListOrdered className="h-3.5 w-3.5" />
+                      </span>
+                    ),
+                  },
+                ]}
+              />
             </div>
 
             <div className="lg:col-span-2 flex items-center gap-2">

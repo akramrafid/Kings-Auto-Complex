@@ -9,6 +9,7 @@ import { createSalaryAction, updateSalaryAction } from "@/app/actions/salary";
 import type { SalaryPeriodSummary } from "@/server/salary";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { DatePickerField, DateRangePicker } from "@/components/ui/calendar-range-select";
+import { PremiumSelect } from "@/components/ui/premium-select";
 import { useToast } from "@/components/ui/toast";
 
 interface StaffOption {
@@ -122,20 +123,34 @@ export function SalaryPayFormClient({
           >
             Staff Member *
           </label>
-          <select
+          <PremiumSelect
             id="sal-staff"
             value={staffId}
             disabled={mode === "edit"}
-            onChange={(e) => setStaffId(e.target.value)}
-            required
-            className="kac-select"
-          >
-            {staff.map((s) => (
-              <option key={s.staffId} value={s.staffId}>
-                {s.staffName} ({formatTaka(s.monthlySalary)})
-              </option>
-            ))}
-          </select>
+            searchable
+            searchPlaceholder="Search staff member..."
+            placeholder="Select staff member"
+            minMenuWidth={280}
+            options={staff.map((s) => ({
+              value: String(s.staffId),
+              label: s.staffName,
+              meta: formatTaka(s.monthlySalary),
+              leading: (
+                <span
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold shrink-0"
+                  style={{
+                    backgroundColor: "var(--gold-soft)",
+                    color: "var(--gold-text)",
+                    border: "1px solid var(--border-subtle)",
+                  }}
+                  aria-hidden="true"
+                >
+                  {(s.staffName.trim()[0] ?? "S").toUpperCase()}
+                </span>
+              ),
+            }))}
+            onChange={setStaffId}
+          />
         </div>
 
         <div>

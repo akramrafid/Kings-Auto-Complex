@@ -17,12 +17,15 @@ export interface PremiumSelectOption {
 
 export function PremiumSelect({
   id,
+  name,
   value,
+  defaultValue = "",
   options,
   placeholder = "Select...",
   leadingPlaceholder,
   onChange,
   invalid,
+  disabled = false,
   searchable = false,
   searchPlaceholder = "Search...",
   compact = false,
@@ -30,12 +33,15 @@ export function PremiumSelect({
   minMenuWidth = 220,
 }: {
   id: string;
-  value: string;
+  name?: string;
+  value?: string;
+  defaultValue?: string;
   options: PremiumSelectOption[];
   placeholder?: string;
   leadingPlaceholder?: React.ReactNode;
-  onChange: (nextValue: string) => void;
+  onChange?: (nextValue: string) => void;
   invalid?: boolean;
+  disabled?: boolean;
   searchable?: boolean;
   searchPlaceholder?: string;
   compact?: boolean;
@@ -43,6 +49,10 @@ export function PremiumSelect({
   minMenuWidth?: number;
 }) {
   const listboxId = useId();
+  const isControlled = value !== undefined;
+  const [innerValue, setInnerValue] = useState(defaultValue);
+  const currentValue = isControlled ? value : innerValue;
+
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -63,8 +73,8 @@ export function PremiumSelect({
   } | null>(null);
 
   const selected = useMemo(
-    () => options.find((o) => o.value === value) ?? null,
-    [options, value]
+    () => options.find((o) => o.value === currentValue) ?? null,
+    [options, currentValue]
   );
 
   const showSearch = searchable && options.length > 7;
@@ -99,15 +109,16 @@ export function PremiumSelect({
   }, [minMenuWidth, options.length, showSearch]);
 
   const openMenu = useCallback(() => {
+    if (disabled) return;
     setQuery("");
-    const idx = options.findIndex((o) => o.value === value);
+    const idx = options.findIndex((o) => o.value === currentValue);
     setActiveIndex(idx >= 0 ? idx : 0);
     updatePosition();
     setOpen(true);
     if (showSearch) {
       window.setTimeout(() => searchInputRef.current?.focus(), 0);
     }
-  }, [options, showSearch, updatePosition, value]);
+  }, [currentValue, disabled, options, showSearch, updatePosition]);
 
   const closeMenu = useCallback((returnFocus = false) => {
     setOpen(false);
@@ -119,10 +130,11 @@ export function PremiumSelect({
 
   const selectOption = useCallback(
     (opt: PremiumSelectOption) => {
-      onChange(opt.value);
+      if (!isControlled) setInnerValue(opt.value);
+      onChange?.(opt.value);
       closeMenu(true);
     },
-    [closeMenu, onChange]
+    [closeMenu, isControlled, onChange]
   );
 
   // Close on outside click or resize; keep position aligned on scroll
@@ -278,8 +290,9 @@ export function PremiumSelect({
       if (matchIdx >= 0) {
         const match = options[matchIdx]!;
         setActiveIndex(matchIdx);
-        if (match.value !== value) {
-          onChange(match.value);
+        if (match.value !== currentValue) {
+          if (!isControlled) setInnerValue(match.value);
+          onChange?.(match.value);
         }
       }
     }
@@ -296,12 +309,15 @@ export function PremiumSelect({
 
   return (
     <>
+      {name ? <input type="hidden" name={name} value={currentValue} /> : null}
       <button
         ref={triggerRef}
         id={id}
         type="button"
         role="combobox"
-        data-value={value}
+        disabled={disabled}
+        data-value={currentValue}
+        data-open={open ? "true" : undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
@@ -309,8 +325,20 @@ export function PremiumSelect({
         aria-invalid={invalid || undefined}
         onClick={() => (open ? closeMenu(false) : openMenu())}
         onKeyDown={handleTriggerKeyDown}
-        className={`kac-select kac-select-compact flex items-center justify-between gap-1.5 text-left cursor-pointer ${
-          compact ? "!h-7 !py-0 !px-2.5 text-xs rounded-[7px]" : ""
+        style={
+          open
+            ? {
+                borderColor: "var(--gold-text)",
+                boxShadow: "0 0 0 3px var(--gold-soft)",
+              }
+            : undefined
+        }
+        className={`kac-select ${
+          compact
+            ? "kac-select-compact !h-7 !py-0 !px-2.5 text-xs rounded-[7px]"
+            : "kac-select-compact !h-[38px] !rounded-[9px] !px-3 shadow-[0_1px_2px_rgba(23,21,18,0.04)]"
+        } flex items-center justify-between gap-2 text-left transition-[border-color,box-shadow,background-color] duration-150 ${
+          disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
         } ${triggerClassName}`}
       >
         <span className="flex items-center gap-2 min-w-0 flex-1">
@@ -320,18 +348,27 @@ export function PremiumSelect({
             <span className="shrink-0 flex items-center">{leadingPlaceholder}</span>
           ) : null}
           <span
-            className={`truncate ${selected ? "font-medium" : ""}`}
+            className={`truncate ${selected ? "font-semibold" : "font-medium"}`}
             style={{ color: selected ? "var(--fg-primary)" : "var(--fg-muted)" }}
           >
             {selected ? selected.label : placeholder}
           </span>
         </span>
-        <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
-            open ? "rotate-180" : ""
-          }`}
-          style={{ color: "var(--fg-muted)" }}
-        />
+        <span
+          className="inline-flex items-center justify-center h-5 w-5 rounded-md shrink-0 transition-colors"
+          style={
+            open
+              ? { backgroundColor: "var(--gold-soft)", color: "var(--gold-text)" }
+              : { color: "var(--fg-muted)" }
+          }
+          aria-hidden="true"
+        >
+          <ChevronDown
+            className={`h-3.5 w-3.5 transition-transform duration-150 ${
+              open ? "rotate-180" : ""
+            }`}
+          />
+        </span>
       </button>
 
       {open && coords && typeof document !== "undefined"
@@ -344,11 +381,12 @@ export function PremiumSelect({
                 left: coords.left,
                 width: coords.width,
                 transform: coords.openAbove ? "translateY(-100%)" : undefined,
-                zIndex: 65,
+                zIndex: 80,
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-strong)",
                 boxShadow:
-                  "0 14px 32px -8px rgba(0, 0, 0, 0.24), 0 4px 12px -4px rgba(0, 0, 0, 0.08)",
+                  "0 18px 40px -10px rgba(23, 21, 18, 0.26), 0 6px 14px -6px rgba(23, 21, 18, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.35)",
+                animation: "kac-cal-enter 130ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
               className="rounded-xl border overflow-hidden"
             >
@@ -387,7 +425,7 @@ export function PremiumSelect({
                 id={listboxId}
                 role="listbox"
                 aria-labelledby={id}
-                className="max-h-60 overflow-y-auto p-1"
+                className="max-h-60 overflow-y-auto p-1.5 space-y-0.5"
               >
                 {filteredOptions.length === 0 ? (
                   <div
@@ -398,7 +436,7 @@ export function PremiumSelect({
                   </div>
                 ) : (
                   filteredOptions.map((opt, idx) => {
-                    const isSelected = opt.value === value && value !== "";
+                    const isSelected = opt.value === currentValue && currentValue !== "";
                     const isActive = idx === safeActiveIndex;
                     return (
                       <div
@@ -412,7 +450,7 @@ export function PremiumSelect({
                         onMouseEnter={() => setActiveIndex(idx)}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => selectOption(opt)}
-                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[13px] cursor-pointer select-none"
+                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[13px] cursor-pointer select-none transition-colors duration-100"
                         style={{
                           backgroundColor: isSelected
                             ? "var(--gold-soft)"

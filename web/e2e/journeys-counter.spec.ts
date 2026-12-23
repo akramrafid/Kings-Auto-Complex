@@ -194,7 +194,7 @@ test("a part-paid salary shows what's left, then turns paid", async ({ page }) =
 
   const openPayment = async () => {
     await page.goto("/salary/pay");
-    await page.getByLabel("Staff Member").selectOption({ label: "Night Guard (৳ 9,000.00)" });
+    await pick(page, "Staff Member", /Night Guard/);
   };
   await openPayment();
   await page.getByLabel(/Amount to Pay/).fill("5000");
@@ -424,31 +424,29 @@ test("enforces Due Reference (4 authorized names) + bill photo upload to unlock 
   await pick(page, "Row 1 Service", /^Regular Polish \(Sedan\)/); // ৳2500
   await pick(page, "Row 1 Payment Status", /^Due$/);
 
-  // Confirm & Save MUST be locked while Reference or Due bill photo is missing
+  // Confirm & Save MUST be locked while Reference or Due bill photo is missing (even via Ctrl+Enter)
   await expect(main(page).getByRole("button", { name: "Confirm & Save" })).toBeDisabled();
   await expect(main(page)).toContainText("Closing locked:");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("dialog")).toBeHidden();
 
-  // Reference picker accepts ONLY the 4 authorized names (Rafsun, Hamid, Ikti, Karim)
+  // Photo-only (without Reference) MUST stay locked
+  await page.getByLabel("Row 1 Due Bill Photo").setInputFiles("public/images/bkash-logo.png");
+  await expect(main(page).getByRole("button", { name: "View Bill" })).toBeVisible();
+  await expect(main(page).getByRole("button", { name: "Confirm & Save" })).toBeDisabled();
+
+  // Remove photo and pick Reference -> Reference-only (without photo) MUST stay locked
+  await page.getByRole("button", { name: "Remove due bill photo from row 1" }).click();
   await page.getByLabel("Row 1 Due Reference").click();
   await expect(page.getByRole("option")).toHaveCount(4);
   for (const refName of ["Rafsun", "Hamid", "Ikti", "Karim"]) {
     await expect(page.getByRole("option", { name: refName, exact: true })).toBeVisible();
   }
   await page.getByRole("option", { name: "Rafsun", exact: true }).click();
-
-  // Still locked until the Due bill photo is uploaded
   await expect(main(page).getByRole("button", { name: "Confirm & Save" })).toBeDisabled();
 
-  // Upload a signed due bill photo directly -> unlocks Confirm & Save
-  const png1x1 = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
-    "base64"
-  );
-  await page.getByLabel("Row 1 Due Bill Photo").setInputFiles({
-    name: "signed-due-bill.png",
-    mimeType: "image/png",
-    buffer: png1x1,
-  });
+  // Upload a real colorful bill photo -> now BOTH Reference & Photo are present, unlocking Confirm & Save
+  await page.getByLabel("Row 1 Due Bill Photo").setInputFiles("public/images/bkash-logo.png");
   await expect(main(page).getByRole("button", { name: "View Bill" })).toBeVisible();
   await expect(main(page).getByRole("button", { name: "Confirm & Save" })).toBeEnabled();
 
@@ -467,9 +465,30 @@ test("enforces Due Reference (4 authorized names) + bill photo upload to unlock 
   await expect(refDueRow).toContainText("Ref: Rafsun");
   await expect(refDueRow).toContainText("৳ 2,500.00");
 
-  // View uploaded bill photo in modal
+  // View uploaded bill photo in modal -> image must decode visibly (not black) and support Replace Photo
   await refDueRow.getByRole("button", { name: "View Due Bill" }).click();
-  await expect(page.getByRole("dialog")).toContainText("Authorized Reference: Rafsun");
+  const billDialog = page.getByRole("dialog");
+  await expect(billDialog).toContainText("Authorized Reference: Rafsun");
+  const billImg = billDialog.locator("img");
+  await expect(billImg).toBeVisible();
+  await expect(billImg).toHaveJSProperty("complete", true);
+  const brightness = await billImg.evaluate((el: HTMLImageElement) => {
+    const c = document.createElement("canvas");
+    c.width = 16;
+    c.height = 16;
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(el, 0, 0, 16, 16);
+    const d = ctx.getImageData(0, 0, 16, 16).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += (d[i]! + d[i + 1]! + d[i + 2]!) / 3;
+    return { w: el.naturalWidth, h: el.naturalHeight, avg: sum / (d.length / 4) };
+  });
+  expect(brightness.w).toBeGreaterThan(0);
+  expect(brightness.avg).toBeGreaterThan(50);
+
+  // Replace bill photo directly from modal
+  await page.getByLabel("Replace due bill photo").setInputFiles("public/images/nagad-logo.png");
+  await expect(page.getByRole("status").filter({ hasText: "Updated due bill photo" })).toBeVisible();
   await page.getByRole("button", { name: "Close due bill viewer" }).click();
 
   // Add full due bill to Cash
@@ -633,4 +652,42 @@ test("supports Accounts Pay with Rafsun, Ikti, Karim, Hamid recipient selection 
   await expect(main(page)).toContainText(/Ikti:\s*৳\s*700\.00/);
   const recentMemoRow = main(page).locator("tr", { hasText: "Toyota Axio AccPay" });
   await expect(recentMemoRow).toContainText("Accounts · Ikti");
+});
+
+test("auto-saves expenses live when clicking Add Row, persists across visits, and finalizes on Confirm & Save without double-counting", async ({ page }) => {
+  await page.goto("/expenses/new");
+
+  // Enter Row 1 and click Add Row -> immediately saved live while sheet stays open
+  await page.getByLabel("Row 1 Expense Name").fill("Live Workshop Electricity");
+  await page.getByLabel("Row 1 Amount").fill("350");
+  await page.getByRole("button", { name: "Add Row" }).click();
+  await expect(main(page)).toContainText("1 row already live on Dashboard & Expenses");
+
+  // Click Today's Expenses link directly (must NOT pop up a false unsaved warning) BEFORE Confirm & Save
+  await main(page).getByRole("link", { name: "Today's Expenses" }).click();
+  await expect(page).toHaveURL("/expenses?tab=today");
+  await expect(main(page).locator("tr", { hasText: "Live Workshop Electricity" })).toContainText("৳ 350.00");
+
+  // Also confirm Dashboard already reflects today's live expense
+  await page.goto("/");
+  await expect(main(page)).toContainText("Today Expenses");
+
+  // Return to Add Shop Expenses -> open daily sheet is still restored
+  await page.goto("/expenses/new");
+  await expect(page.getByLabel("Row 1 Expense Name")).toHaveValue("Live Workshop Electricity");
+  await expect(main(page)).toContainText("1 row already live on Dashboard & Expenses");
+
+  // Enter Row 2, click Add Row (leaving a blank Row 3), then click Confirm & Save at closing
+  await page.getByLabel("Row 2 Expense Name").fill("Live Microfiber Cloth");
+  await page.getByLabel("Row 2 Amount").fill("250");
+  await page.getByRole("button", { name: "Add Row" }).click();
+  await expect(main(page)).toContainText("2 rows already live on Dashboard & Expenses");
+
+  await page.getByRole("button", { name: "Confirm & Save" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save Expenses" }).click();
+  await expect(page).toHaveURL("/expenses?tab=today");
+
+  // Confirm zero double-counting: exactly 1 row for each expense
+  await expect(main(page).locator("tr", { hasText: "Live Workshop Electricity" })).toHaveCount(1);
+  await expect(main(page).locator("tr", { hasText: "Live Microfiber Cloth" })).toHaveCount(1);
 });

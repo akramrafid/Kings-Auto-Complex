@@ -3,6 +3,7 @@
 import {
   COUNTER_SHEET_STORAGE_KEY,
   clearCounterSheetDraft,
+  isValidDueBillImage,
   writeCounterSheetDraft,
 } from "@/lib/counter-sheet";
 import { useSave, useUnsavedWarning } from "@/lib/form-guards";
@@ -26,6 +27,7 @@ import {
   Camera,
   AlertTriangle,
   Eye,
+  Lock,
   Printer,
 } from "@/components/ui/icons";
 import {
@@ -1021,6 +1023,16 @@ export function SaleMemoClient({
       },
       { syncImmediate: true }
     );
+    if (status === "due") {
+      const nextTargetId = !isDueReference(existing.dueReference)
+        ? `dueref-${uid}`
+        : !isValidDueBillImage(existing.dueBillImage)
+          ? `duebill-btn-${uid}`
+          : null;
+      if (nextTargetId) {
+        window.setTimeout(() => document.getElementById(nextTargetId)?.focus(), 20);
+      }
+    }
   };
 
   const handleBillFileUpload = async (uid: number, file: File | undefined) => {
@@ -1065,7 +1077,10 @@ export function SaleMemoClient({
       due = due.plus(c.due);
       serviceCount += (r.serviceId ? 1 : 0) + r.extraServiceIds.length;
       if (r.saleId !== null) liveCount += 1;
-      if (r.paymentStatus === "due" && (!isDueReference(r.dueReference) || !r.dueBillImage)) {
+      if (
+        r.paymentStatus === "due" &&
+        (!isDueReference(r.dueReference) || !isValidDueBillImage(r.dueBillImage))
+      ) {
         incompleteDueCount += 1;
       }
       if (r.paymentStatus === "account" && !isAccountPayHolder(r.accountHolder)) {
@@ -1157,7 +1172,7 @@ export function SaleMemoClient({
           markBad(`${r.uid}:dueReference`, `dueref-${r.uid}`);
           missingDueRequirements = true;
         }
-        if (!r.dueBillImage) {
+        if (!isValidDueBillImage(r.dueBillImage)) {
           markBad(`${r.uid}:dueBillImage`, `duebill-btn-${r.uid}`);
           missingDueRequirements = true;
         }
@@ -1198,6 +1213,20 @@ export function SaleMemoClient({
   }, [addRow, validateAndOpenConfirm, confirmOpen, isPending]);
 
   const handleConfirmSave = () => {
+    const hasIncompleteDue = rowsRef.current.some(
+      (r) =>
+        r.paymentStatus === "due" &&
+        (!isDueReference(r.dueReference) || !isValidDueBillImage(r.dueBillImage))
+    );
+    if (hasIncompleteDue) {
+      setConfirmOpen(false);
+      toast(
+        "Cannot close bills: every Due row requires both an authorized Reference (Rafsun, Hamid, Ikti, or Karim) and an uploaded Due bill photo.",
+        "error"
+      );
+      return;
+    }
+
     save(async () => {
       setConfirmOpen(false);
       // Stop further background live syncs and await only the single in-flight fetch (if any)
@@ -1732,7 +1761,7 @@ export function SaleMemoClient({
                                   </span>
                                 )
                               ) : row.paymentStatus === "due" ? (
-                                isDueReference(row.dueReference) && row.dueBillImage ? (
+                                isDueReference(row.dueReference) && isValidDueBillImage(row.dueBillImage) ? (
                                   <span
                                     className="inline-flex items-center gap-1 text-[11px] font-semibold"
                                     style={{ color: "var(--gold-text)" }}
@@ -2089,7 +2118,10 @@ export function SaleMemoClient({
                                   value={row.dueReference}
                                   options={referenceOptions}
                                   placeholder="Select reference *"
-                                  invalid={invalidKeys.has(`${row.uid}:dueReference`)}
+                                  invalid={
+                                    invalidKeys.has(`${row.uid}:dueReference`) ||
+                                    !isDueReference(row.dueReference)
+                                  }
                                   compact
                                   minMenuWidth={185}
                                   onChange={(nextRef) => {
@@ -2098,6 +2130,14 @@ export function SaleMemoClient({
                                   }}
                                 />
                               </div>
+                              {!isDueReference(row.dueReference) ? (
+                                <span
+                                  className="text-[11px] font-semibold"
+                                  style={{ color: "var(--danger-fg)" }}
+                                >
+                                  Required
+                                </span>
+                              ) : null}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2">
@@ -2111,7 +2151,6 @@ export function SaleMemoClient({
                                 id={`duebill-input-${row.uid}`}
                                 type="file"
                                 accept="image/*"
-                                capture="environment"
                                 aria-label={`Row ${rowNum} Due Bill Photo`}
                                 onChange={(e) => {
                                   const f = e.target.files?.[0];
@@ -2128,27 +2167,34 @@ export function SaleMemoClient({
                                 }
                                 className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2.5 text-xs"
                                 style={
-                                  invalidKeys.has(`${row.uid}:dueBillImage`)
+                                  invalidKeys.has(`${row.uid}:dueBillImage`) ||
+                                  !isValidDueBillImage(row.dueBillImage)
                                     ? { borderColor: "var(--danger-bg)", color: "var(--danger-fg)" }
                                     : undefined
                                 }
                               >
                                 <Camera className="h-3.5 w-3.5" />
-                                {row.dueBillImage ? "Change Photo" : "Upload / Camera"}
+                                {isValidDueBillImage(row.dueBillImage) ? "Change Photo" : "Upload / Camera"}
                               </button>
 
-                              {row.dueBillImage ? (
+                              {isValidDueBillImage(row.dueBillImage) ? (
                                 <div className="inline-flex items-center gap-1.5 ml-1">
                                   <button
                                     type="button"
                                     onClick={() => setPreviewBillImage(row.dueBillImage)}
-                                    className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-semibold cursor-pointer"
+                                    className="inline-flex items-center gap-1.5 rounded-md border pl-1 pr-2 py-0.5 text-xs font-semibold cursor-pointer"
                                     style={{
                                       backgroundColor: "var(--success-soft)",
                                       borderColor: "var(--status-cash-bd)",
                                       color: "var(--success-fg)",
                                     }}
                                   >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={row.dueBillImage}
+                                      alt=""
+                                      className="h-5 w-5 rounded-[4px] object-cover border border-black/15 shrink-0"
+                                    />
                                     <Eye className="h-3.5 w-3.5" />
                                     View Bill
                                   </button>
@@ -2447,7 +2493,11 @@ export function SaleMemoClient({
                   }
                   className="kac-btn kac-btn-primary py-2.5 px-5"
                 >
-                  <Check className="h-4 w-4" />
+                  {totals.incompleteDueCount > 0 || totals.incompleteAccountCount > 0 ? (
+                    <Lock className="h-4 w-4" />
+                  ) : (
+                    <Check className="h-4 w-4" />
+                  )}
                   Confirm &amp; Save
                 </button>
               </div>

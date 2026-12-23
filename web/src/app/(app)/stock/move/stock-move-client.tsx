@@ -2,11 +2,12 @@
 
 import { useSave } from "@/lib/form-guards";
 import React, { useEffect, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight } from "@/components/ui/icons";
+import { ArrowDownLeft, ArrowUpRight, Package } from "@/components/ui/icons";
 import type { ItemRecord } from "@/server/catalog";
 import type { ItemStockInfo } from "@/server/stock";
 import { buyStockAction, sellStockAction } from "@/app/actions/stock";
 import { formatTaka, mulMoney } from "@/lib/money";
+import { PremiumSelect } from "@/components/ui/premium-select";
 import { useToast } from "@/components/ui/toast";
 
 export function StockMoveClient({ items }: { items: ItemRecord[] }) {
@@ -96,18 +97,25 @@ export function StockMoveClient({ items }: { items: ItemRecord[] }) {
           <label htmlFor="move-item" className="block text-xs font-semibold uppercase tracking-wider mb-1" style={{ color: "var(--fg-secondary)" }}>
             Part / Item *
           </label>
-          <select
+          <PremiumSelect
             id="move-item"
             value={itemId}
-            onChange={(e) => setItemId(e.target.value)}
-            className="kac-select"
-          >
-            {items.map((it) => (
-              <option key={it.itemId} value={it.itemId}>
-                {it.itemName} (Qty: {it.stockQty})
-              </option>
-            ))}
-          </select>
+            searchable
+            searchPlaceholder="Search parts & items..."
+            placeholder="Select part or item"
+            minMenuWidth={280}
+            options={items.map((it) => ({
+              value: String(it.itemId),
+              label: it.itemName,
+              meta: `Qty: ${it.stockQty}`,
+              leading: (
+                <span className="kac-icon-plate kac-icon-plate-sm" aria-hidden="true">
+                  <Package className="h-3.5 w-3.5" />
+                </span>
+              ),
+            }))}
+            onChange={setItemId}
+          />
         </div>
 
         <div>

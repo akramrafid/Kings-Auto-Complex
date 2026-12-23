@@ -1,5 +1,11 @@
 import { isDueReference } from "@/lib/constants";
 
+export const DUE_BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function isValidDueBillImage(value: unknown): value is string {
+  return typeof value === "string" && DUE_BILL_IMAGE_RE.test(value.trim());
+}
+
 export const COUNTER_SHEET_STORAGE_KEY = "kac-daily-counter-sheet-v1";
 export const COUNTER_SHEET_EVENT = "kac-counter-sheet-change";
 
@@ -75,7 +81,7 @@ function parseCounterSheetRaw(raw: string | null): CounterSheetStatus {
       if (typeof r.saleId === "number" && r.saleId > 0) liveCount += 1;
       if (
         r.paymentStatus === "due" &&
-        (!isDueReference(r.dueReference) || !(typeof r.dueBillImage === "string" && r.dueBillImage))
+        (!isDueReference(r.dueReference) || !isValidDueBillImage(r.dueBillImage))
       ) {
         incompleteDueCount += 1;
       }
