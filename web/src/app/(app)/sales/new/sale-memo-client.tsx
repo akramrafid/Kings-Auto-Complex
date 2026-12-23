@@ -253,6 +253,7 @@ export function SaleMemoClient({
   const [removingRow, setRemovingRow] = useState(false);
   const [previewBillImage, setPreviewBillImage] = useState<string | null>(null);
   const [billPrint, setBillPrint] = useState<{ mode: BillPrintMode; rowUid: number | null } | null>(null);
+  const closeBillPrint = useCallback(() => setBillPrint(null), []);
   const [isPending, save] = useSave();
 
   const makeBlankRow = useCallback(
@@ -2622,7 +2623,7 @@ export function SaleMemoClient({
           memoId={displayMemoId}
           saleDate={saleDate}
           rows={billSourceRows}
-          onClose={() => setBillPrint(null)}
+          onClose={closeBillPrint}
         />
       ) : null}
 

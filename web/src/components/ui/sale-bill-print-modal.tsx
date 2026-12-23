@@ -409,20 +409,10 @@ export function SaleBillPrintModal({
     }
   }
 
-  // Flag document.body and force @page margin: 0 while open so Chrome/Edge
-  // automatically omits the browser URL (e.g. 127.0.0.1:3000/sales/new) & timestamp header/footer.
+  // 1. Isolate printable sheet & Escape shortcut once while modal is open
   useEffect(() => {
     if (!open) return;
     document.body.setAttribute("data-kac-printing-bill", "true");
-    const pageStyle = document.createElement("style");
-    pageStyle.setAttribute("data-kac-bill-page", "true");
-    pageStyle.textContent = `@page { size: ${paperFormat === "thermal" ? "80mm auto" : "A4 portrait"}; margin: 0; }`;
-    document.head.appendChild(pageStyle);
-
-    const prevTitle = document.title;
-    const safeNo = draft.billNo.trim().replace(/[^A-Za-z0-9_-]+/g, "") || "Bill";
-    document.title = `Kings-Auto-Invoice-${safeNo}`;
-
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -432,11 +422,32 @@ export function SaleBillPrintModal({
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.removeAttribute("data-kac-printing-bill");
-      pageStyle.remove();
-      document.title = prevTitle;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [draft.billNo, onClose, open, paperFormat]);
+  }, [open, onClose]);
+
+  // 2. Force @page margin: 0 so Chrome/Edge omits the browser URL & timestamp header/footer
+  useEffect(() => {
+    if (!open) return;
+    const pageStyle = document.createElement("style");
+    pageStyle.setAttribute("data-kac-bill-page", "true");
+    pageStyle.textContent = `@page { size: ${paperFormat === "thermal" ? "80mm auto" : "A4 portrait"}; margin: 0; }`;
+    document.head.appendChild(pageStyle);
+    return () => {
+      pageStyle.remove();
+    };
+  }, [open, paperFormat]);
+
+  // 3. Set clean PDF filename while studio is open without re-binding listeners on keystrokes
+  useEffect(() => {
+    if (!open) return;
+    const prevTitle = document.title;
+    const safeNo = draft.billNo.trim().replace(/[^A-Za-z0-9_-]+/g, "") || "Bill";
+    document.title = `Kings-Auto-Invoice-${safeNo}`;
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [open, draft.billNo]);
 
   const totals = useMemo(() => {
     let subtotal = new Decimal(0);
