@@ -71,7 +71,7 @@ export default async function RemovedDataPage({
     <div className="space-y-5 print-sheet">
       <PageHeader
         title="Removed Data"
-        subtitle="Permanent audit trail of every car entry removed from New Sale Memo or deleted from Sales Ledger, with reason, date, time, and vehicle details."
+        subtitle="Permanent audit trail of every car entry removed from New Sale Memo or deleted from Sales Ledger — removed entries are logged for audit only and never count toward memo numbers."
         actions={
           !session.readOnly ? (
             <Link href="/sales/new" className="kac-btn kac-btn-secondary kac-btn-sm no-print">
@@ -380,12 +380,9 @@ export default async function RemovedDataPage({
                       <div className="text-[11px] mt-1 num" style={{ color: "var(--fg-muted)" }}>
                         Sale: {formatDateDisplay(item.saleDate)}
                       </div>
-                      {item.memoId ? (
-                        <div className="text-[11px] font-mono" style={{ color: "var(--fg-muted)" }}>
-                          Memo #{item.memoId}
-                          {item.saleId ? ` · ID ${item.saleId}` : ""}
-                        </div>
-                      ) : null}
+                      <div className="text-[10.5px] font-medium mt-0.5" style={{ color: "var(--fg-muted)" }}>
+                        Memo not counted
+                      </div>
                     </td>
 
                     <td className="align-top">

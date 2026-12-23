@@ -227,7 +227,7 @@ describe("saving a form leaves the same rows as the old app", () => {
     expect((await all("SELECT * FROM main_cost ORDER BY cost_id DESC LIMIT 3")).reverse()).toEqual(added("expenses", "main_cost"));
   });
 
-  it("sale memo: same sales; dues also cover the bKash shortfall (decision 3)", async () => {
+  it("sale memo: 1 unique memo per sale row; dues also cover the bKash shortfall (decision 3)", async () => {
     const f = form("memo_mixed", "/create_sale/");
     const rows = [1, 2, 3].map((n) => ({
       staffId: Number(f[`stuff${n}`]), customerMobile: f[`customer-name${n}`]!, carName: f[`car-name${n}`]!, color: f[`color${n}`]!,
@@ -236,7 +236,9 @@ describe("saving a form leaves the same rows as the old app", () => {
     }));
     await createSaleMemo(db, { saleDate: f.sale_date!, rows });
     const oldSales = added("memo_mixed", "main_sale");
-    expect((await all("SELECT * FROM main_sale ORDER BY sale_id DESC LIMIT 3")).reverse()).toEqual(oldSales);
+    const baseMemo = Number(oldSales[0]!.memo_id);
+    const expectedSales = oldSales.map((row, idx) => ({ ...row, memo_id: baseMemo + idx }));
+    expect((await all("SELECT * FROM main_sale ORDER BY sale_id DESC LIMIT 3")).reverse()).toEqual(expectedSales);
     const dues = (await all("SELECT memo_id_id, due_total, due_received, due_date FROM main_dues ORDER BY due_id DESC LIMIT 2")).reverse();
     expect(dues).toEqual([
       { memo_id_id: oldSales[1]!.sale_id, due_total: 200, due_received: 0, due_date: TODAY }, // 1000 billed, 800 paid by bKash: the old app lost this

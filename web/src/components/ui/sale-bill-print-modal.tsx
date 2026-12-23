@@ -24,6 +24,7 @@ export interface BillSourceService {
 export interface BillSourceRow {
   uid: number;
   rowNum: number;
+  memoId?: number;
   carName: string;
   color: string;
   carReg: string;
@@ -251,6 +252,15 @@ function buildDraftFromSource(
   let idSeq = 1;
   const nextId = () => idSeq++;
   const activeRow = rows.find((r) => r.uid === targetUid) ?? rows[0];
+  const allRowMemos = rows
+    .map((r) => r.memoId)
+    .filter((id): id is number => typeof id === "number" && id > 0);
+  const resolvedBillNo =
+    mode === "customer" && activeRow?.memoId
+      ? `KAC-${activeRow.memoId}`
+      : allRowMemos.length > 1
+        ? `KAC-${Math.min(...allRowMemos)}–${Math.max(...allRowMemos)}`
+        : `KAC-${allRowMemos[0] ?? memoId}`;
 
   const base = {
     companyName: SHOP_INFO.name,
@@ -258,7 +268,7 @@ function buildDraftFromSource(
     companyAddressLine1: "Beside Kolka CNG Pump, Shagorika",
     companyAddressLine2: "P.C Road, Chattogram",
     companyPhone: "",
-    billNo: `KAC-${memoId}`,
+    billNo: resolvedBillNo,
     billDate: formatDateDisplay(saleDate),
     billTime: currentDhakaTimeLabel(),
     customerName: "",
@@ -316,6 +326,7 @@ function buildDraftFromSource(
     const svcSummary =
       r.services.length > 0 ? r.services.map((s) => s.name).join(" + ") : "Workshop Service";
     const metaBits = [
+      r.memoId ? `Memo #${r.memoId}` : "",
       vehicleTag,
       r.customerMobile && r.customerMobile !== "01" ? `Mob: ${r.customerMobile}` : "",
       r.staffNames.length > 0 ? `Staff: ${r.staffNames.join(", ")}` : "",

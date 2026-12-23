@@ -20,7 +20,11 @@ async function statement(page: Page): Promise<number[]> {
 test("a memo typed only on the keyboard reaches the list, the dues and the statement", async ({ page }) => {
   const [sales = 0, , , dues = 0] = await statement(page);
   await page.goto("/sales/new");
-  const memo = (await main(page).getByText(/^#\d+$/).innerText()).trim();
+  const firstMemoText = (await main(page).getByText(/^#\d+$/).first().innerText()).trim();
+  const baseMemoNum = Number(firstMemoText.slice(1));
+  const memo1 = `#${baseMemoNum}`;
+  const memo2 = `#${baseMemoNum + 1}`;
+  const memo3 = `#${baseMemoNum + 2}`;
   const { keyboard } = page;
   const tab = async (times = 1) => {
     for (let i = 0; i < times; i++) await keyboard.press("Tab");
@@ -76,9 +80,10 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
   await keyboard.press("Enter");
 
   await expect(page).toHaveURL("/sales?tab=today");
-  await expect(main(page).getByText("Toyota Axio")).toHaveCount(1);
-  await expect(main(page).getByText("Honda Vezel")).toHaveCount(1);
-  await expect(main(page).getByText("Nissan X-Trail")).toHaveCount(1);
+  // 1 specific sequential memo number per individual car sale row
+  await expect(main(page).locator("tr", { hasText: "Toyota Axio" })).toContainText(memo1);
+  await expect(main(page).locator("tr", { hasText: "Honda Vezel" })).toContainText(memo2);
+  await expect(main(page).locator("tr", { hasText: "Nissan X-Trail" })).toContainText(memo3);
   await expect(main(page)).toContainText("৳ 800.00");
 
   await page.goto("/sales?tab=all&mobile=01712345678&reg=11-0001");
@@ -87,7 +92,7 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
   await expect(main(page).getByText("Nissan X-Trail")).toHaveCount(1);
 
   await page.goto("/dues");
-  const due = memoRows(page, memo);
+  const due = memoRows(page, memo3);
   await due.getByRole("spinbutton").fill("200");
   await due.getByRole("button", { name: "Receive" }).click();
   await expect(due).toContainText("৳ 500.00");
@@ -574,6 +579,7 @@ test("blocks logout until Confirm & Save closes today's counter sheet", async ({
 
 test("requires a removal reason popup on Remove and displays reason, date/time, and car info under Reports -> Removed Data", async ({ page }) => {
   await page.goto("/sales/new");
+  const memoBeforeRemove = (await main(page).getByText(/^#\d+$/).first().innerText()).trim();
 
   // Fill a live-counted paid vehicle on Row 1
   await pick(page, "Row 1 Staff", "Sumon Sarkar");
@@ -592,13 +598,14 @@ test("requires a removal reason popup on Remove and displays reason, date/time, 
   await dlg.getByRole("button", { name: "Remove Row" }).click();
   await expect(dlg.getByRole("alert")).toContainText("explain why");
 
-  // Enter reason and confirm -> row resets to blank & un-counts live sale
+  // Enter reason and confirm -> row resets to blank, un-counts live sale, and releases the memo number
   await dlg.getByLabel(/Why are you removing this/).fill("Customer postponed polish to tomorrow");
   await dlg.getByRole("button", { name: "Remove Row" }).click();
   await expect(dlg).toBeHidden();
   await expect(page.getByLabel("Row 1 Car Name")).toHaveValue("");
+  await expect(main(page).getByText(/^#\d+$/).first()).toHaveText(memoBeforeRemove);
 
-  // Open Reports -> Removed Data via sidebar and verify full audit row
+  // Open Reports -> Removed Data via sidebar and verify full audit row does NOT count the memo
   await page.getByRole("link", { name: "Removed Data", exact: true }).click();
   await expect(page).toHaveURL("/reports/removed");
 
@@ -610,6 +617,8 @@ test("requires a removal reason popup on Remove and displays reason, date/time, 
   await expect(auditRow).toContainText("Regular Polish (Sedan)");
   await expect(auditRow).toContainText("Customer postponed polish to tomorrow");
   await expect(auditRow).toContainText("Counter Row");
+  await expect(auditRow).toContainText("Memo not counted");
+  await expect(auditRow).not.toContainText(`Memo ${memoBeforeRemove}`);
   await expect(auditRow).toContainText(/AM|PM/);
 });
 

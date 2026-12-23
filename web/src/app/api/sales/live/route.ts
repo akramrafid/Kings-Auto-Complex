@@ -6,7 +6,7 @@ import { ACCOUNT_PAY_HOLDERS } from "@/lib/constants";
 import { isValidIsoDate } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { userMessage } from "@/lib/errors";
-import { deleteSale, upsertLiveSaleRow } from "@/server/sales";
+import { deleteSale, getNextMemoId, upsertLiveSaleRow } from "@/server/sales";
 
 const liveRowSchema = z.object({
   saleDate: z.string().refine(isValidIsoDate, "Select a valid sale date."),
@@ -136,8 +136,9 @@ export async function DELETE(request: NextRequest) {
   try {
     const db = await getDb();
     await deleteSale(db, parsed.data.saleId);
+    const nextMemoId = await getNextMemoId(db);
     revalidateLedgerViews();
-    return NextResponse.json({ ok: true }, NO_STORE);
+    return NextResponse.json({ ok: true, nextMemoId }, NO_STORE);
   } catch (err) {
     return NextResponse.json({ ok: false, error: userMessage(err) }, { status: 500, ...NO_STORE });
   }

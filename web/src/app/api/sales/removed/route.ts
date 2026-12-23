@@ -90,7 +90,7 @@ export async function POST(request: NextRequest) {
     revalidatePath("/reports/removed");
     revalidatePath("/reports/monthly");
     revalidatePath("/reports/month-to-month");
-    return NextResponse.json({ ok: true, removedId: res.removedId }, NO_STORE);
+    return NextResponse.json({ ok: true, removedId: res.removedId, nextMemoId: res.nextMemoId }, NO_STORE);
   } catch (err) {
     return NextResponse.json({ ok: false, error: userMessage(err) }, { status: 500, ...NO_STORE });
   }

@@ -40,8 +40,10 @@ export interface SaleRowInput {
 
 export interface SaleMemoInput {
   saleDate: string;
-  /** Existing memo_id locked by earlier live-counted rows on the same daily counter sheet. */
+  /** Legacy single open memo_id locked by earlier live-counted rows. */
   existingMemoId?: number | null;
+  /** All open counter memo_ids locked by live-counted rows on the daily counter sheet. */
+  openMemoIds?: number[];
   rows: SaleRowInput[];
 }
 
@@ -314,7 +316,7 @@ export async function upsertLiveSaleRow(
     saleId?: number | null;
     row: SaleRowInput;
   }
-): Promise<{ memoId: number; saleId: number; amountPaid: string; dueAmount: string }> {
+): Promise<{ memoId: number; saleId: number; amountPaid: string; dueAmount: string; nextMemoId: number }> {
   if (input.row.paymentStatus === "unpaid" || input.row.paymentStatus === "due") {
     throw new Error("Only paid rows (Cash, bKash, Nagad, Card, or Accounts Pay) can be counted live.");
   }
@@ -342,12 +344,12 @@ export async function upsertLiveSaleRow(
           )
         : undefined;
 
+    // 1 specific memo number = 1 specific sale row:
+    // keep the existing row's memo_id on update, or allocate a brand-new unique memo_id on insert.
     const memoId =
       existingRow?.memo_id && existingRow.memo_id > 0
         ? existingRow.memo_id
-        : input.memoId && Number.isInteger(input.memoId) && input.memoId > 0
-          ? input.memoId
-          : await getNextMemoId(tx);
+        : await getNextMemoId(tx);
 
     let saleId: number;
     if (existingRow) {
@@ -458,30 +460,37 @@ export async function upsertLiveSaleRow(
       input.saleDate
     );
 
+    const nextMemoId = await getNextMemoId(tx);
     return {
       memoId,
       saleId,
       amountPaid: toMoneyString(amounts.amountPaid),
       dueAmount: toMoneyString(amounts.dueAmount),
+      nextMemoId,
     };
   });
 }
 
 /**
- * Saves (or finalizes) a multi-row sale memo atomically.
- * Fixes Approved Issues #1 & #3:
+ * Saves (or finalizes) counter sale rows atomically — assigning 1 unique sequential
+ * memo number per individual car sale row.
  *  - Never overwrites an older sale's due using memo_id as sale_id.
  *  - Stores exact discount metadata in app_sale_meta and records a due row
- *    for every row whose net payable exceeds the amount paid (including discounted
- *    unpaid rows and partial payments on cash/bKash/Nagad/card).
- *  - When rows were already live-counted during the day (existingSaleId + existingMemoId),
- *    updates those rows in place without double-counting and inserts any remaining unpaid rows
- *    under the same memo_id.
+ *    for every row whose net payable exceeds the amount paid.
+ *  - Already live-counted rows keep their own memo_id and update in place without
+ *    double-counting; remaining unpaid/due rows each receive their own next memo_id.
  */
 export async function createSaleMemo(
   db: Db,
   input: SaleMemoInput
-): Promise<{ memoId: number; saleIds: number[]; dueIds: number[]; grandPaid: string; grandDue: string }> {
+): Promise<{
+  memoId: number;
+  memoIds: number[];
+  saleIds: number[];
+  dueIds: number[];
+  grandPaid: string;
+  grandDue: string;
+}> {
   if (input.rows.length === 0) {
     throw new Error("At least one service row is required to save a memo.");
   }
@@ -518,16 +527,23 @@ export async function createSaleMemo(
       }
     }
 
-    const firstLiveMemoId = Array.from(existingSaleMap.values()).find(
-      (id): id is number => typeof id === "number" && id > 0
-    );
-    const memoId =
-      firstLiveMemoId ??
-      (input.existingMemoId && Number.isInteger(input.existingMemoId) && input.existingMemoId > 0
-        ? input.existingMemoId
-        : await getNextMemoId(tx));
+    // Assign 1 specific sequential memo_id to each sale row (preserving live-locked memo_ids)
+    let nextMemo = await getNextMemoId(tx);
+    const rowMemoIds: number[] = input.rows.map((row) => {
+      const existingMemo =
+        row.existingSaleId && existingSaleMap.has(row.existingSaleId)
+          ? existingSaleMap.get(row.existingSaleId)
+          : null;
+      if (typeof existingMemo === "number" && existingMemo > 0) {
+        return existingMemo;
+      }
+      const allocated = nextMemo;
+      nextMemo += 1;
+      return allocated;
+    });
+    const firstMemoId = rowMemoIds[0]!;
 
-    // Fast pure-insert path when no live rows exist (keeps legacy parity batch identical)
+    // Fast pure-insert path when no live rows exist
     if (existingSaleMap.size === 0) {
       const sales = await tx.batch(
         input.rows.map((row, i) => ({
@@ -535,7 +551,7 @@ export async function createSaleMemo(
                   (memo_id, sale_date, customer_name, car_name, color, car_reg, service_id, qty, stuff_id, sale_total, payment_status)
                 VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
           args: [
-            memoId,
+            rowMemoIds[i]!,
             input.saleDate,
             row.customerMobile.trim(),
             row.carName.trim(),
@@ -623,7 +639,7 @@ export async function createSaleMemo(
 
       const closeIds = Array.from(
         new Set(
-          [memoId, input.existingMemoId].filter(
+          [...rowMemoIds, input.existingMemoId, ...(input.openMemoIds ?? [])].filter(
             (id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0
           )
         )
@@ -638,7 +654,8 @@ export async function createSaleMemo(
       }
 
       return {
-        memoId,
+        memoId: firstMemoId,
+        memoIds: rowMemoIds,
         saleIds: lines.map((line) => line.saleId),
         dueIds: dues.map((due) => due.lastInsertRowid),
         grandPaid: toMoneyString(addMoney(...lines.map((line) => line.amountPaid))),
@@ -646,12 +663,14 @@ export async function createSaleMemo(
       };
     }
 
-    // Hybrid finalize path: update live-counted rows in place, insert remaining unpaid/new rows
+    // Hybrid finalize path: update live-counted rows in place (keeping each row's own memo_id),
+    // and insert remaining unpaid/due rows each with their own sequential memo_id.
     const saleIds: number[] = [];
     const dueIds: number[] = [];
 
     for (let i = 0; i < input.rows.length; i++) {
       const row = input.rows[i]!;
+      const rowMemoId = rowMemoIds[i]!;
       const amt = amounts[i]!;
       const staffIds = resolvedStaffList[i]!;
       const serviceIds = resolvedServiceList[i]!;
@@ -668,7 +687,7 @@ export async function createSaleMemo(
                       car_reg = ?, service_id = ?, stuff_id = ?, sale_total = ?, payment_status = ?
                   WHERE sale_id = ?`,
             args: [
-              memoId,
+              rowMemoId,
               input.saleDate,
               row.customerMobile.trim(),
               row.carName.trim(),
@@ -717,7 +736,7 @@ export async function createSaleMemo(
           `INSERT INTO main_sale
              (memo_id, sale_date, customer_name, car_name, color, car_reg, service_id, qty, stuff_id, sale_total, payment_status)
            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-          memoId,
+          rowMemoId,
           input.saleDate,
           row.customerMobile.trim(),
           row.carName.trim(),
@@ -763,7 +782,7 @@ export async function createSaleMemo(
 
     const closeIds = Array.from(
       new Set(
-        [memoId, input.existingMemoId].filter(
+        [...rowMemoIds, input.existingMemoId, ...(input.openMemoIds ?? [])].filter(
           (id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0
         )
       )
@@ -778,7 +797,8 @@ export async function createSaleMemo(
     }
 
     return {
-      memoId,
+      memoId: firstMemoId,
+      memoIds: rowMemoIds,
       saleIds,
       dueIds,
       grandPaid: toMoneyString(addMoney(...amounts.map((a) => a.amountPaid))),
@@ -1297,19 +1317,25 @@ async function deleteSaleRowTx(tx: DbExecutor, saleId: number): Promise<void> {
 }
 
 /**
- * Atomically logs a removed counter row into app_removed_sale and (if it was already
- * counted live on the server) removes its live main_sale row in the same transaction.
+ * Atomically logs a removed counter row into app_removed_sale (without counting it
+ * as a memo) and — if it was already counted live — deletes its main_sale row so
+ * its memo number is released back for the next real sale.
  */
 export async function removeCounterRowAndLog(
   db: Db,
   input: Omit<LogRemovedSaleInput, "source">
-): Promise<{ removedId: number }> {
+): Promise<{ removedId: number; nextMemoId: number }> {
   return runTransaction(db, async (tx) => {
-    const removedId = await insertRemovedSaleTx(tx, { ...input, source: "counter" });
+    const removedId = await insertRemovedSaleTx(tx, {
+      ...input,
+      memoId: null,
+      source: "counter",
+    });
     if (input.saleId && Number.isInteger(input.saleId) && input.saleId > 0) {
       await deleteSaleRowTx(tx, input.saleId);
     }
-    return { removedId };
+    const nextMemoId = await getNextMemoId(tx);
+    return { removedId, nextMemoId };
   });
 }
 
@@ -1512,7 +1538,7 @@ export async function deleteSale(
 
         await insertRemovedSaleTx(tx, {
           source: audit.source ?? "ledger",
-          memoId: sale.memo_id,
+          memoId: null,
           saleId: sale.sale_id,
           saleDate: sale.sale_date,
           removedBy: audit.removedBy,

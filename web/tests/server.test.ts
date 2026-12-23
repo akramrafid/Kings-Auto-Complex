@@ -443,10 +443,9 @@ it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, a
   expect(day.items[0]?.serviceName).toBe("Full Wash (Sedan), Engine Oil Change");
   expect(day.items[0]?.staffName).toBe("Sumon Sarkar, Fahim Chowdhury");
 
-  // 3. Row 2 marked Nagad Paid, then switched back to Unpaid (un-counted immediately)
+  // 3. Row 2 marked Nagad Paid gets its OWN sequential memo number, then switched back to Unpaid (frees its memo)
   const live2 = await upsertLiveSaleRow(db, {
     saleDate: cleanDate,
-    memoId: live1.memoId,
     row: {
       staffId: 8,
       customerMobile: "01811002200",
@@ -460,7 +459,7 @@ it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, a
       paymentStatus: "nagad",
     },
   });
-  expect(live2.memoId).toBe(live1.memoId);
+  expect(live2.memoId).toBe(live1.memoId + 1);
   day = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
   expect(day.totalAmount).toBe("1500.00");
 
@@ -469,10 +468,10 @@ it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, a
   expect(day.items).toHaveLength(1);
   expect(day.totalAmount).toBe("800.00");
 
-  // 4. End-of-day Confirm & Save: updates Row 1 in place (no duplicate) & inserts unpaid Row 2 as Due
+  // 4. End-of-day Confirm & Save: updates Row 1 in place (keeps live1.memoId) & gives Row 2 its own next memoId
   const finalized = await createSaleMemo(db, {
     saleDate: cleanDate,
-    existingMemoId: live1.memoId,
+    openMemoIds: [live1.memoId],
     rows: [
       {
         existingSaleId: live1.saleId,
@@ -505,6 +504,7 @@ it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, a
   });
 
   expect(finalized.memoId).toBe(live1.memoId);
+  expect(finalized.memoIds).toEqual([live1.memoId, live1.memoId + 1]);
   expect(finalized.saleIds).toHaveLength(2);
   expect(finalized.saleIds[0]).toBe(live1.saleId);
   expect(finalized.grandPaid).toBe("800.00");
@@ -713,7 +713,7 @@ it("logs removed counter rows and deleted ledger sales with reason, date/time, a
   });
   expect(await getOpenCounterMemos(db)).toHaveLength(1);
 
-  await removeCounterRowAndLog(db, {
+  const removedCounter = await removeCounterRowAndLog(db, {
     memoId: live.memoId,
     saleId: live.saleId,
     saleDate: cleanDate,
@@ -731,12 +731,13 @@ it("logs removed counter rows and deleted ledger sales with reason, date/time, a
     paymentStatus: "cash",
   });
 
-  // Live sale was un-counted and open counter lock cleared
+  // Live sale was un-counted, open counter lock cleared, and memo number released (NOT consumed!)
+  expect(removedCounter.nextMemoId).toBe(live.memoId);
   expect(await getOpenCounterMemos(db)).toHaveLength(0);
   const remainingDay = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
   expect(remainingDay.items).toHaveLength(0);
 
-  // Saved ledger sale deleted with audit reason
+  // Next real sale reuses live.memoId (the removed entry did NOT count a memo)
   const saved = await createSaleMemo(db, {
     saleDate: cleanDate,
     rows: [
@@ -756,6 +757,7 @@ it("logs removed counter rows and deleted ledger sales with reason, date/time, a
       },
     ],
   });
+  expect(saved.memoId).toBe(live.memoId);
   await deleteSale(db, saved.saleIds[0]!, {
     reason: "Duplicate memo created in error",
     removedBy: "Owner (@admin)",
@@ -768,6 +770,8 @@ it("logs removed counter rows and deleted ledger sales with reason, date/time, a
   expect(allRemoved.ledgerCount).toBe(1);
   expect(allRemoved.totalGrossRemoved).toBe("5500.00");
   expect(allRemoved.totalPaidRemoved).toBe("5500.00");
+  // Removed entries must never count/store a memo number
+  expect(allRemoved.items.every((i) => i.memoId === null)).toBe(true);
 
   const ledgerEntry = allRemoved.items.find((i) => i.source === "ledger");
   expect(ledgerEntry?.carName).toBe("Honda Grace");

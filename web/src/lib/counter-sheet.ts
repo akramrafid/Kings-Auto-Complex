@@ -12,6 +12,7 @@ export const COUNTER_SHEET_EVENT = "kac-counter-sheet-change";
 export interface CounterSheetDraftRow {
   uid: number;
   saleId: number | null;
+  memoId?: number | null;
   staffId: string;
   extraStaffIds: string[];
   customerMobile: string;

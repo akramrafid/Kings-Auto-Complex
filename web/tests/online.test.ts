@@ -93,8 +93,8 @@ describe.runIf(process.env.TEST_CLOUD)("the shop's data online", () => {
     await createSaleMemo(db, { saleDate: TODAY, rows: [line] });
     expect(await script("scripts/turso-upload.mjs", "--file", file, "--force")).toMatchObject({ code: 0 });
     expect(shopData(online)).toEqual(shopData(file));
-    expect(await getNextMemoId(db)).toBe(memo.memoId + 2); // the running website carries on
-    expect((await createSaleMemo(db, { saleDate: TODAY, rows: [line] })).saleIds[0]).toBe(mistake + 1); // the deleted sale's number isn't reused
+    expect(await getNextMemoId(db)).toBe(memo.memoId + 3); // 1 memo per sale row (+2 from 2-row save, deleted mistake not counted)
+    expect((await createSaleMemo(db, { saleDate: TODAY, rows: [line] })).saleIds[0]).toBe(mistake + 1); // the deleted sale's row ID isn't reused
     await db.close();
   }, 60_000);
 
@@ -123,9 +123,10 @@ describe.runIf(process.env.TEST_CLOUD)("the shop's data online", () => {
 
     const next = await getNextMemoId(db);
     const saved = await Promise.all([1, 2, 3].map(() => createSaleMemo(db, { saleDate: TODAY, rows: [line, line] })));
-    expect(saved.map((memo) => memo.memoId).sort()).toEqual([next, next + 1, next + 2]);
+    const allMemos = saved.flatMap((m) => m.memoIds).sort((a, b) => a - b);
+    expect(allMemos).toEqual([next, next + 1, next + 2, next + 3, next + 4, next + 5]);
     await expect(createSaleMemo(db, { saleDate: TODAY, rows: [line, { ...line, staffId: null as never }] })).rejects.toThrow(); // undone as a whole
-    expect(await getNextMemoId(db)).toBe(next + 3);
+    expect(await getNextMemoId(db)).toBe(next + 6);
     await db.close();
   });
 

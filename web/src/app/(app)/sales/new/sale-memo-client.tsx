@@ -143,6 +143,7 @@ type RowSyncState = "idle" | "syncing" | "synced" | "error";
 interface MemoRowState {
   uid: number;
   saleId: number | null;
+  memoId: number | null;
   syncState: RowSyncState;
   staffId: string;
   extraStaffIds: string[];
@@ -247,7 +248,7 @@ export function SaleMemoClient({
   const { toast } = useToast();
   const nextUidRef = useRef(2);
   const [saleDate, setSaleDate] = useState(initialDate);
-  const [activeMemoId, setActiveMemoId] = useState<number | null>(null);
+  const [baseNextMemoId, setBaseNextMemoId] = useState(nextMemoId);
   const [dirty, setDirty] = useState(false);
   const [invalidKeys, setInvalidKeys] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -262,6 +263,7 @@ export function SaleMemoClient({
     (uid: number): MemoRowState => ({
       uid,
       saleId: null,
+      memoId: null,
       syncState: "idle",
       staffId: staff[0] ? String(staff[0].staffId) : "",
       extraStaffIds: [],
@@ -290,8 +292,8 @@ export function SaleMemoClient({
   // Mutable refs for race-free coalescing live-counting via lightweight JSON API
   const rowsRef = useRef<MemoRowState[]>(rows);
   const saleDateRef = useRef(saleDate);
-  const activeMemoIdRef = useRef<number | null>(null);
   const liveSaleIdsRef = useRef<Map<number, number>>(new Map());
+  const liveMemoIdsRef = useRef<Map<number, number>>(new Map());
   const lastSyncedSignatureRef = useRef<Map<number, string>>(new Map());
   const dirtyUidsRef = useRef<Set<number>>(new Set());
   const pendingDeletesRef = useRef<number[]>([]);
@@ -300,7 +302,46 @@ export function SaleMemoClient({
   const debounceTimersRef = useRef<Map<number, number>>(new Map());
   const hydratedRef = useRef(false);
 
-  const displayMemoId = activeMemoId ?? nextMemoId;
+  const commitRows = useCallback((updater: (prev: MemoRowState[]) => MemoRowState[]) => {
+    const next = updater(rowsRef.current);
+    rowsRef.current = next;
+    setRows(next);
+    return next;
+  }, []);
+
+  // 1 specific sequential memo number per individual car sale row:
+  // live-counted rows keep their own locked memoId; draft rows preview the next unused numbers.
+  const rowMemoNumbers = useMemo(() => {
+    const map = new Map<number, number>();
+    const used = new Set<number>();
+    for (const r of rows) {
+      if (r.memoId !== null && r.memoId > 0) {
+        map.set(r.uid, r.memoId);
+        used.add(r.memoId);
+      }
+    }
+    let cursor = baseNextMemoId;
+    for (const r of rows) {
+      if (map.has(r.uid)) continue;
+      while (used.has(cursor)) cursor += 1;
+      map.set(r.uid, cursor);
+      used.add(cursor);
+      cursor += 1;
+    }
+    return map;
+  }, [rows, baseNextMemoId]);
+
+  const memoNumbersOrdered = useMemo(
+    () => rows.map((r) => rowMemoNumbers.get(r.uid) ?? baseNextMemoId),
+    [rows, rowMemoNumbers, baseNextMemoId]
+  );
+  const displayMemoId = memoNumbersOrdered[0] ?? baseNextMemoId;
+  const memoRangeLabel = useMemo(() => {
+    if (memoNumbersOrdered.length <= 1) return `#${displayMemoId}`;
+    const minId = Math.min(...memoNumbersOrdered);
+    const maxId = Math.max(...memoNumbersOrdered);
+    return minId === maxId ? `#${minId}` : `#${minId} – #${maxId}`;
+  }, [memoNumbersOrdered, displayMemoId]);
 
   const billSourceRows = useMemo<BillSourceRow[]>(
     () =>
@@ -318,6 +359,7 @@ export function SaleMemoClient({
         return {
           uid: row.uid,
           rowNum: idx + 1,
+          memoId: rowMemoNumbers.get(row.uid) ?? displayMemoId,
           carName: row.carName.trim(),
           color: colorVal,
           carReg: row.carReg.trim(),
@@ -332,7 +374,7 @@ export function SaleMemoClient({
           dueReference: row.dueReference,
         };
       }),
-    [rows, services, staff]
+    [rows, services, staff, rowMemoNumbers, displayMemoId]
   );
 
   const staffOptions = useMemo<PremiumSelectOption[]>(
@@ -398,7 +440,10 @@ export function SaleMemoClient({
         body: JSON.stringify({ saleId }),
       });
       if (!resp.ok) return false;
-      const data = (await resp.json()) as { ok?: boolean };
+      const data = (await resp.json()) as { ok?: boolean; nextMemoId?: number };
+      if (data.ok && typeof data.nextMemoId === "number" && data.nextMemoId > 0) {
+        setBaseNextMemoId(data.nextMemoId);
+      }
       return Boolean(data.ok);
     } catch {
       return false;
@@ -408,6 +453,7 @@ export function SaleMemoClient({
   const drainLiveSync = useCallback(() => {
     if (drainingPromiseRef.current || finalizingRef.current) return;
 
+    let finished = false;
     const run = async () => {
       try {
         while (!finalizingRef.current) {
@@ -417,9 +463,6 @@ export function SaleMemoClient({
             const ok = await deleteLiveSaleById(deleteId);
             if (!ok) {
               toast("Could not un-count removed row — check connection.", "error");
-            } else if (liveSaleIdsRef.current.size === 0) {
-              activeMemoIdRef.current = null;
-              setActiveMemoId(null);
             }
             continue;
           }
@@ -431,36 +474,35 @@ export function SaleMemoClient({
 
           const latest = rowsRef.current.find((r) => r.uid === nextUid);
           const existingSaleId = liveSaleIdsRef.current.get(nextUid) ?? latest?.saleId ?? null;
+          const existingMemoId = liveMemoIdsRef.current.get(nextUid) ?? latest?.memoId ?? null;
 
           // Unpaid, Due, or removed row: un-count immediately if previously live-saved
           if (!latest || !isPaidStatus(latest.paymentStatus)) {
             if (existingSaleId !== null) {
               liveSaleIdsRef.current.delete(nextUid);
+              liveMemoIdsRef.current.delete(nextUid);
               lastSyncedSignatureRef.current.delete(nextUid);
               const ok = await deleteLiveSaleById(existingSaleId);
               if (!ok) {
                 liveSaleIdsRef.current.set(nextUid, existingSaleId);
+                if (existingMemoId !== null) liveMemoIdsRef.current.set(nextUid, existingMemoId);
                 toast("Could not un-count row — check connection.", "error");
                 continue;
               }
-              if (liveSaleIdsRef.current.size === 0) {
-                activeMemoIdRef.current = null;
-                setActiveMemoId(null);
-              }
               if (latest) {
-                setRows((prev) => {
-                  const updated = prev.map((r) =>
-                    r.uid === nextUid ? { ...r, saleId: null, syncState: "idle" as const } : r
-                  );
-                  rowsRef.current = updated;
-                  return updated;
-                });
+                commitRows((prev) =>
+                  prev.map((r) =>
+                    r.uid === nextUid
+                      ? { ...r, saleId: null, memoId: null, syncState: "idle" as const }
+                      : r
+                  )
+                );
               }
             }
             continue;
           }
 
-          // Paid row: live-upsert via fast JSON endpoint if complete & valid
+          // Paid row: live-upsert via fast JSON endpoint (each row locks its own unique memoId)
           const payload = buildValidatedRowPayload(latest);
           if (!payload || !isPaidStatus(payload.paymentStatus)) {
             continue;
@@ -471,16 +513,21 @@ export function SaleMemoClient({
             continue;
           }
 
-          setRows((prev) => {
-            const updated = prev.map((r) =>
+          commitRows((prev) =>
+            prev.map((r) =>
               r.uid === nextUid ? { ...r, syncState: "syncing" as const } : r
-            );
-            rowsRef.current = updated;
-            return updated;
-          });
+            )
+          );
 
           let res:
-            | { ok: true; memoId: number; saleId: number; amountPaid: string; dueAmount: string }
+            | {
+                ok: true;
+                memoId: number;
+                saleId: number;
+                amountPaid: string;
+                dueAmount: string;
+                nextMemoId?: number;
+              }
             | { ok: false; error: string };
           try {
             const resp = await fetch("/api/sales/live", {
@@ -488,7 +535,7 @@ export function SaleMemoClient({
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 saleDate: saleDateRef.current,
-                memoId: activeMemoIdRef.current,
+                memoId: existingMemoId,
                 saleId: existingSaleId,
                 row: { ...payload, paymentStatus: payload.paymentStatus },
               }),
@@ -499,13 +546,11 @@ export function SaleMemoClient({
           }
 
           if (!res.ok) {
-            setRows((prev) => {
-              const updated = prev.map((r) =>
+            commitRows((prev) =>
+              prev.map((r) =>
                 r.uid === nextUid ? { ...r, syncState: "error" as const } : r
-              );
-              rowsRef.current = updated;
-              return updated;
-            });
+              )
+            );
             toast(res.error, "error");
             continue;
           }
@@ -515,35 +560,35 @@ export function SaleMemoClient({
           if (!after || !isPaidStatus(after.paymentStatus)) {
             await deleteLiveSaleById(res.saleId);
             liveSaleIdsRef.current.delete(nextUid);
-            if (liveSaleIdsRef.current.size === 0) {
-              activeMemoIdRef.current = null;
-              setActiveMemoId(null);
-            }
+            liveMemoIdsRef.current.delete(nextUid);
             if (after) {
-              setRows((prev) => {
-                const updated = prev.map((r) =>
-                  r.uid === nextUid ? { ...r, saleId: null, syncState: "idle" as const } : r
-                );
-                rowsRef.current = updated;
-                return updated;
-              });
+              commitRows((prev) =>
+                prev.map((r) =>
+                  r.uid === nextUid
+                    ? { ...r, saleId: null, memoId: null, syncState: "idle" as const }
+                    : r
+                )
+              );
             }
             continue;
           }
 
-          activeMemoIdRef.current = res.memoId;
-          setActiveMemoId(res.memoId);
           liveSaleIdsRef.current.set(nextUid, res.saleId);
+          liveMemoIdsRef.current.set(nextUid, res.memoId);
           lastSyncedSignatureRef.current.set(nextUid, signature);
-          setRows((prev) => {
-            const updated = prev.map((r) =>
-              r.uid === nextUid ? { ...r, saleId: res.saleId, syncState: "synced" as const } : r
-            );
-            rowsRef.current = updated;
-            return updated;
-          });
+          if (typeof res.nextMemoId === "number" && res.nextMemoId > 0) {
+            setBaseNextMemoId(res.nextMemoId);
+          }
+          commitRows((prev) =>
+            prev.map((r) =>
+              r.uid === nextUid
+                ? { ...r, saleId: res.saleId, memoId: res.memoId, syncState: "synced" as const }
+                : r
+            )
+          );
         }
       } finally {
+        finished = true;
         drainingPromiseRef.current = null;
         if (
           !finalizingRef.current &&
@@ -554,8 +599,11 @@ export function SaleMemoClient({
       }
     };
 
-    drainingPromiseRef.current = run();
-  }, [deleteLiveSaleById, toast]);
+    const task = run();
+    if (!finished) {
+      drainingPromiseRef.current = task;
+    }
+  }, [commitRows, deleteLiveSaleById, toast]);
 
   const syncRowNow = useCallback(
     (uid: number) => {
@@ -600,6 +648,7 @@ export function SaleMemoClient({
           if (parsed?.version === 1 && Array.isArray(parsed.rows) && parsed.rows.length > 0) {
             const restored: MemoRowState[] = [];
             const liveMap = new Map<number, number>();
+            const liveMemoMap = new Map<number, number>();
             let maxUid = 1;
 
             for (const item of parsed.rows) {
@@ -611,12 +660,20 @@ export function SaleMemoClient({
               if (liveId !== null && !recentSet.has(liveId)) {
                 continue;
               }
+              const rowMemoId =
+                liveId !== null && typeof item.memoId === "number" && item.memoId > 0
+                  ? item.memoId
+                  : liveId !== null && typeof parsed.activeMemoId === "number" && parsed.activeMemoId > 0
+                    ? parsed.activeMemoId
+                    : null;
               if (liveId !== null) liveMap.set(uid, liveId);
+              if (rowMemoId !== null) liveMemoMap.set(uid, rowMemoId);
               restored.push({
                 ...makeBlankRow(uid),
                 ...item,
                 uid,
                 saleId: liveId,
+                memoId: rowMemoId,
                 syncState: liveId !== null ? "synced" : "idle",
                 extraStaffIds: Array.isArray(item.extraStaffIds) ? item.extraStaffIds : [],
                 extraServiceIds: Array.isArray(item.extraServiceIds) ? item.extraServiceIds : [],
@@ -640,15 +697,10 @@ export function SaleMemoClient({
             if (restored.length > 0 && hasMeaningfulContent) {
               nextUidRef.current = maxUid + 1;
               liveSaleIdsRef.current = liveMap;
-              const restoredMemoId =
-                liveMap.size > 0 && typeof parsed.activeMemoId === "number" && parsed.activeMemoId > 0
-                  ? parsed.activeMemoId
-                  : null;
-              activeMemoIdRef.current = restoredMemoId;
+              liveMemoIdsRef.current = liveMemoMap;
               saleDateRef.current = parsed.saleDate || initialDate;
               rowsRef.current = restored;
               setSaleDate(parsed.saleDate || initialDate);
-              setActiveMemoId(restoredMemoId);
               setRows(restored);
               setDirty(true);
             } else {
@@ -691,13 +743,15 @@ export function SaleMemoClient({
         clearCounterSheetDraft();
         return;
       }
+      const firstLiveMemo = rows.find((r) => r.memoId !== null)?.memoId ?? null;
       const draft: PersistedDraft = {
         version: 1,
         saleDate,
-        activeMemoId,
+        activeMemoId: firstLiveMemo,
         rows: rows.map((r) => ({
           uid: r.uid,
           saleId: r.saleId,
+          memoId: r.memoId,
           staffId: r.staffId,
           extraStaffIds: r.extraStaffIds,
           customerMobile: r.customerMobile,
@@ -721,7 +775,7 @@ export function SaleMemoClient({
     } catch {
       // ignore storage quota failure
     }
-  }, [activeMemoId, rows, saleDate]);
+  }, [rows, saleDate]);
 
   // Warn before unloading with unsaved changes (SALE-07)
   useUnsavedWarning(dirty);
@@ -830,14 +884,14 @@ export function SaleMemoClient({
         .join(", ");
       const resolvedColor = (target.isCustomColor ? target.customColor : target.color).trim();
 
-      let res: { ok: boolean; error?: string };
+      let res: { ok: boolean; error?: string; nextMemoId?: number };
       try {
         const resp = await fetch("/api/sales/removed", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             saleDate: saleDateRef.current,
-            memoId: activeMemoIdRef.current,
+            memoId: null,
             saleId: existingSaleId,
             reason,
             customerMobile: target.customerMobile.trim(),
@@ -860,7 +914,7 @@ export function SaleMemoClient({
                 : null,
           }),
         });
-        res = (await resp.json()) as { ok: boolean; error?: string };
+        res = (await resp.json()) as { ok: boolean; error?: string; nextMemoId?: number };
       } catch {
         res = { ok: false, error: "Could not reach server to log removal. Check connection." };
       }
@@ -871,22 +925,19 @@ export function SaleMemoClient({
       }
 
       liveSaleIdsRef.current.delete(uid);
+      liveMemoIdsRef.current.delete(uid);
       lastSyncedSignatureRef.current.delete(uid);
-      if (liveSaleIdsRef.current.size === 0) {
-        activeMemoIdRef.current = null;
-        setActiveMemoId(null);
+      if (typeof res.nextMemoId === "number" && res.nextMemoId > 0) {
+        setBaseNextMemoId(res.nextMemoId);
       }
 
       if (rowsRef.current.length <= 1) {
         const fresh = makeBlankRow(nextUidRef.current++);
-        rowsRef.current = [fresh];
-        setRows([fresh]);
+        commitRows(() => [fresh]);
         setDirty(false);
         clearCounterSheetDraft();
       } else {
-        const remaining = rowsRef.current.filter((r) => r.uid !== uid);
-        rowsRef.current = remaining;
-        setRows(remaining);
+        const remaining = commitRows((prev) => prev.filter((r) => r.uid !== uid));
         setDirty(remaining.length > 1 || remaining.some(rowHasEnteredData));
       }
 
@@ -1247,9 +1298,17 @@ export function SaleMemoClient({
 
       const latestRows = rowsRef.current;
       const latestDate = saleDateRef.current;
+      const openMemoIds = Array.from(
+        new Set(
+          [
+            ...Array.from(liveMemoIdsRef.current.values()),
+            ...latestRows.map((r) => r.memoId),
+          ].filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
+        )
+      );
       const payload = {
         saleDate: latestDate,
-        existingMemoId: activeMemoIdRef.current,
+        openMemoIds,
         rows: latestRows.map((r) => {
           const staffIds = Array.from(
             new Set(
@@ -1299,12 +1358,15 @@ export function SaleMemoClient({
 
       clearCounterSheetDraft();
       liveSaleIdsRef.current.clear();
+      liveMemoIdsRef.current.clear();
       lastSyncedSignatureRef.current.clear();
-      activeMemoIdRef.current = null;
-      setActiveMemoId(null);
       setDirty(false);
+      const savedRange =
+        res.memoIds.length > 1
+          ? `Saved ${res.memoIds.length} memos (#${Math.min(...res.memoIds)} – #${Math.max(...res.memoIds)})`
+          : `Memo #${res.memoId} saved`;
       toast(
-        `Memo #${res.memoId} saved · Paid ${formatTaka(res.grandPaid)}${
+        `${savedRange} · Paid ${formatTaka(res.grandPaid)}${
           toDecimal(res.grandDue).gt(0) ? ` · Due ${formatTaka(res.grandDue)}` : ""
         }`,
         "success"
@@ -1361,7 +1423,7 @@ export function SaleMemoClient({
               className="block text-xs font-semibold uppercase tracking-wider mb-1"
               style={{ color: "var(--fg-secondary)" }}
             >
-              {activeMemoId ? "Active Live Memo" : "Next Memo Number"}
+              {rows.length > 1 ? "Memo Numbers (1 Per Sale)" : "Next Memo Number"}
             </span>
             <div
               className="h-9 px-3 rounded-[7px] border flex items-center gap-2 font-mono text-sm font-bold"
@@ -1370,7 +1432,7 @@ export function SaleMemoClient({
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <span style={{ color: "var(--gold-text)" }}>#{displayMemoId}</span>
+              <span style={{ color: "var(--gold-text)" }}>{memoRangeLabel}</span>
               {totals.liveCount > 0 ? (
                 <span
                   className="inline-flex items-center gap-1.5 text-[11px] font-sans font-semibold"
@@ -1381,7 +1443,7 @@ export function SaleMemoClient({
                 </span>
               ) : (
                 <span className="text-[11px] font-sans font-medium" style={{ color: "var(--fg-secondary)" }}>
-                  Auto-locked on paid / save
+                  1 unique memo per sale
                 </span>
               )}
             </div>
@@ -1414,7 +1476,7 @@ export function SaleMemoClient({
           <table className="kac-table min-w-[980px]">
             <thead>
               <tr>
-                <th className="w-10 text-center">SL</th>
+                <th className="w-20 text-center">SL / Memo</th>
                 <th className="w-44">Staff &amp; Mobile *</th>
                 <th className="w-60">Vehicle · Color · Reg</th>
                 <th className="w-60">Service *</th>
@@ -1427,11 +1489,40 @@ export function SaleMemoClient({
               {rows.map((row, index) => {
                 const calc = computeRow(row);
                 const rowNum = index + 1;
+                const rowMemoId = rowMemoNumbers.get(row.uid) ?? displayMemoId;
                 return (
                   <React.Fragment key={row.uid}>
                     <tr>
-                      <td className="text-center font-mono text-sm font-bold align-top pt-3.5" style={{ color: "var(--fg-muted)" }}>
-                        {rowNum}
+                      <td className="text-center align-top pt-3 whitespace-nowrap">
+                        <div
+                          className="font-mono text-xs font-bold"
+                          style={{ color: "var(--fg-muted)" }}
+                        >
+                          {rowNum}
+                        </div>
+                        <span
+                          className="mt-1 inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-bold"
+                          title={
+                            row.memoId !== null
+                              ? `Locked Memo #${rowMemoId}`
+                              : `Assigned Memo #${rowMemoId} on save`
+                          }
+                          style={
+                            row.memoId !== null
+                              ? {
+                                  backgroundColor: "var(--status-cash-bg)",
+                                  borderColor: "var(--status-cash-bd)",
+                                  color: "var(--status-cash-fg)",
+                                }
+                              : {
+                                  backgroundColor: "var(--gold-soft)",
+                                  borderColor: "var(--border-subtle)",
+                                  color: "var(--gold-text)",
+                                }
+                          }
+                        >
+                          #{rowMemoId}
+                        </span>
                       </td>
 
                       {/* Col 2: Staff + 11-digit BD Mobile */}
@@ -2680,10 +2771,14 @@ export function SaleMemoClient({
       <ConfirmDialog
         open={confirmOpen}
         variant="primary"
-        title={`Save Sale Memo #${displayMemoId}?`}
+        title={
+          rows.length > 1
+            ? `Save ${rows.length} Sale Memos (${memoRangeLabel})?`
+            : `Save Sale Memo #${displayMemoId}?`
+        }
         description={`This will record ${rows.length} car row${rows.length === 1 ? "" : "s"} (${
           totals.serviceCount || rows.length
-        } service${(totals.serviceCount || rows.length) === 1 ? "" : "s"})${
+        } service${(totals.serviceCount || rows.length) === 1 ? "" : "s"}, 1 unique memo number per sale)${
           totals.liveCount > 0 ? ` — ${totals.liveCount} already counted live —` : ""
         } dated ${saleDate}, collecting ${formatTaka(
           totals.paid

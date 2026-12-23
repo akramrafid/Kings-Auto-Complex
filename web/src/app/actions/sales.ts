@@ -62,11 +62,12 @@ const saleRowSchema = z
 const createMemoSchema = z.object({
   saleDate: z.string().refine(isValidIsoDate, "Select a valid sale date."),
   existingMemoId: z.coerce.number().int().positive().nullable().optional(),
+  openMemoIds: z.array(z.coerce.number().int().positive()).max(100).optional(),
   rows: z.array(saleRowSchema).min(1, "Add at least one row to the sale memo.").max(100, "Maximum 100 rows per memo."),
 });
 
 export type CreateMemoActionResult =
-  | { ok: true; memoId: number; grandPaid: string; grandDue: string }
+  | { ok: true; memoId: number; memoIds: number[]; grandPaid: string; grandDue: string }
   | { ok: false; error: string };
 
 export async function createSaleMemoAction(
@@ -93,6 +94,7 @@ export async function createSaleMemoAction(
     return {
       ok: true,
       memoId: res.memoId,
+      memoIds: res.memoIds,
       grandPaid: res.grandPaid,
       grandDue: res.grandDue,
     };
