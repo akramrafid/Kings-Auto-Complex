@@ -26,11 +26,15 @@ import {
   Camera,
   AlertTriangle,
   Eye,
+  Printer,
 } from "@/components/ui/icons";
 import {
+  ACCOUNT_PAY_HOLDERS,
   CAR_COLORS,
   DUE_REFERENCES,
+  isAccountPayHolder,
   isDueReference,
+  type AccountPayHolder,
   type DueReference,
   type PaymentStatus,
 } from "@/lib/constants";
@@ -38,13 +42,21 @@ import { formatTaka, percentOf, toDecimal } from "@/lib/money";
 import type { TodayDueCollectionsSummary } from "@/server/dues";
 import { createSaleMemoAction } from "@/app/actions/sales";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DatePickerField } from "@/components/ui/calendar-range-select";
 import { PaymentStatusSelect } from "@/components/ui/payment-status-select";
 import { PremiumSelect, type PremiumSelectOption } from "@/components/ui/premium-select";
 import { RemoveReasonDialog } from "@/components/ui/remove-reason-dialog";
+import {
+  SaleBillPrintModal,
+  type BillPrintMode,
+  type BillSourceRow,
+} from "@/components/ui/sale-bill-print-modal";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useToast } from "@/components/ui/toast";
 
-function isPaidStatus(status: PaymentStatus): status is "cash" | "bkash" | "nagad" | "card" {
+function isPaidStatus(
+  status: PaymentStatus
+): status is "cash" | "bkash" | "nagad" | "card" | "account" {
   return status !== "unpaid" && status !== "due";
 }
 
@@ -144,6 +156,7 @@ interface MemoRowState {
   discountPercent: string;
   amountPaid: string;
   paymentStatus: PaymentStatus;
+  accountHolder: AccountPayHolder | "";
   dueReference: DueReference | "";
   dueBillImage: string;
   returningHint: { carName: string; color: string; carReg: string; lastVisitDate: string } | null;
@@ -185,6 +198,7 @@ function buildValidatedRowPayload(r: MemoRowState) {
   const calc = computeRow(r);
   const rawPaid = toDecimal(r.amountPaid);
   if (rawPaid.lt(0) || rawPaid.gt(calc.netPayable)) return null;
+  if (r.paymentStatus === "account" && !isAccountPayHolder(r.accountHolder)) return null;
 
   return {
     staffId: staffIds[0]!,
@@ -199,6 +213,7 @@ function buildValidatedRowPayload(r: MemoRowState) {
     discountPercent: Number(rawDisc.toFixed(2)),
     amountPaid: Number(rawPaid.toFixed(2)),
     paymentStatus: r.paymentStatus,
+    accountHolder: r.paymentStatus === "account" && isAccountPayHolder(r.accountHolder) ? r.accountHolder : null,
   };
 }
 
@@ -237,6 +252,7 @@ export function SaleMemoClient({
   const [removeTargetUid, setRemoveTargetUid] = useState<number | null>(null);
   const [removingRow, setRemovingRow] = useState(false);
   const [previewBillImage, setPreviewBillImage] = useState<string | null>(null);
+  const [billPrint, setBillPrint] = useState<{ mode: BillPrintMode; rowUid: number | null } | null>(null);
   const [isPending, save] = useSave();
 
   const makeBlankRow = useCallback(
@@ -258,6 +274,7 @@ export function SaleMemoClient({
       discountPercent: "0",
       amountPaid: "0",
       paymentStatus: "unpaid",
+      accountHolder: "",
       dueReference: "",
       dueBillImage: "",
       returningHint: null,
@@ -281,6 +298,39 @@ export function SaleMemoClient({
   const hydratedRef = useRef(false);
 
   const displayMemoId = activeMemoId ?? nextMemoId;
+
+  const billSourceRows = useMemo<BillSourceRow[]>(
+    () =>
+      rows.map((row, idx) => {
+        const staffIds = Array.from(new Set([row.staffId, ...row.extraStaffIds].filter(Boolean)));
+        const staffNames = staffIds
+          .map((id) => staff.find((st) => String(st.staffId) === id)?.staffName)
+          .filter((name): name is string => Boolean(name));
+        const svcIds = Array.from(new Set([row.serviceId, ...row.extraServiceIds].filter(Boolean)));
+        const rowServices = svcIds
+          .map((id) => services.find((s) => String(s.serviceId) === id))
+          .filter((s): s is ServiceOption => Boolean(s))
+          .map((s) => ({ name: s.serviceName.trim(), rate: s.serviceCharge }));
+        const colorVal = (row.isCustomColor ? row.customColor : row.color).trim();
+        return {
+          uid: row.uid,
+          rowNum: idx + 1,
+          carName: row.carName.trim(),
+          color: colorVal,
+          carReg: row.carReg.trim(),
+          customerMobile: row.customerMobile.trim(),
+          staffNames,
+          services: rowServices,
+          grossTotal: row.grossTotal,
+          discountPercent: row.discountPercent,
+          amountPaid: row.amountPaid,
+          paymentStatus: row.paymentStatus,
+          accountHolder: row.paymentStatus === "account" ? row.accountHolder : "",
+          dueReference: row.dueReference,
+        };
+      }),
+    [rows, services, staff]
+  );
 
   const staffOptions = useMemo<PremiumSelectOption[]>(
     () =>
@@ -567,6 +617,7 @@ export function SaleMemoClient({
                 syncState: liveId !== null ? "synced" : "idle",
                 extraStaffIds: Array.isArray(item.extraStaffIds) ? item.extraStaffIds : [],
                 extraServiceIds: Array.isArray(item.extraServiceIds) ? item.extraServiceIds : [],
+                accountHolder: isAccountPayHolder(item.accountHolder) ? item.accountHolder : "",
                 dueReference: isDueReference(item.dueReference) ? item.dueReference : "",
                 dueBillImage: typeof item.dueBillImage === "string" ? item.dueBillImage : "",
                 returningHint: null,
@@ -658,6 +709,7 @@ export function SaleMemoClient({
           discountPercent: r.discountPercent,
           amountPaid: r.amountPaid,
           paymentStatus: r.paymentStatus,
+          accountHolder: r.accountHolder,
           dueReference: r.dueReference,
           dueBillImage: r.dueBillImage,
         })),
@@ -798,6 +850,10 @@ export function SaleMemoClient({
             dueReference:
               target.paymentStatus === "due" && isDueReference(target.dueReference)
                 ? target.dueReference
+                : null,
+            accountHolder:
+              target.paymentStatus === "account" && isAccountPayHolder(target.accountHolder)
+                ? target.accountHolder
                 : null,
           }),
         });
@@ -985,11 +1041,19 @@ export function SaleMemoClient({
     let serviceCount = 0;
     let liveCount = 0;
     let incompleteDueCount = 0;
-    const byChannel: Record<"cash" | "bkash" | "nagad" | "card", Decimal> = {
+    let incompleteAccountCount = 0;
+    const byChannel: Record<"cash" | "bkash" | "nagad" | "card" | "account", Decimal> = {
       cash: new Decimal(0),
       bkash: new Decimal(0),
       nagad: new Decimal(0),
       card: new Decimal(0),
+      account: new Decimal(0),
+    };
+    const accountByHolder: Record<AccountPayHolder, Decimal> = {
+      Rafsun: new Decimal(0),
+      Ikti: new Decimal(0),
+      Karim: new Decimal(0),
+      Hamid: new Decimal(0),
     };
 
     for (const r of rows) {
@@ -1003,12 +1067,29 @@ export function SaleMemoClient({
       if (r.paymentStatus === "due" && (!isDueReference(r.dueReference) || !r.dueBillImage)) {
         incompleteDueCount += 1;
       }
+      if (r.paymentStatus === "account" && !isAccountPayHolder(r.accountHolder)) {
+        incompleteAccountCount += 1;
+      }
       if (isPaidStatus(r.paymentStatus)) {
         byChannel[r.paymentStatus] = byChannel[r.paymentStatus].plus(c.paid);
+        if (r.paymentStatus === "account" && isAccountPayHolder(r.accountHolder)) {
+          accountByHolder[r.accountHolder] = accountByHolder[r.accountHolder].plus(c.paid);
+        }
       }
     }
 
-    return { gross, discount, paid, due, serviceCount, liveCount, incompleteDueCount, byChannel };
+    return {
+      gross,
+      discount,
+      paid,
+      due,
+      serviceCount,
+      liveCount,
+      incompleteDueCount,
+      incompleteAccountCount,
+      byChannel,
+      accountByHolder,
+    };
   }, [rows]);
 
   const activeDueCollections =
@@ -1036,6 +1117,7 @@ export function SaleMemoClient({
     const bad = new Set<string>();
     let firstInvalidId: string | null = null;
     let missingDueRequirements = false;
+    let missingAccountHolder = false;
     const markBad = (key: string, elementId: string) => {
       bad.add(key);
       if (!firstInvalidId) firstInvalidId = elementId;
@@ -1065,6 +1147,10 @@ export function SaleMemoClient({
       if (rawPaid.lt(0) || rawPaid.gt(calc.netPayable)) {
         markBad(`${r.uid}:amountPaid`, `paid-${r.uid}`);
       }
+      if (r.paymentStatus === "account" && !isAccountPayHolder(r.accountHolder)) {
+        markBad(`${r.uid}:accountHolder`, `accholder-${r.uid}-Rafsun`);
+        missingAccountHolder = true;
+      }
       if (r.paymentStatus === "due") {
         if (!isDueReference(r.dueReference)) {
           markBad(`${r.uid}:dueReference`, `dueref-${r.uid}`);
@@ -1083,7 +1169,9 @@ export function SaleMemoClient({
       toast(
         missingDueRequirements
           ? "Cannot close bills yet: every Due row requires an authorized Reference (Rafsun, Hamid, Ikti, or Karim) and an uploaded Due bill photo."
-          : "Complete all highlighted required fields (mobile must be 11 digits starting with 01 or left as 01; paid cannot exceed net payable).",
+          : missingAccountHolder
+            ? "Select whose account received payment (Rafsun, Ikti, Karim, or Hamid) on every Accounts Pay row."
+            : "Complete all highlighted required fields (mobile must be 11 digits starting with 01 or left as 01; paid cannot exceed net payable).",
         "error"
       );
       return;
@@ -1160,6 +1248,10 @@ export function SaleMemoClient({
             discountPercent: Number(toDecimal(r.discountPercent).toFixed(2)),
             amountPaid: Number(toDecimal(r.amountPaid).toFixed(2)),
             paymentStatus: r.paymentStatus,
+            accountHolder:
+              r.paymentStatus === "account" && isAccountPayHolder(r.accountHolder)
+                ? r.accountHolder
+                : null,
             dueReference:
               r.paymentStatus === "due" && isDueReference(r.dueReference) ? r.dueReference : null,
             dueBillImage: r.paymentStatus === "due" && r.dueBillImage ? r.dueBillImage : null,
@@ -1206,13 +1298,11 @@ export function SaleMemoClient({
             >
               Sale Date
             </label>
-            <input
+            <DatePickerField
               id="sale-date"
-              type="date"
               value={saleDate}
-              aria-invalid={invalidKeys.has("saleDate") || undefined}
-              onChange={(e) => {
-                const nextDate = e.target.value;
+              invalid={invalidKeys.has("saleDate")}
+              onChange={(nextDate) => {
                 saleDateRef.current = nextDate;
                 setSaleDate(nextDate);
                 setInvalidKeys((prev) => {
@@ -1230,7 +1320,8 @@ export function SaleMemoClient({
                   }
                 }
               }}
-              className="kac-input kac-input-compact num w-44"
+              compact
+              className="w-44"
               required
             />
           </div>
@@ -1659,16 +1750,28 @@ export function SaleMemoClient({
                                 )
                               ) : null}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => requestRemoveRow(row.uid)}
-                              disabled={rows.length <= 1 && !rowHasEnteredData(row)}
-                              aria-label={`Remove row ${rowNum}`}
-                              className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2 text-xs shrink-0"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              Remove
-                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setBillPrint({ mode: "customer", rowUid: row.uid })}
+                                aria-label={`Print customer bill for row ${rowNum}`}
+                                title="Open editable Customer Bill for this car"
+                                className="kac-btn kac-btn-secondary kac-btn-sm py-1 px-2 text-xs shrink-0"
+                              >
+                                <Printer className="h-3.5 w-3.5" />
+                                Bill
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestRemoveRow(row.uid)}
+                                disabled={rows.length <= 1 && !rowHasEnteredData(row)}
+                                aria-label={`Remove row ${rowNum}`}
+                                className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2 text-xs shrink-0"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Remove
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -1865,6 +1968,94 @@ export function SaleMemoClient({
                                 })()}
                               </div>
                             ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    ) : null}
+                    {row.paymentStatus === "account" ? (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="py-2.5 pl-12 pr-4"
+                          style={{
+                            backgroundColor: "rgba(33, 133, 213, 0.08)",
+                            borderTop: "1px dashed rgba(33, 133, 213, 0.35)",
+                          }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-bold" style={{ color: "var(--fg-primary)" }}>
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src="/images/account-pay-icon.png"
+                                  alt=""
+                                  width={16}
+                                  height={16}
+                                  className="h-4 w-4 object-contain rounded-full shrink-0"
+                                  aria-hidden="true"
+                                />
+                                Accounts Pay — Received By *:
+                              </span>
+                              <div
+                                role="group"
+                                aria-label={`Row ${rowNum} Accounts Pay recipient`}
+                                className="flex flex-wrap items-center gap-1.5"
+                              >
+                                {ACCOUNT_PAY_HOLDERS.map((holder) => {
+                                  const active = row.accountHolder === holder;
+                                  return (
+                                    <button
+                                      key={holder}
+                                      id={`accholder-${row.uid}-${holder}`}
+                                      type="button"
+                                      aria-pressed={active}
+                                      onClick={() =>
+                                        updateRow(
+                                          row.uid,
+                                          (r) => ({ ...r, accountHolder: holder }),
+                                          { syncImmediate: true }
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition-all cursor-pointer"
+                                      style={
+                                        active
+                                          ? {
+                                              backgroundColor: "#2185d5",
+                                              borderColor: "#1a6fb3",
+                                              color: "#ffffff",
+                                              boxShadow: "0 2px 8px -2px rgba(33, 133, 213, 0.55)",
+                                            }
+                                          : {
+                                              backgroundColor: "var(--bg-surface)",
+                                              borderColor: invalidKeys.has(`${row.uid}:accountHolder`)
+                                                ? "var(--danger-fg)"
+                                                : "var(--border-strong)",
+                                              color: "var(--fg-primary)",
+                                            }
+                                      }
+                                    >
+                                      {active ? <Check className="h-3 w-3 shrink-0" /> : null}
+                                      <span>{holder}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            {row.accountHolder ? (
+                              <span
+                                className="text-[11px] font-semibold"
+                                style={{ color: "var(--success-fg)" }}
+                              >
+                                Received into {row.accountHolder}&apos;s account
+                              </span>
+                            ) : (
+                              <span
+                                className="text-[11px] font-semibold"
+                                style={{ color: "var(--danger-fg)" }}
+                              >
+                                Select account holder before Confirm &amp; Save
+                              </span>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2088,6 +2279,32 @@ export function SaleMemoClient({
                     <strong className="text-white">{formatTaka(combinedCardTotal)}</strong>
                   </span>
                 ) : null}
+                {totals.byChannel.account.gt(0) ? (
+                  <span className="inline-flex items-center gap-1.5 num">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/images/account-pay-icon.png"
+                      alt=""
+                      width={14}
+                      height={14}
+                      className="h-3.5 w-3.5 object-contain rounded-full shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[#C9C7C0]">Accounts Pay:</span>
+                    <strong className="text-white">{formatTaka(totals.byChannel.account)}</strong>
+                    {(() => {
+                      const activeHolders = ACCOUNT_PAY_HOLDERS.filter((h) =>
+                        totals.accountByHolder[h].gt(0)
+                      );
+                      if (activeHolders.length === 0) return null;
+                      return (
+                        <span className="text-[11px] text-[#93c5fd]">
+                          ({activeHolders.map((h) => `${h}: ${formatTaka(totals.accountByHolder[h])}`).join(", ")})
+                        </span>
+                      );
+                    })()}
+                  </span>
+                ) : null}
               </div>
               {totals.liveCount > 0 ? (
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#6ee7b7]">
@@ -2095,6 +2312,17 @@ export function SaleMemoClient({
                   {totals.liveCount} row{totals.liveCount === 1 ? "" : "s"} already live on Dashboard &amp; Ledger
                 </span>
               ) : null}
+            </div>
+          ) : null}
+
+          {totals.incompleteAccountCount > 0 ? (
+            <div className="px-5 py-2 border-b border-sky-400/25 bg-sky-950/55 flex items-center gap-2 text-xs text-[#BAE6FD] font-medium">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Select whose account received payment (Rafsun, Ikti, Karim, or Hamid) on{" "}
+                {totals.incompleteAccountCount} Accounts Pay row
+                {totals.incompleteAccountCount === 1 ? "" : "s"} to unlock Confirm &amp; Save.
+              </span>
             </div>
           ) : null}
 
@@ -2182,21 +2410,46 @@ export function SaleMemoClient({
                 </div>
               </div>
 
-              <button
-                id="confirm-save-btn"
-                type="button"
-                onClick={validateAndOpenConfirm}
-                disabled={isPending || totals.incompleteDueCount > 0}
-                title={
-                  totals.incompleteDueCount > 0
-                    ? "Attach Reference & Due bill photo on all Due rows before closing"
-                    : undefined
-                }
-                className="kac-btn kac-btn-primary py-2.5 px-5"
-              >
-                <Check className="h-4 w-4" />
-                Confirm &amp; Save
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  id="print-bill-btn"
+                  type="button"
+                  onClick={() =>
+                    setBillPrint({
+                      mode: rows.length > 1 ? "whole" : "customer",
+                      rowUid: rows[0]?.uid ?? null,
+                    })
+                  }
+                  title="Open editable Customer Bill & Whole Bill print studio"
+                  className="kac-btn py-2.5 px-4"
+                  style={{
+                    backgroundColor: "rgba(255, 255, 255, 0.08)",
+                    color: "#f5f3ee",
+                    borderColor: "rgba(240, 190, 40, 0.42)",
+                  }}
+                >
+                  <Printer className="h-4 w-4 text-[#f5ca48]" />
+                  Print Bill
+                </button>
+
+                <button
+                  id="confirm-save-btn"
+                  type="button"
+                  onClick={validateAndOpenConfirm}
+                  disabled={isPending || totals.incompleteDueCount > 0 || totals.incompleteAccountCount > 0}
+                  title={
+                    totals.incompleteDueCount > 0
+                      ? "Attach Reference & Due bill photo on all Due rows before closing"
+                      : totals.incompleteAccountCount > 0
+                        ? "Select account holder (Rafsun, Ikti, Karim, or Hamid) on all Accounts Pay rows"
+                        : undefined
+                  }
+                  className="kac-btn kac-btn-primary py-2.5 px-5"
+                >
+                  <Check className="h-4 w-4" />
+                  Confirm &amp; Save
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2360,6 +2613,18 @@ export function SaleMemoClient({
           />
         );
       })()}
+
+      {billPrint ? (
+        <SaleBillPrintModal
+          open
+          initialMode={billPrint.mode}
+          initialRowUid={billPrint.rowUid}
+          memoId={displayMemoId}
+          saleDate={saleDate}
+          rows={billSourceRows}
+          onClose={() => setBillPrint(null)}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={confirmOpen}

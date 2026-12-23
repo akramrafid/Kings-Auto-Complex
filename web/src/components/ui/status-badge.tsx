@@ -15,6 +15,7 @@ type BadgeVariant =
   | "bkash"
   | "nagad"
   | "card"
+  | "account"
   | "due"
   | "unpaid"
   | "paid"
@@ -72,6 +73,21 @@ const SPECS: Record<BadgeVariant, BadgeSpec> = {
     label: "Card",
     jewelBg: "linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)",
     icon: <CreditCard className={ICON_CLS} />,
+  },
+  account: {
+    label: "Accounts Pay",
+    jewelBg: "#ffffff",
+    jewelBorder: "rgba(33, 133, 213, 0.34)",
+    icon: (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src="/images/account-pay-icon.png"
+        alt=""
+        width={15}
+        height={15}
+        className="h-3.5 w-3.5 object-contain rounded-full"
+      />
+    ),
   },
   due: {
     label: "Due",

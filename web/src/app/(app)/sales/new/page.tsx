@@ -28,7 +28,7 @@ export default async function NewSaleMemoPage() {
     <div>
       <PageHeader
         title="New Sale Memo"
-        subtitle="Multi-service counter checkout — marking Cash, bKash, Nagad, or Card counts sales live while keeping the daily sheet open until closing."
+        subtitle="Multi-service counter checkout — marking Cash, bKash, Nagad, Card, or Accounts Pay counts sales live while keeping the daily sheet open until closing."
         actions={
           <Link href="/sales?tab=today" className="kac-btn kac-btn-secondary kac-btn-sm">
             <ListOrdered className="h-4 w-4" />

@@ -32,9 +32,18 @@ export const PAYMENT_STATUSES = [
   { value: "bkash", label: "bKash Paid", shortLabel: "bKash" },
   { value: "nagad", label: "Nagad Paid", shortLabel: "Nagad" },
   { value: "card", label: "Card Paid", shortLabel: "Card" },
+  { value: "account", label: "Accounts Pay", shortLabel: "Accounts Pay" },
 ] as const;
 
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number]["value"];
+
+/** Authorized account holders who can receive an Accounts Pay settlement. */
+export const ACCOUNT_PAY_HOLDERS = ["Rafsun", "Ikti", "Karim", "Hamid"] as const;
+export type AccountPayHolder = (typeof ACCOUNT_PAY_HOLDERS)[number];
+
+export function isAccountPayHolder(value: string | null | undefined): value is AccountPayHolder {
+  return typeof value === "string" && (ACCOUNT_PAY_HOLDERS as readonly string[]).includes(value);
+}
 
 /** Only these 4 authorized references can issue a Counter Due. */
 export const DUE_REFERENCES = ["Rafsun", "Hamid", "Ikti", "Karim"] as const;

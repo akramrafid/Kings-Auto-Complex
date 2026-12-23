@@ -2,6 +2,7 @@ import { revalidatePath } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
+import { ACCOUNT_PAY_HOLDERS } from "@/lib/constants";
 import { isValidIsoDate } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { userMessage } from "@/lib/errors";
@@ -26,7 +27,16 @@ const liveRowSchema = z.object({
     grossTotal: z.coerce.number().min(0),
     discountPercent: z.coerce.number().min(0).max(100).default(0),
     amountPaid: z.coerce.number().min(0),
-    paymentStatus: z.enum(["cash", "bkash", "nagad", "card"]),
+    paymentStatus: z.enum(["cash", "bkash", "nagad", "card", "account"]),
+    accountHolder: z.enum(ACCOUNT_PAY_HOLDERS).nullable().optional(),
+  }).superRefine((row, ctx) => {
+    if (row.paymentStatus === "account" && !row.accountHolder) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["accountHolder"],
+        message: "Select whose account received payment (Rafsun, Ikti, Karim, or Hamid).",
+      });
+    }
   }),
 });
 

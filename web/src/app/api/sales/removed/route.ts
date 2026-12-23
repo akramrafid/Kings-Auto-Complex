@@ -2,7 +2,7 @@ import { revalidatePath } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
-import { DUE_REFERENCES } from "@/lib/constants";
+import { ACCOUNT_PAY_HOLDERS, DUE_REFERENCES } from "@/lib/constants";
 import { isValidIsoDate } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { userMessage } from "@/lib/errors";
@@ -26,8 +26,9 @@ const removeCounterSchema = z.object({
   grossTotal: z.coerce.number().min(0).default(0),
   discountPercent: z.coerce.number().min(0).max(100).default(0),
   amountPaid: z.coerce.number().min(0).default(0),
-  paymentStatus: z.enum(["unpaid", "due", "cash", "bkash", "nagad", "card"]).default("unpaid"),
+  paymentStatus: z.enum(["unpaid", "due", "cash", "bkash", "nagad", "card", "account"]).default("unpaid"),
   dueReference: z.enum(DUE_REFERENCES).nullable().optional(),
+  accountHolder: z.enum(ACCOUNT_PAY_HOLDERS).nullable().optional(),
 });
 
 const NO_STORE = { headers: { "Cache-Control": "private, no-store" } } as const;

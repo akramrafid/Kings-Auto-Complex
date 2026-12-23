@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Save } from "@/components/ui/icons";
+import { DatePickerField } from "@/components/ui/calendar-range-select";
 import { createStaffAction, updateStaffAction } from "@/app/actions/catalog";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
@@ -86,12 +87,11 @@ export function StaffFormClient({
           <label htmlFor="st-join" className="block text-xs font-semibold uppercase tracking-wider mb-1" style={{ color: "var(--fg-secondary)" }}>
             Join Date
           </label>
-          <input
+          <DatePickerField
             id="st-join"
-            type="date"
             value={joinDate}
-            onChange={(e) => setJoinDate(e.target.value)}
-            className="kac-input num"
+            onChange={setJoinDate}
+            clearable
           />
         </div>
         <div>

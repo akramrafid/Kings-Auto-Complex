@@ -138,7 +138,14 @@ export function SalesLedgerTable({
                       {formatTaka(sale.amountPaid)}
                     </td>
                     <td>
-                      <StatusBadge status={sale.paymentStatus} />
+                      <StatusBadge
+                        status={sale.paymentStatus}
+                        label={
+                          sale.paymentStatus === "account" && sale.accountHolder
+                            ? `Accounts · ${sale.accountHolder}`
+                            : undefined
+                        }
+                      />
                     </td>
                     {!readOnly ? (
                       <td className="no-print text-right">

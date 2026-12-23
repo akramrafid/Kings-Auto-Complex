@@ -1,5 +1,12 @@
 import Decimal from "decimal.js";
-import { isDueReference, PAGE_SIZE, type DueReference, type PaymentStatus } from "@/lib/constants";
+import {
+  isAccountPayHolder,
+  isDueReference,
+  PAGE_SIZE,
+  type AccountPayHolder,
+  type DueReference,
+  type PaymentStatus,
+} from "@/lib/constants";
 import { nowTimeInDhaka, todayInDhaka } from "@/lib/dates";
 import { runTransaction, type Db, type DbExecutor } from "@/lib/db";
 import { addMoney, percentOf, toDecimal, toMoneyNumber, toMoneyString } from "@/lib/money";
@@ -21,6 +28,8 @@ export interface SaleRowInput {
   discountPercent: string | number;
   amountPaid: string | number;
   paymentStatus: PaymentStatus;
+  /** Authorized account holder (Rafsun, Ikti, Karim, Hamid) required when paymentStatus === "account". */
+  accountHolder?: AccountPayHolder | null;
   /** Authorized reference (Rafsun, Hamid, Ikti, Karim) required when paymentStatus === "due". */
   dueReference?: DueReference | null;
   /** Uploaded signed due bill photo data URL required when paymentStatus === "due". */
@@ -56,6 +65,7 @@ export interface SaleListItem {
   grossTotal: string | null;
   discountPercent: string | null;
   paymentStatus: PaymentStatus;
+  accountHolder: AccountPayHolder | null;
 }
 
 export interface PaginatedSalesResult {
@@ -103,6 +113,7 @@ interface RawSaleRow {
   gross_total: string | null;
   discount_percent: string | null;
   payment_status: string;
+  account_holder: string | null;
 }
 
 export async function getNextMemoId(db: DbExecutor): Promise<number> {
@@ -282,6 +293,14 @@ function resolveDueMeta(
   return { referenceName: row.dueReference, billImage: img };
 }
 
+function resolveAccountHolder(row: SaleRowInput): AccountPayHolder | null {
+  if (row.paymentStatus !== "account") return null;
+  if (!isAccountPayHolder(row.accountHolder)) {
+    throw new Error("Select whose account received payment (Rafsun, Ikti, Karim, or Hamid).");
+  }
+  return row.accountHolder;
+}
+
 /**
  * Live-saves or updates a single PAID counter row in real time so Dashboard,
  * Sales Ledger, By Service, and Reports reflect paid sales immediately while
@@ -297,8 +316,9 @@ export async function upsertLiveSaleRow(
   }
 ): Promise<{ memoId: number; saleId: number; amountPaid: string; dueAmount: string }> {
   if (input.row.paymentStatus === "unpaid" || input.row.paymentStatus === "due") {
-    throw new Error("Only paid rows (Cash, bKash, Nagad, or Card) can be counted live.");
+    throw new Error("Only paid rows (Cash, bKash, Nagad, Card, or Accounts Pay) can be counted live.");
   }
+  const accountHolder = resolveAccountHolder(input.row);
 
   return runTransaction(db, async (tx) => {
     const amounts = computeSaleRowAmounts(input.row);
@@ -353,17 +373,19 @@ export async function upsertLiveSaleRow(
           ],
         },
         {
-          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount)
-                VALUES (?, ?, ?, ?)
+          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount, account_holder)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(sale_id) DO UPDATE SET
                   gross_total = excluded.gross_total,
                   discount_percent = excluded.discount_percent,
-                  discount_amount = excluded.discount_amount`,
+                  discount_amount = excluded.discount_amount,
+                  account_holder = excluded.account_holder`,
           args: [
             saleId,
             toMoneyString(amounts.grossTotal),
             toMoneyString(amounts.discountPercent),
             toMoneyString(amounts.discountAmount),
+            accountHolder,
           ],
         },
         { sql: "DELETE FROM app_sale_staff WHERE sale_id = ?", args: [saleId] },
@@ -400,13 +422,14 @@ export async function upsertLiveSaleRow(
       saleId = inserted.lastInsertRowid;
       await tx.batch([
         {
-          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount)
-                VALUES (?, ?, ?, ?)`,
+          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount, account_holder)
+                VALUES (?, ?, ?, ?, ?)`,
           args: [
             saleId,
             toMoneyString(amounts.grossTotal),
             toMoneyString(amounts.discountPercent),
             toMoneyString(amounts.discountAmount),
+            accountHolder,
           ],
         },
         ...(staffIds.length > 1
@@ -466,6 +489,7 @@ export async function createSaleMemo(
   return runTransaction(db, async (tx) => {
     const amounts = input.rows.map(computeSaleRowAmounts);
     const dueMetaList = input.rows.map(resolveDueMeta);
+    const accountHolderList = input.rows.map(resolveAccountHolder);
     const resolvedStaffList = input.rows.map((row) =>
       normalizePositiveIds(row.staffId, row.staffIds, "Select at least one staff member for each row.")
     );
@@ -529,14 +553,21 @@ export async function createSaleMemo(
         staffIds: resolvedStaffList[i]!,
         serviceIds: resolvedServiceList[i]!,
         dueMeta: dueMetaList[i]!,
+        accountHolder: accountHolderList[i]!,
         ...amounts[i]!,
       }));
 
       await tx.batch(
         lines.map((line) => ({
-          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount)
-                VALUES (?, ?, ?, ?)`,
-          args: [line.saleId, toMoneyString(line.grossTotal), toMoneyString(line.discountPercent), toMoneyString(line.discountAmount)],
+          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount, account_holder)
+                VALUES (?, ?, ?, ?, ?)`,
+          args: [
+            line.saleId,
+            toMoneyString(line.grossTotal),
+            toMoneyString(line.discountPercent),
+            toMoneyString(line.discountAmount),
+            line.accountHolder,
+          ],
         }))
       );
 
@@ -651,17 +682,19 @@ export async function createSaleMemo(
             ],
           },
           {
-            sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount)
-                  VALUES (?, ?, ?, ?)
+            sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount, account_holder)
+                  VALUES (?, ?, ?, ?, ?)
                   ON CONFLICT(sale_id) DO UPDATE SET
                     gross_total = excluded.gross_total,
                     discount_percent = excluded.discount_percent,
-                    discount_amount = excluded.discount_amount`,
+                    discount_amount = excluded.discount_amount,
+                    account_holder = excluded.account_holder`,
             args: [
               saleId,
               toMoneyString(amt.grossTotal),
               toMoneyString(amt.discountPercent),
               toMoneyString(amt.discountAmount),
+              accountHolderList[i]!,
             ],
           },
           { sql: "DELETE FROM app_sale_staff WHERE sale_id = ?", args: [saleId] },
@@ -698,13 +731,14 @@ export async function createSaleMemo(
         saleId = inserted.lastInsertRowid;
         await tx.batch([
           {
-            sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount)
-                  VALUES (?, ?, ?, ?)`,
+            sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount, account_holder)
+                  VALUES (?, ?, ?, ?, ?)`,
             args: [
               saleId,
               toMoneyString(amt.grossTotal),
               toMoneyString(amt.discountPercent),
               toMoneyString(amt.discountAmount),
+              accountHolderList[i]!,
             ],
           },
           ...(staffIds.length > 1
@@ -832,6 +866,7 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
       grossTotal: r.gross_total ? toMoneyString(r.gross_total) : null,
       discountPercent: r.discount_percent ? toMoneyString(r.discount_percent) : null,
       paymentStatus: (r.payment_status || "unpaid") as PaymentStatus,
+      accountHolder: isAccountPayHolder(r.account_holder) ? r.account_holder : null,
     };
   });
 }
@@ -846,7 +881,7 @@ export async function listSalesToday(
        s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
        s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
        CAST(s.sale_total AS TEXT) AS sale_total,
-       m.gross_total, m.discount_percent, s.payment_status
+       m.gross_total, m.discount_percent, s.payment_status, m.account_holder
      FROM main_sale s
      LEFT JOIN main_service sv ON sv.service_id = s.service_id
      LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
@@ -921,7 +956,7 @@ export async function listSalesRange(
        s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
        s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
        CAST(s.sale_total AS TEXT) AS sale_total,
-       m.gross_total, m.discount_percent, s.payment_status
+       m.gross_total, m.discount_percent, s.payment_status, m.account_holder
      FROM main_sale s
      LEFT JOIN main_service sv ON sv.service_id = s.service_id
      LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
@@ -968,7 +1003,7 @@ export async function listSalesAll(
        s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
        s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
        CAST(s.sale_total AS TEXT) AS sale_total,
-       m.gross_total, m.discount_percent, s.payment_status
+       m.gross_total, m.discount_percent, s.payment_status, m.account_holder
      FROM main_sale s
      LEFT JOIN main_service sv ON sv.service_id = s.service_id
      LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
@@ -1153,6 +1188,7 @@ export interface RemovedSaleRecord {
   amountPaid: string;
   paymentStatus: string;
   dueReference: string | null;
+  accountHolder: AccountPayHolder | null;
 }
 
 export interface LogRemovedSaleInput {
@@ -1173,6 +1209,7 @@ export interface LogRemovedSaleInput {
   amountPaid?: string | number;
   paymentStatus?: string;
   dueReference?: string | null;
+  accountHolder?: string | null;
   now?: Date;
 }
 
@@ -1200,9 +1237,9 @@ async function insertRemovedSaleTx(tx: DbExecutor, input: LogRemovedSaleInput): 
        source, memo_id, sale_id, sale_date, removed_date, removed_time, removed_at,
        removed_by, reason, customer_mobile, car_name, color, car_reg,
        service_names, staff_names, gross_total, discount_percent, amount_paid,
-       payment_status, due_reference
+       payment_status, due_reference, account_holder
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     input.source,
     input.memoId && input.memoId > 0 ? input.memoId : null,
     input.saleId && input.saleId > 0 ? input.saleId : null,
@@ -1222,7 +1259,8 @@ async function insertRemovedSaleTx(tx: DbExecutor, input: LogRemovedSaleInput): 
     toMoneyString(toDecimal(input.discountPercent ?? 0)),
     toMoneyString(toDecimal(input.amountPaid ?? 0)),
     (input.paymentStatus ?? "unpaid").trim().toLowerCase() || "unpaid",
-    input.dueReference && isDueReference(input.dueReference) ? input.dueReference : null
+    input.dueReference && isDueReference(input.dueReference) ? input.dueReference : null,
+    input.accountHolder && isAccountPayHolder(input.accountHolder) ? input.accountHolder : null
   );
   return res.lastInsertRowid;
 }
@@ -1331,12 +1369,13 @@ export async function listRemovedSales(
     amount_paid: string;
     payment_status: string;
     due_reference: string | null;
+    account_holder: string | null;
   }>(
     `SELECT
        id, source, memo_id, sale_id, sale_date, removed_date, removed_time, removed_at,
        removed_by, reason, customer_mobile, car_name, color, car_reg,
        service_names, staff_names, gross_total, discount_percent, amount_paid,
-       payment_status, due_reference
+       payment_status, due_reference, account_holder
      FROM app_removed_sale
      ${whereClause}
      ORDER BY removed_date DESC, id DESC
@@ -1377,6 +1416,7 @@ export async function listRemovedSales(
       amountPaid: toMoneyString(toDecimal(r.amount_paid)),
       paymentStatus: r.payment_status,
       dueReference: r.due_reference,
+      accountHolder: isAccountPayHolder(r.account_holder) ? r.account_holder : null,
     };
   });
 
@@ -1411,6 +1451,7 @@ export async function deleteSale(
         payment_status: string;
         gross_total: string | null;
         discount_percent: string | null;
+        account_holder: string | null;
         reference_name: string | null;
       }>(
         `SELECT
@@ -1427,6 +1468,7 @@ export async function deleteSale(
            s.payment_status,
            m.gross_total,
            m.discount_percent,
+           m.account_holder,
            dm.reference_name
          FROM main_sale s
          LEFT JOIN main_service svc ON svc.service_id = s.service_id
@@ -1486,6 +1528,7 @@ export async function deleteSale(
           amountPaid: sale.sale_total,
           paymentStatus: sale.payment_status,
           dueReference: sale.reference_name,
+          accountHolder: sale.account_holder,
         });
       }
     }

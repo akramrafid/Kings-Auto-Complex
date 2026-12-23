@@ -8,6 +8,7 @@ import { formatTaka, toDecimal } from "@/lib/money";
 import { createSalaryAction, updateSalaryAction } from "@/app/actions/salary";
 import type { SalaryPeriodSummary } from "@/server/salary";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { DatePickerField, DateRangePicker } from "@/components/ui/calendar-range-select";
 import { useToast } from "@/components/ui/toast";
 
 interface StaffOption {
@@ -145,13 +146,11 @@ export function SalaryPayFormClient({
           >
             Payment Date *
           </label>
-          <input
+          <DatePickerField
             id="sal-date"
-            type="date"
             value={salaryDate}
-            onChange={(e) => setSalaryDate(e.target.value)}
+            onChange={setSalaryDate}
             required
-            className="kac-input num"
           />
         </div>
 
@@ -176,39 +175,23 @@ export function SalaryPayFormClient({
           />
         </div>
 
-        <div className="sm:col-span-2">
-          <label
-            htmlFor="sal-start"
-            className="block text-xs font-semibold uppercase tracking-wider mb-1"
-            style={{ color: "var(--fg-secondary)" }}
-          >
-            Payroll Period Start (Default 15th) *
-          </label>
-          <input
-            id="sal-start"
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
+        <div className="sm:col-span-4">
+          <DateRangePicker
+            layout="grid"
+            startId="sal-start"
+            endId="sal-end"
+            startLabel="Payroll Period Start (Default 15th) *"
+            endLabel="Payroll Period End (Default 14th) *"
+            startValue={startDate}
+            endValue={endDate}
+            onStartChange={setStartDate}
+            onEndChange={setEndDate}
+            onRangeChange={(nextStart, nextEnd) => {
+              setStartDate(nextStart);
+              setEndDate(nextEnd);
+            }}
+            labelClassName="text-xs font-semibold uppercase tracking-wider"
             required
-            className="kac-input num"
-          />
-        </div>
-
-        <div className="sm:col-span-2">
-          <label
-            htmlFor="sal-end"
-            className="block text-xs font-semibold uppercase tracking-wider mb-1"
-            style={{ color: "var(--fg-secondary)" }}
-          >
-            Payroll Period End (Default 14th) *
-          </label>
-          <input
-            id="sal-end"
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            required
-            className="kac-input num"
           />
         </div>
       </div>

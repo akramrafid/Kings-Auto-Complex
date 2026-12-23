@@ -7,6 +7,7 @@ import { Plus, Trash2, Check } from "@/components/ui/icons";
 import { formatTaka, toDecimal } from "@/lib/money";
 import { createExpensesAction } from "@/app/actions/expenses";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DatePickerField } from "@/components/ui/calendar-range-select";
 import { useToast } from "@/components/ui/toast";
 
 interface ExpenseRow {
@@ -83,16 +84,16 @@ export function NewExpenseClient({ today }: { today: string }) {
           >
             Expense Date *
           </label>
-          <input
+          <DatePickerField
             id="exp-date"
-            type="date"
             value={costDate}
-            onChange={(e) => {
-              setCostDate(e.target.value);
+            onChange={(nextDate) => {
+              setCostDate(nextDate);
               setDirty(true);
             }}
             required
-            className="kac-input kac-input-compact num w-44"
+            compact
+            className="w-44"
           />
         </div>
       </div>

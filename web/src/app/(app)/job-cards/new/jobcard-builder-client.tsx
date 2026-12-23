@@ -7,6 +7,7 @@ import { Plus, Trash2, Save, Printer } from "@/components/ui/icons";
 import { formatTaka, toDecimal } from "@/lib/money";
 import { createJobcardAction } from "@/app/actions/jobcards";
 import { PrintLetterhead } from "@/components/ui/print-letterhead";
+import { DatePickerField } from "@/components/ui/calendar-range-select";
 import { useToast } from "@/components/ui/toast";
 
 interface ReqRow {
@@ -213,13 +214,13 @@ export function JobcardBuilderClient({
               <label htmlFor="jc-date" className="text-xs font-semibold" style={{ color: "var(--fg-secondary)" }}>
                 Date
               </label>
-              <input
+              <DatePickerField
                 id="jc-date"
-                type="date"
                 value={orderDate}
-                onChange={(e) => setOrderDate(e.target.value)}
+                onChange={setOrderDate}
                 required
-                className="col-span-2 kac-input kac-input-compact num"
+                compact
+                className="col-span-2"
               />
             </div>
             <div className="grid grid-cols-3 items-center gap-2">

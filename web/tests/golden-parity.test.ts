@@ -186,8 +186,14 @@ describe("reports show the old app's numbers", () => {
     // The old page showed "Today Profit 0.00" unless the range included today; this app always shows today's.
     expect(money(now.todayProfit)).toBe(money(ctx("monthly_statement_2026_12").today_profit));
     expect(now.todayByStatus).toEqual({
-      unpaid: money(old.upd_total_today), cash: money(old.cash_total_today), bkash: money(old.bkash_total_today),
-      card: money(old.card_total_today), nagad: money(old.nagad_total_today) });
+      unpaid: money(old.upd_total_today),
+      cash: money(old.cash_total_today),
+      bkash: money(old.bkash_total_today),
+      card: money(old.card_total_today),
+      nagad: money(old.nagad_total_today),
+      account: "0.00",
+      accountByHolder: { Rafsun: "0.00", Ikti: "0.00", Karim: "0.00", Hamid: "0.00" },
+    });
   });
 
   it("month-to-month rows are calendar months (decision 8), so the grand total counts each day once", async () => {

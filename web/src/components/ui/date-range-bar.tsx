@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { Calendar, Printer } from "@/components/ui/icons";
+import { DateRangePicker } from "@/components/ui/calendar-range-select";
 import { resolveDatePreset, type DatePreset } from "@/lib/dates";
 import { saveReportRangeAction } from "@/app/actions/reports";
 
@@ -107,41 +108,23 @@ export function DateRangeBar({
           applyRange(start, end);
         }}
       >
-        <div>
-          <label
-            htmlFor="range-start"
-            className="block text-xs font-semibold mb-1"
-            style={{ color: "var(--fg-secondary)" }}
-          >
-            Start Date
-          </label>
-          <input
-            id="range-start"
-            type="date"
-            value={start}
-            onChange={(e) => setStart(e.target.value)}
-            required
-            className="kac-input kac-input-compact num"
-          />
-        </div>
-
-        <div>
-          <label
-            htmlFor="range-end"
-            className="block text-xs font-semibold mb-1"
-            style={{ color: "var(--fg-secondary)" }}
-          >
-            End Date
-          </label>
-          <input
-            id="range-end"
-            type="date"
-            value={end}
-            onChange={(e) => setEnd(e.target.value)}
-            required
-            className="kac-input kac-input-compact num"
-          />
-        </div>
+        <DateRangePicker
+          startId="range-start"
+          endId="range-end"
+          startLabel="Start Date"
+          endLabel="End Date"
+          startValue={start}
+          endValue={end}
+          onStartChange={setStart}
+          onEndChange={setEnd}
+          onRangeChange={(nextStart, nextEnd) => {
+            setStart(nextStart);
+            setEnd(nextEnd);
+          }}
+          onApply={(nextStart, nextEnd) => applyRange(nextStart, nextEnd)}
+          required
+          compact
+        />
 
         <button
           type="submit"

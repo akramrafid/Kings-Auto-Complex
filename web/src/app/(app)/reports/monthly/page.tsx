@@ -1,4 +1,5 @@
 import React from "react";
+import { ACCOUNT_PAY_HOLDERS } from "@/lib/constants";
 import { requirePageSession } from "@/lib/auth";
 import {
   formatDateDisplay,
@@ -225,6 +226,33 @@ export default async function MonthlyStatementPage({
                   </td>
                   <td className="text-right num font-semibold">
                     {formatTaka(stmt.todayByStatus.nagad)}
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <StatusBadge status="account" label="Accounts Pay" />
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {ACCOUNT_PAY_HOLDERS.map((holder) => {
+                        const holderAmt = toDecimal(stmt.todayByStatus.accountByHolder[holder]);
+                        if (holderAmt.isZero()) return null;
+                        return (
+                          <span
+                            key={holder}
+                            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold num"
+                            style={{
+                              backgroundColor: "var(--bg-subtle)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--fg-secondary)",
+                            }}
+                          >
+                            {holder}: <strong style={{ color: "var(--fg-primary)" }}>{formatTaka(holderAmt)}</strong>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </td>
+                  <td className="text-right num font-semibold align-top">
+                    {formatTaka(stmt.todayByStatus.account)}
                   </td>
                 </tr>
               </tbody>

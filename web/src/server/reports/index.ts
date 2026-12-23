@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import { ACCOUNT_PAY_HOLDERS, isAccountPayHolder, type AccountPayHolder } from "@/lib/constants";
 import type { Db } from "@/lib/db";
 import {
   currentMonthToDateRange,
@@ -26,6 +27,8 @@ export interface PaymentStatusTotals {
   bkash: string;
   card: string;
   nagad: string;
+  account: string;
+  accountByHolder: Record<AccountPayHolder, string>;
 }
 
 export interface MonthlyStatementResult {
@@ -117,32 +120,58 @@ export interface GlobalSearchResult {
   items: Array<{ itemId: number; itemName: string; stockQty: number }>;
 }
 
+function buildPaymentStatusTotals(
+  rows: Array<{ payment_status: string; account_holder?: string | null; total: number | string }>
+): PaymentStatusTotals {
+  const statusMap = new Map<string, Decimal>();
+  const holderMap = new Map<AccountPayHolder, Decimal>();
+  for (const h of ACCOUNT_PAY_HOLDERS) holderMap.set(h, new Decimal(0));
+
+  for (const r of rows) {
+    const key = (r.payment_status || "unpaid").toLowerCase();
+    const amt = toDecimal(r.total);
+    statusMap.set(key, (statusMap.get(key) ?? new Decimal(0)).plus(amt));
+    if (key === "account" && isAccountPayHolder(r.account_holder)) {
+      holderMap.set(r.account_holder, (holderMap.get(r.account_holder) ?? new Decimal(0)).plus(amt));
+    }
+  }
+
+  return {
+    unpaid: toMoneyString(statusMap.get("unpaid") ?? 0),
+    cash: toMoneyString(statusMap.get("cash") ?? 0),
+    bkash: toMoneyString(statusMap.get("bkash") ?? 0),
+    card: toMoneyString(statusMap.get("card") ?? 0),
+    nagad: toMoneyString(statusMap.get("nagad") ?? 0),
+    account: toMoneyString(statusMap.get("account") ?? 0),
+    accountByHolder: {
+      Rafsun: toMoneyString(holderMap.get("Rafsun") ?? 0),
+      Ikti: toMoneyString(holderMap.get("Ikti") ?? 0),
+      Karim: toMoneyString(holderMap.get("Karim") ?? 0),
+      Hamid: toMoneyString(holderMap.get("Hamid") ?? 0),
+    },
+  };
+}
+
 export async function getPaymentBreakdownInRange(
   db: Db,
   startDate: string,
   endDate: string
 ): Promise<PaymentStatusTotals> {
-  const rows = await db.all<{ payment_status: string; total: number | string }>(
-    `SELECT payment_status, COALESCE(SUM(sale_total), 0) AS total
-     FROM main_sale
-     WHERE sale_date BETWEEN ? AND ?
-     GROUP BY payment_status`,
+  const rows = await db.all<{
+    payment_status: string;
+    account_holder: string | null;
+    total: number | string;
+  }>(
+    `SELECT s.payment_status, m.account_holder, COALESCE(SUM(s.sale_total), 0) AS total
+     FROM main_sale s
+     LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
+     WHERE s.sale_date BETWEEN ? AND ?
+     GROUP BY s.payment_status, m.account_holder`,
     startDate,
     endDate
   );
 
-  const map = new Map<string, Decimal>();
-  for (const r of rows) {
-    map.set((r.payment_status || "unpaid").toLowerCase(), toDecimal(r.total));
-  }
-
-  return {
-    unpaid: toMoneyString(map.get("unpaid") ?? 0),
-    cash: toMoneyString(map.get("cash") ?? 0),
-    bkash: toMoneyString(map.get("bkash") ?? 0),
-    card: toMoneyString(map.get("card") ?? 0),
-    nagad: toMoneyString(map.get("nagad") ?? 0),
-  };
+  return buildPaymentStatusTotals(rows);
 }
 
 export async function getTodayPaymentBreakdown(db: Db, today: string): Promise<PaymentStatusTotals> {
@@ -243,10 +272,11 @@ export async function getMonthlyStatement(
       args: [startDate, endDate],
     },
     {
-      sql: `SELECT payment_status, COALESCE(SUM(sale_total), 0) AS total
-            FROM main_sale
-            WHERE sale_date = ?
-            GROUP BY payment_status`,
+      sql: `SELECT s.payment_status, m.account_holder, COALESCE(SUM(s.sale_total), 0) AS total
+            FROM main_sale s
+            LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
+            WHERE s.sale_date = ?
+            GROUP BY s.payment_status, m.account_holder`,
       args: [today],
     },
   ]);
@@ -258,17 +288,13 @@ export async function getMonthlyStatement(
     ...((newDueRaw ?? []) as Array<{ d: string; total: number | string }>),
     ...((legacyDueRaw ?? []) as Array<{ d: string; total: number | string }>),
   ];
-  const statusMap = new Map<string, Decimal>();
-  for (const r of (todayStatusRaw ?? []) as Array<{ payment_status: string; total: number | string }>) {
-    statusMap.set((r.payment_status || "unpaid").toLowerCase(), toDecimal(r.total));
-  }
-  const todayByStatus: PaymentStatusTotals = {
-    unpaid: toMoneyString(statusMap.get("unpaid") ?? 0),
-    cash: toMoneyString(statusMap.get("cash") ?? 0),
-    bkash: toMoneyString(statusMap.get("bkash") ?? 0),
-    card: toMoneyString(statusMap.get("card") ?? 0),
-    nagad: toMoneyString(statusMap.get("nagad") ?? 0),
-  };
+  const todayByStatus = buildPaymentStatusTotals(
+    (todayStatusRaw ?? []) as Array<{
+      payment_status: string;
+      account_holder: string | null;
+      total: number | string;
+    }>
+  );
 
   const byDate = new Map<
     string,
@@ -519,10 +545,11 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
       ],
     },
     {
-      sql: `SELECT payment_status, COALESCE(SUM(sale_total), 0) AS total
-            FROM main_sale
-            WHERE sale_date = ?
-            GROUP BY payment_status`,
+      sql: `SELECT s.payment_status, m.account_holder, COALESCE(SUM(s.sale_total), 0) AS total
+            FROM main_sale s
+            LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
+            WHERE s.sale_date = ?
+            GROUP BY s.payment_status, m.account_holder`,
       args: [today],
     },
     {
@@ -638,17 +665,13 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
     };
   });
 
-  const statusMap = new Map<string, Decimal>();
-  for (const r of (todayStatusRaw ?? []) as Array<{ payment_status: string; total: number | string }>) {
-    statusMap.set((r.payment_status || "unpaid").toLowerCase(), toDecimal(r.total));
-  }
-  const todayByStatus: PaymentStatusTotals = {
-    unpaid: toMoneyString(statusMap.get("unpaid") ?? 0),
-    cash: toMoneyString(statusMap.get("cash") ?? 0),
-    bkash: toMoneyString(statusMap.get("bkash") ?? 0),
-    card: toMoneyString(statusMap.get("card") ?? 0),
-    nagad: toMoneyString(statusMap.get("nagad") ?? 0),
-  };
+  const todayByStatus = buildPaymentStatusTotals(
+    (todayStatusRaw ?? []) as Array<{
+      payment_status: string;
+      account_holder: string | null;
+      total: number | string;
+    }>
+  );
 
   const memoCountRow = memoCountRaw?.[0] as { c?: number } | undefined;
   const dueAgg = dueAggRaw?.[0] as { c?: number; remaining?: number | string } | undefined;

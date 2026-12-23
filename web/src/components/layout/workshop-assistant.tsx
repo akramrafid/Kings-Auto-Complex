@@ -388,6 +388,9 @@ export function WorkshopAssistant() {
                                 ["bkash", "bKash", r.paymentMix.bkash],
                                 ["nagad", "Nagad", r.paymentMix.nagad],
                                 ["card", "Card", r.paymentMix.card],
+                                ...(r.paymentMix.account && Number(r.paymentMix.account) > 0
+                                  ? ([["account", "Accounts Pay", r.paymentMix.account]] as const)
+                                  : []),
                                 ["unpaid", "Unpaid", r.paymentMix.unpaid],
                               ] as const
                             ).map(([key, label, amount]) => (

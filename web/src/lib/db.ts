@@ -38,7 +38,7 @@ const globalForDb = globalThis as unknown as {
   __kacInitPromise?: Promise<Db>;
 };
 
-const APP_SCHEMA_VERSION = "v9-user-mobile-write";
+const APP_SCHEMA_VERSION = "v10-account-pay";
 
 const PERF_INDEXES_SQL = `
   CREATE INDEX IF NOT EXISTS idx_kac_sale_date ON main_sale(sale_date, payment_status, sale_total);
@@ -112,7 +112,8 @@ const APP_SCHEMA_SQL = `
     sale_id INTEGER PRIMARY KEY REFERENCES main_sale(sale_id) ON DELETE CASCADE,
     gross_total TEXT NOT NULL,
     discount_percent TEXT NOT NULL DEFAULT '0',
-    discount_amount TEXT NOT NULL DEFAULT '0'
+    discount_amount TEXT NOT NULL DEFAULT '0',
+    account_holder TEXT
   );
 
   CREATE TABLE IF NOT EXISTS app_sale_staff (
@@ -168,7 +169,8 @@ const APP_SCHEMA_SQL = `
     discount_percent TEXT NOT NULL DEFAULT '0.00',
     amount_paid TEXT NOT NULL DEFAULT '0.00',
     payment_status TEXT NOT NULL DEFAULT 'unpaid',
-    due_reference TEXT
+    due_reference TEXT,
+    account_holder TEXT
   );
 
   CREATE INDEX IF NOT EXISTS idx_app_removed_sale_date ON app_removed_sale(removed_date DESC, id DESC);
@@ -452,6 +454,16 @@ export async function ensureAppSchema(db: Db): Promise<void> {
     await db.exec(
       "ALTER TABLE app_user ADD COLUMN allow_mobile_write INTEGER NOT NULL DEFAULT 0;"
     );
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db.exec("ALTER TABLE app_sale_meta ADD COLUMN account_holder TEXT;");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db.exec("ALTER TABLE app_removed_sale ADD COLUMN account_holder TEXT;");
   } catch {
     // Column already exists
   }

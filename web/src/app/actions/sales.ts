@@ -6,7 +6,7 @@ import { requireActionSession } from "@/lib/auth";
 import { userMessage } from "@/lib/errors";
 import { getDb } from "@/lib/db";
 import { isValidIsoDate } from "@/lib/dates";
-import { DUE_REFERENCES } from "@/lib/constants";
+import { ACCOUNT_PAY_HOLDERS, DUE_REFERENCES } from "@/lib/constants";
 import { createSaleMemo, deleteSale } from "@/server/sales";
 
 const BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -27,12 +27,20 @@ const saleRowSchema = z
     grossTotal: z.coerce.number().min(0, "Total cannot be negative."),
     discountPercent: z.coerce.number().min(0, "Min 0%").max(100, "Max 100%").default(0),
     amountPaid: z.coerce.number().min(0, "Paid amount cannot be negative."),
-    paymentStatus: z.enum(["unpaid", "due", "cash", "bkash", "nagad", "card"]),
+    paymentStatus: z.enum(["unpaid", "due", "cash", "bkash", "nagad", "card", "account"]),
+    accountHolder: z.enum(ACCOUNT_PAY_HOLDERS).nullable().optional(),
     dueReference: z.enum(DUE_REFERENCES).nullable().optional(),
     dueBillImage: z.string().max(1_600_000).nullable().optional(),
     existingSaleId: z.coerce.number().int().positive().nullable().optional(),
   })
   .superRefine((row, ctx) => {
+    if (row.paymentStatus === "account" && !row.accountHolder) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["accountHolder"],
+        message: "Select whose account received payment (Rafsun, Ikti, Karim, or Hamid).",
+      });
+    }
     if (row.paymentStatus === "due") {
       if (!row.dueReference) {
         ctx.addIssue({

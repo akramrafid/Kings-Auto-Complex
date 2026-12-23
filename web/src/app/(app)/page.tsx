@@ -12,6 +12,7 @@ import {
   BarChart3,
   CreditCard,
 } from "@/components/ui/icons";
+import { ACCOUNT_PAY_HOLDERS } from "@/lib/constants";
 import { requirePageSession } from "@/lib/auth";
 import { formatDateDisplay, todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
@@ -44,11 +45,17 @@ export default async function DashboardPage() {
     ? monthInflow.dividedBy(monthFlowSum).times(100).toNumber()
     : 50;
 
+  const activeAccountHolders = ACCOUNT_PAY_HOLDERS.map((h) => ({
+    name: h,
+    amount: toDecimal(data.todayByStatus.accountByHolder[h]),
+  })).filter((h) => h.amount.gt(0));
+
   const channelEntries = [
     { key: "cash", label: "Cash", amount: toDecimal(data.todayByStatus.cash), color: "#22c55e" },
     { key: "bkash", label: "bKash", amount: toDecimal(data.todayByStatus.bkash), color: "#e2136e" },
     { key: "nagad", label: "Nagad", amount: toDecimal(data.todayByStatus.nagad), color: "#f26522" },
     { key: "card", label: "Card", amount: toDecimal(data.todayByStatus.card), color: "#3b82f6" },
+    { key: "account", label: "Accounts", amount: toDecimal(data.todayByStatus.account), color: "#2185d5" },
     { key: "unpaid", label: "Unpaid", amount: toDecimal(data.todayByStatus.unpaid), color: "#ef4444" },
   ];
   const channelSum = channelEntries.reduce((acc, c) => acc.plus(c.amount), toDecimal(0));
@@ -142,6 +149,16 @@ export default async function DashboardPage() {
                   />
                 ) : c.key === "card" ? (
                   <CreditCard className="h-3.5 w-3.5 shrink-0 text-[#60a5fa]" aria-hidden="true" />
+                ) : c.key === "account" ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src="/images/account-pay-icon.png"
+                    alt=""
+                    width={14}
+                    height={14}
+                    className="h-3.5 w-3.5 object-contain rounded-full shrink-0"
+                    aria-hidden="true"
+                  />
                 ) : c.key === "cash" ? (
                   <Banknote className="h-3.5 w-3.5 shrink-0 text-[#34d399]" aria-hidden="true" />
                 ) : (
@@ -149,6 +166,11 @@ export default async function DashboardPage() {
                 )}
                 <span className="text-[#C9C7C0]">{c.label}:</span>
                 <strong className="text-white">{formatTaka(c.amount)}</strong>
+                {c.key === "account" && activeAccountHolders.length > 0 ? (
+                  <span className="text-[11px] text-[#93c5fd]">
+                    ({activeAccountHolders.map((h) => `${h.name}: ${formatTaka(h.amount)}`).join(", ")})
+                  </span>
+                ) : null}
               </span>
             ))}
           </div>

@@ -1766,6 +1766,515 @@ a {
   }
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   Range Select Calendar & Date Inputs (@shadcnspace architecture, KAC brass)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --cal-range-strip: rgba(240, 190, 40, 0.22);
+  --cal-range-strip-hover: rgba(240, 190, 40, 0.34);
+}
+
+[data-theme="dark"] {
+  --cal-range-strip: rgba(240, 190, 40, 0.19);
+  --cal-range-strip-hover: rgba(240, 190, 40, 0.3);
+}
+
+.kac-date-shell {
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  min-width: 9.75rem;
+  height: 2.375rem;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  box-shadow: 0 1px 2px rgba(23, 21, 18, 0.04);
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.kac-date-shell-compact {
+  height: 2.25rem;
+  min-width: 8.4rem;
+}
+
+.kac-date-shell:hover {
+  border-color: var(--fg-muted);
+}
+
+.kac-date-shell:focus-within,
+.kac-date-shell[data-open="true"] {
+  border-color: var(--gold-text);
+  box-shadow: 0 0 0 3px var(--gold-soft);
+}
+
+.kac-date-shell[data-invalid="true"] {
+  border-color: var(--danger-fg);
+  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.14);
+}
+
+.kac-date-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0 0.25rem 0 0.65rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--fg-primary);
+  outline: none;
+}
+
+.kac-date-input::placeholder {
+  color: var(--fg-muted);
+  font-weight: 500;
+}
+
+.kac-date-iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  margin-right: 0.15rem;
+  border-radius: 6px;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.kac-date-iconbtn:hover {
+  background: var(--bg-subtle);
+  color: var(--fg-primary);
+}
+
+.kac-date-calbtn:hover,
+.kac-date-shell[data-open="true"] .kac-date-calbtn {
+  background: var(--gold-soft);
+  color: var(--gold-text);
+}
+
+@keyframes kac-cal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.kac-calendar-popover {
+  position: fixed;
+  z-index: 95;
+  width: min(19.75rem, calc(100vw - 16px));
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  box-shadow:
+    0 20px 44px -12px rgba(23, 21, 18, 0.28),
+    0 6px 16px -6px rgba(23, 21, 18, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  overflow: hidden;
+  animation: kac-cal-enter 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] .kac-calendar-popover {
+  box-shadow:
+    0 24px 52px -12px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(240, 190, 40, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.kac-cal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.85rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+
+.kac-cal-pill {
+  flex-shrink: 0;
+  border-radius: 9999px;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  background: var(--gold-soft);
+  color: var(--gold-text);
+  border: 1px solid var(--border-subtle);
+}
+
+.kac-cal-root {
+  width: 100%;
+  user-select: none;
+}
+
+.kac-cal-months {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.kac-cal-month {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.kac-cal-caption {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  height: 2rem;
+  padding: 0 2.25rem;
+}
+
+.kac-cal-caption-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.kac-cal-dropdowns {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.kac-cal-dropdown-root {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  padding: 0.2rem 0.45rem;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.kac-cal-dropdown-root:hover,
+.kac-cal-dropdown-root:focus-within {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.kac-cal-dropdown {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.kac-cal-nav {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.kac-cal-navbtn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.kac-cal-navbtn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+  color: var(--fg-primary);
+}
+
+.kac-cal-navbtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.kac-cal-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.kac-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-bottom: 0.25rem;
+}
+
+.kac-cal-weekday {
+  text-align: center;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  padding: 0.2rem 0;
+}
+
+.kac-cal-weeks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.kac-cal-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.kac-cal-day {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  height: 2.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.kac-cal-range-start::before,
+.kac-cal-range-end::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--cal-range-strip);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.kac-cal-range-start::before {
+  left: 50%;
+  right: 0;
+}
+
+.kac-cal-range-end::before {
+  left: 0;
+  right: 50%;
+}
+
+.kac-cal-range-start.kac-cal-range-end::before {
+  display: none;
+}
+
+.kac-cal-range-middle {
+  background: var(--cal-range-strip);
+  border-radius: 0;
+}
+
+.kac-cal-week > .kac-cal-range-middle:first-child {
+  border-top-left-radius: 8px;
+  border-bottom-left-radius: 8px;
+}
+
+.kac-cal-week > .kac-cal-range-middle:last-child {
+  border-top-right-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
+
+.kac-cal-daybtn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, transform 100ms ease;
+}
+
+.kac-cal-daybtn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  border-radius: 9999px;
+}
+
+.kac-cal-daybtn:focus-visible {
+  outline: 2px solid var(--gold-text);
+  outline-offset: 1px;
+  z-index: 2;
+}
+
+.kac-cal-daybtn[data-outside="true"] {
+  color: var(--fg-muted);
+  opacity: 0.48;
+}
+
+.kac-cal-daybtn[data-today="true"]:not([data-range-start="true"]):not([data-range-end="true"]):not([data-selected-single="true"]):not([data-range-middle="true"]) {
+  background: var(--bg-subtle);
+  color: var(--fg-primary);
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1.5px var(--gold-text);
+}
+
+.kac-cal-daybtn[data-range-middle="true"] {
+  width: 100%;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg-primary);
+  font-weight: 600;
+}
+
+.kac-cal-daybtn[data-range-middle="true"]:hover:not(:disabled) {
+  background: var(--cal-range-strip-hover);
+  border-radius: 9999px;
+}
+
+.kac-cal-daybtn[data-range-start="true"],
+.kac-cal-daybtn[data-range-end="true"],
+.kac-cal-daybtn[data-selected-single="true"] {
+  background: linear-gradient(180deg, #f8cf4e 0%, #eab21e 100%);
+  color: #171512;
+  font-weight: 800;
+  border-radius: 9999px;
+  opacity: 1;
+  box-shadow:
+    0 2px 8px -2px rgba(240, 190, 40, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.kac-cal-daybtn[data-range-start="true"]:hover:not(:disabled),
+.kac-cal-daybtn[data-range-end="true"]:hover:not(:disabled),
+.kac-cal-daybtn[data-selected-single="true"]:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fad96a 0%, #f0be28 100%);
+  color: #171512;
+}
+
+.kac-cal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.6rem 0.85rem;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+
+.kac-cal-footbtn {
+  height: 1.85rem;
+  padding: 0 0.7rem;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.kac-cal-footbtn:hover {
+  background: var(--bg-subtle);
+}
+
+.kac-cal-footbtn-primary {
+  border-color: rgba(202, 138, 4, 0.55);
+  background: linear-gradient(180deg, #f8cf4e 0%, #eab21e 100%);
+  color: #171512;
+  font-weight: 700;
+}
+
+.kac-cal-footbtn-primary:hover {
+  background: linear-gradient(180deg, #fad96a 0%, #f0be28 100%);
+}
+
+/* Swiss Editorial Editable Invoice Studio */
+.kac-inv-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.kac-inv-headrow th {
+  background-color: #fbf6e8;
+}
+
+.kac-inv-headrow th:first-child {
+  border-top-left-radius: 10px;
+  border-bottom-left-radius: 10px;
+}
+
+.kac-inv-headrow th:last-child {
+  border-top-right-radius: 10px;
+  border-bottom-right-radius: 10px;
+}
+
+.kac-inv-table tbody td {
+  border-bottom: 1px solid #efede8;
+}
+
+.kac-inv-totalpill {
+  background: linear-gradient(135deg, #f6cc49 0%, #e9b21d 100%);
+  box-shadow:
+    0 10px 24px -10px rgba(233, 178, 29, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+/* Editable Customer Bill Print Studio */
+.kac-bill-edit {
+  border: 1px dashed transparent;
+  border-radius: 4px;
+  background: transparent;
+  padding: 1px 4px;
+  margin-left: -4px;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.kac-bill-edit.text-right,
+.kac-bill-edit.text-center {
+  margin-left: 0;
+}
+
+.kac-bill-edit:hover {
+  border-color: rgba(140, 98, 0, 0.35);
+  background: rgba(240, 190, 40, 0.08);
+}
+
+.kac-bill-edit:focus {
+  outline: none;
+  border-color: #8c6200;
+  border-style: solid;
+  background: rgba(240, 190, 40, 0.14);
+}
+
 /* A4 Portrait Dealership Print Rules */
 @page {
   size: A4 portrait;
@@ -1773,6 +2282,74 @@ a {
 }
 
 @media print {
+  /* Isolate Editable Customer Bill / Whole Bill when Print Studio is open */
+  body[data-kac-printing-bill="true"] > *:not(.kac-bill-print-portal) {
+    display: none !important;
+  }
+
+  body[data-kac-printing-bill="true"] .kac-bill-print-portal {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    overflow: visible !important;
+  }
+
+  body[data-kac-printing-bill="true"] .kac-bill-stage {
+    display: block !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  body[data-kac-printing-bill="true"] .kac-bill-paper {
+    display: flex !important;
+    flex-direction: column !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    min-height: 295mm !important;
+    margin: 0 !important;
+    padding: 12mm 14mm !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    box-sizing: border-box !important;
+  }
+
+  body[data-kac-printing-bill="true"] .kac-bill-paper[data-bill-format="thermal"] {
+    width: 76mm !important;
+    min-height: auto !important;
+    padding: 4mm !important;
+    margin: 0 auto !important;
+  }
+
+  body[data-kac-printing-bill="true"] .kac-bill-edit {
+    border: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin-left: 0 !important;
+  }
+
+  body[data-kac-printing-bill="true"] .kac-inv-headrow th {
+    background-color: #fbf6e8 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-kac-printing-bill="true"] .kac-inv-headrow th:nth-last-child(2) {
+    border-top-right-radius: 10px !important;
+    border-bottom-right-radius: 10px !important;
+  }
+
+  body[data-kac-printing-bill="true"] .kac-inv-totalpill {
+    background: #f0be28 !important;
+    box-shadow: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   html,
   body,
   [data-theme="dark"] {

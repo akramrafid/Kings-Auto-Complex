@@ -593,3 +593,42 @@ test("requires a removal reason popup on Remove and displays reason, date/time, 
   await expect(auditRow).toContainText("Counter Row");
   await expect(auditRow).toContainText(/AM|PM/);
 });
+
+test("supports Accounts Pay with Rafsun, Ikti, Karim, Hamid recipient selection and shows holder across ledger and dashboard", async ({ page }) => {
+  await page.goto("/sales/new");
+
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
+  await page.getByLabel("Row 1 Customer Mobile").fill("01766554433");
+  await page.getByLabel("Row 1 Car Name").fill("Toyota Axio AccPay");
+  await pick(page, "Row 1 Vehicle Color", "Black");
+  await page.getByLabel("Row 1 Car Registration").fill("Metro-Ga 77-8899");
+  await pick(page, "Row 1 Service", /^Full Wash \(SUV\)/); // ৳700
+
+  // Select Accounts Pay -> Confirm & Save stays locked until one of the 4 holders is picked
+  await pick(page, "Row 1 Payment Status", /^Accounts Pay$/);
+  const recipientGroup = page.getByRole("group", { name: "Row 1 Accounts Pay recipient" });
+  for (const name of ["Rafsun", "Ikti", "Karim", "Hamid"]) {
+    await expect(recipientGroup.getByRole("button", { name, exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole("button", { name: "Confirm & Save" })).toBeDisabled();
+
+  // Select Ikti -> unlocks Confirm & Save and counts live immediately
+  await recipientGroup.getByRole("button", { name: "Ikti", exact: true }).click();
+  await expect(main(page)).toContainText("Received into Ikti's account");
+  await expect(main(page)).toContainText("1 row already live on Dashboard & Ledger");
+  await expect(page.getByRole("button", { name: "Confirm & Save" })).toBeEnabled();
+
+  // Finalize memo
+  await page.getByRole("button", { name: "Confirm & Save" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm & Save Memo" }).click();
+  await expect(page).toHaveURL(/\/sales\?tab=today/);
+
+  // Sales Ledger clearly shows whose account received payment
+  const ledgerRow = main(page).locator("tr", { hasText: "Toyota Axio AccPay" });
+  await expect(ledgerRow).toContainText("Accounts · Ikti");
+
+  // Dashboard Settlement Mix shows Accounts total + Ikti breakdown
+  await page.goto("/");
+  await expect(main(page)).toContainText("Accounts:");
+  await expect(main(page)).toContainText(/Ikti:\s*৳\s*700\.00/);
+});

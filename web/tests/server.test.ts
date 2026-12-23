@@ -9,7 +9,7 @@ import { collectDuePayment, listDueCollectionsForDate, listDues } from "@/server
 import { createExpenses, deleteExpense, getExpenseById, updateExpense } from "@/server/expenses";
 import { createJobcard, deleteJobcard, getJobcardDetail, listJobcards } from "@/server/jobcards";
 import { getReportRangePref, saveReportRangePref } from "@/server/prefs";
-import { getDashboardData, getMonthlyStatement, globalSearch } from "@/server/reports";
+import { getDashboardData, getMonthlyStatement, getTodayPaymentBreakdown, globalSearch } from "@/server/reports";
 import { createSalaryPayment, deleteSalaryPayment, getSalaryById, getSalaryPeriodSummary } from "@/server/salary";
 import { createSaleMemo, deleteSale, getOpenCounterMemos, listRemovedSales, listSalesByService, listSalesRange, listSalesToday, lookupVehicleByMobile, removeCounterRowAndLog, upsertLiveSaleRow } from "@/server/sales";
 import { buyStock, deleteStock, getItemStockInfo, listStocks } from "@/server/stock";
@@ -761,6 +761,92 @@ it("logs removed counter rows and deleted ledger sales with reason, date/time, a
   const searchResult = await listRemovedSales(db, { query: "X-Trail", source: "counter" });
   expect(searchResult.items).toHaveLength(1);
   expect(searchResult.items[0]?.reason).toBe("Customer cancelled wash before bay entry");
+});
+
+it("requires account holder (Rafsun, Ikti, Karim, Hamid) for Accounts Pay and attributes totals per holder", async () => {
+  const cleanDate = "2026-12-29";
+  await expect(
+    upsertLiveSaleRow(db, {
+      saleDate: cleanDate,
+      row: {
+        staffId: 7,
+        customerMobile: "01799001122",
+        carName: "Toyota Crown",
+        color: "black",
+        carReg: "Metro-Ga 11-2233",
+        serviceId: 7,
+        grossTotal: 500,
+        discountPercent: 0,
+        amountPaid: 500,
+        paymentStatus: "account",
+      },
+    })
+  ).rejects.toThrow("Rafsun, Ikti, Karim, or Hamid");
+
+  const live = await upsertLiveSaleRow(db, {
+    saleDate: cleanDate,
+    row: {
+      staffId: 7,
+      customerMobile: "01799001122",
+      carName: "Toyota Crown",
+      color: "black",
+      carReg: "Metro-Ga 11-2233",
+      serviceId: 7,
+      grossTotal: 500,
+      discountPercent: 0,
+      amountPaid: 500,
+      paymentStatus: "account",
+      accountHolder: "Ikti",
+    },
+  });
+
+  await createSaleMemo(db, {
+    saleDate: cleanDate,
+    existingMemoId: live.memoId,
+    rows: [
+      {
+        existingSaleId: live.saleId,
+        staffId: 7,
+        customerMobile: "01799001122",
+        carName: "Toyota Crown",
+        color: "black",
+        carReg: "Metro-Ga 11-2233",
+        serviceId: 7,
+        grossTotal: 500,
+        discountPercent: 0,
+        amountPaid: 500,
+        paymentStatus: "account",
+        accountHolder: "Ikti",
+      },
+      {
+        staffId: 8,
+        customerMobile: "01899001122",
+        carName: "Honda Civic",
+        color: "white",
+        carReg: "Metro-Ga 44-5566",
+        serviceId: 8,
+        grossTotal: 700,
+        discountPercent: 0,
+        amountPaid: 700,
+        paymentStatus: "account",
+        accountHolder: "Rafsun",
+      },
+    ],
+  });
+
+  const day = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
+  expect(day.items).toHaveLength(2);
+  expect(day.items.find((i) => i.carName === "Toyota Crown")?.accountHolder).toBe("Ikti");
+  expect(day.items.find((i) => i.carName === "Honda Civic")?.accountHolder).toBe("Rafsun");
+
+  const breakdown = await getTodayPaymentBreakdown(db, cleanDate);
+  expect(breakdown.account).toBe("1200.00");
+  expect(breakdown.accountByHolder).toEqual({
+    Rafsun: "700.00",
+    Ikti: "500.00",
+    Karim: "0.00",
+    Hamid: "0.00",
+  });
 });
 
 it("undoes a half-finished save, and refuses to start on a missing database", async () => {

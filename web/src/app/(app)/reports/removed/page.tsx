@@ -13,6 +13,7 @@ import { listRemovedSales, type RemovedSaleSource } from "@/server/sales";
 import { PageHeader } from "@/components/ui/page-header";
 import { PrintLetterhead } from "@/components/ui/print-letterhead";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { DateRangePicker } from "@/components/ui/calendar-range-select";
 import {
   AlertTriangle,
   Calendar,
@@ -193,37 +194,20 @@ export default async function RemovedDataPage({
               </div>
             </div>
 
-            <div className="lg:col-span-2">
-              <label
-                htmlFor="removed-start"
-                className="block text-[11px] font-bold uppercase tracking-wider mb-1"
-                style={{ color: "var(--fg-secondary)" }}
-              >
-                Removed From
-              </label>
-              <input
-                id="removed-start"
-                name="start"
-                type="date"
-                defaultValue={startDate}
-                className="kac-input w-full num"
-              />
-            </div>
-
-            <div className="lg:col-span-2">
-              <label
-                htmlFor="removed-end"
-                className="block text-[11px] font-bold uppercase tracking-wider mb-1"
-                style={{ color: "var(--fg-secondary)" }}
-              >
-                Removed To
-              </label>
-              <input
-                id="removed-end"
-                name="end"
-                type="date"
-                defaultValue={endDate}
-                className="kac-input w-full num"
+            <div className="lg:col-span-4">
+              <DateRangePicker
+                key={`${startDate}|${endDate}`}
+                layout="grid"
+                startId="removed-start"
+                endId="removed-end"
+                startLabel="Removed From"
+                endLabel="Removed To"
+                startName="start"
+                endName="end"
+                defaultStartValue={startDate}
+                defaultEndValue={endDate}
+                labelClassName="text-[11px] font-bold uppercase tracking-wider"
+                clearable
               />
             </div>
 
@@ -416,7 +400,14 @@ export default async function RemovedDataPage({
                     </td>
 
                     <td className="align-top whitespace-nowrap">
-                      <StatusBadge status={item.paymentStatus} />
+                      <StatusBadge
+                        status={item.paymentStatus}
+                        label={
+                          item.paymentStatus === "account" && item.accountHolder
+                            ? `Accounts · ${item.accountHolder}`
+                            : undefined
+                        }
+                      />
                       {item.dueReference ? (
                         <div className="mt-1">
                           <span

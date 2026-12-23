@@ -61,6 +61,7 @@ export interface AssistantReply {
     bkash: string;
     nagad: string;
     card: string;
+    account?: string;
     unpaid: string;
   };
   items?: AssistantListItem[];
@@ -497,7 +498,8 @@ export async function answerWorkshopQuestion(
     const total = toDecimal(breakdown.cash)
       .plus(breakdown.bkash)
       .plus(breakdown.nagad)
-      .plus(breakdown.card);
+      .plus(breakdown.card)
+      .plus(breakdown.account);
 
     const askedChannel = concepts.has("bkash") && !concepts.has("nagad") && !concepts.has("card") && !concepts.has("cash")
       ? { label: `bKash · ${shortSuffix}`, value: formatTaka(breakdown.bkash) }
