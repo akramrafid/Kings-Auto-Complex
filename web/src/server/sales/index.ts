@@ -59,6 +59,7 @@ export interface SaleListItem {
   serviceName: string;
   serviceIds: number[];
   serviceNames: string[];
+  serviceCharges?: string[];
   staffId: number;
   staffName: string;
   staffIds: number[];
@@ -68,6 +69,8 @@ export interface SaleListItem {
   discountPercent: string | null;
   paymentStatus: PaymentStatus;
   accountHolder: AccountPayHolder | null;
+  dueReference?: DueReference | null;
+  dueTotal?: string | null;
 }
 
 export interface PaginatedSalesResult {
@@ -811,13 +814,14 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
   if (rows.length === 0) return [];
 
   const staffMap = new Map<number, Array<{ id: number; name: string }>>();
-  const serviceMap = new Map<number, Array<{ id: number; name: string }>>();
+  const serviceMap = new Map<number, Array<{ id: number; name: string; charge: string }>>();
+  const dueMap = new Map<number, { dueTotal: string; referenceName: DueReference | null }>();
   const saleIds = rows.map((r) => r.sale_id);
   const CHUNK_SIZE = 500;
   for (let i = 0; i < saleIds.length; i += CHUNK_SIZE) {
     const chunk = saleIds.slice(i, i + CHUNK_SIZE);
     const placeholders = chunk.map(() => "?").join(", ");
-    const [staffLinksRaw, svcLinksRaw] = await db.batchRead([
+    const [staffLinksRaw, svcLinksRaw, dueLinksRaw] = await db.batchRead([
       {
         sql: `SELECT ass.sale_id, ass.stuff_id, COALESCE(st.stuff_name, '—') AS stuff_name
               FROM app_sale_staff ass
@@ -827,11 +831,20 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
         args: chunk,
       },
       {
-        sql: `SELECT asv.sale_id, asv.service_id, COALESCE(sv.service_name, '—') AS service_name
+        sql: `SELECT asv.sale_id, asv.service_id, COALESCE(sv.service_name, '—') AS service_name,
+                     COALESCE(asv.service_charge, CAST(sv.service_charge AS TEXT), '0') AS service_charge
               FROM app_sale_service asv
               LEFT JOIN main_service sv ON sv.service_id = asv.service_id
               WHERE asv.sale_id IN (${placeholders})
               ORDER BY asv.sort_order ASC, asv.service_id ASC`,
+        args: chunk,
+      },
+      {
+        sql: `SELECT d.memo_id_id AS sale_id, CAST(d.due_total AS TEXT) AS due_total, dm.reference_name
+              FROM main_dues d
+              LEFT JOIN app_due_meta dm ON dm.due_id = d.due_id
+              WHERE d.memo_id_id IN (${placeholders})
+              ORDER BY d.due_id DESC`,
         args: chunk,
       },
     ]);
@@ -840,10 +853,27 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
       list.push({ id: l.stuff_id, name: l.stuff_name });
       staffMap.set(l.sale_id, list);
     }
-    for (const l of (svcLinksRaw ?? []) as Array<{ sale_id: number; service_id: number; service_name: string }>) {
+    for (const l of (svcLinksRaw ?? []) as Array<{
+      sale_id: number;
+      service_id: number;
+      service_name: string;
+      service_charge: string;
+    }>) {
       const list = serviceMap.get(l.sale_id) ?? [];
-      list.push({ id: l.service_id, name: l.service_name });
+      list.push({ id: l.service_id, name: l.service_name, charge: toMoneyString(l.service_charge) });
       serviceMap.set(l.sale_id, list);
+    }
+    for (const l of (dueLinksRaw ?? []) as Array<{
+      sale_id: number;
+      due_total: string;
+      reference_name: string | null;
+    }>) {
+      if (!dueMap.has(l.sale_id)) {
+        dueMap.set(l.sale_id, {
+          dueTotal: toMoneyString(l.due_total),
+          referenceName: isDueReference(l.reference_name) ? l.reference_name : null,
+        });
+      }
     }
   }
 
@@ -865,6 +895,11 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
       linkedServices && linkedServices.length > 0
         ? linkedServices.map((l) => l.name.trim() || "—")
         : [primarySvcName];
+    const serviceCharges =
+      linkedServices && linkedServices.length > 0
+        ? linkedServices.map((l) => l.charge)
+        : [toMoneyString(r.gross_total ?? r.sale_total)];
+    const dueInfo = dueMap.get(r.sale_id);
 
     return {
       saleId: r.sale_id,
@@ -878,6 +913,7 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
       serviceName: linkedServices && linkedServices.length > 0 ? serviceNames.join(", ") : primarySvcName,
       serviceIds,
       serviceNames,
+      serviceCharges,
       staffId: r.stuff_id,
       staffName: staffNames.join(", "),
       staffIds,
@@ -887,6 +923,8 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
       discountPercent: r.discount_percent ? toMoneyString(r.discount_percent) : null,
       paymentStatus: (r.payment_status || "unpaid") as PaymentStatus,
       accountHolder: isAccountPayHolder(r.account_holder) ? r.account_holder : null,
+      dueReference: dueInfo?.referenceName ?? null,
+      dueTotal: dueInfo?.dueTotal ?? null,
     };
   });
 }

@@ -2778,9 +2778,9 @@ export function SaleMemoClient({
         }
         description={`This will record ${rows.length} car row${rows.length === 1 ? "" : "s"} (${
           totals.serviceCount || rows.length
-        } service${(totals.serviceCount || rows.length) === 1 ? "" : "s"}, 1 unique memo number per sale)${
+        } service${(totals.serviceCount || rows.length) === 1 ? "" : "s"})${
           totals.liveCount > 0 ? ` — ${totals.liveCount} already counted live —` : ""
-        } dated ${saleDate}, collecting ${formatTaka(
+        } dated ${saleDate}${rows.length > 1 ? " (1 unique memo per sale)" : ""}, collecting ${formatTaka(
           totals.paid
         )}${totals.due.gt(0) ? ` and creating ${formatTaka(totals.due)} in customer dues` : ""}.`}
         confirmLabel="Confirm & Save Memo"

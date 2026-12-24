@@ -81,10 +81,23 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
 
   await expect(page).toHaveURL("/sales?tab=today");
   // 1 specific sequential memo number per individual car sale row
-  await expect(main(page).locator("tr", { hasText: "Toyota Axio" })).toContainText(memo1);
+  const axioRow = main(page).locator("tr", { hasText: "Toyota Axio" });
+  await expect(axioRow).toContainText(memo1);
   await expect(main(page).locator("tr", { hasText: "Honda Vezel" })).toContainText(memo2);
   await expect(main(page).locator("tr", { hasText: "Nissan X-Trail" })).toContainText(memo3);
   await expect(main(page)).toContainText("৳ 800.00");
+
+  // Print a specific sale directly from Sales Ledger — Invoice no. and Memo no. MUST match exactly
+  await axioRow.getByRole("button", { name: new RegExp(`^Print invoice for memo ${baseMemoNum} `) }).click();
+  const invDialog = page.getByRole("dialog", { name: /Editable Customer Bill/i });
+  await expect(invDialog.getByLabel("Bill number")).toHaveValue(memo1);
+  await expect(invDialog.getByLabel("Memo number")).toHaveText(memo1);
+  await expect(invDialog.getByLabel("Vehicle")).toHaveValue("Toyota Axio");
+  await expect(invDialog.getByLabel("Item 1 description")).toHaveValue("Full Wash (Sedan)");
+  await expect(invDialog).toContainText("Total paid");
+  await expect(invDialog).toContainText("৳ 450.00");
+  await invDialog.getByRole("button", { name: "Close bill print studio" }).click();
+  await expect(invDialog).toBeHidden();
 
   await page.goto("/sales?tab=all&mobile=01712345678&reg=11-0001");
   await expect(main(page).getByText("Toyota Axio")).toHaveCount(1);

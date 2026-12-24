@@ -255,12 +255,14 @@ function buildDraftFromSource(
   const allRowMemos = rows
     .map((r) => r.memoId)
     .filter((id): id is number => typeof id === "number" && id > 0);
+  const minMemo = allRowMemos.length > 0 ? Math.min(...allRowMemos) : memoId;
+  const maxMemo = allRowMemos.length > 0 ? Math.max(...allRowMemos) : memoId;
   const resolvedBillNo =
     mode === "customer" && activeRow?.memoId
-      ? `KAC-${activeRow.memoId}`
-      : allRowMemos.length > 1
-        ? `KAC-${Math.min(...allRowMemos)}–${Math.max(...allRowMemos)}`
-        : `KAC-${allRowMemos[0] ?? memoId}`;
+      ? `#${activeRow.memoId}`
+      : minMemo === maxMemo
+        ? `#${minMemo}`
+        : `#${minMemo}–#${maxMemo}`;
 
   const base = {
     companyName: SHOP_INFO.name,
@@ -786,6 +788,15 @@ export function SaleBillPrintModal({
                   onChange={(e) => setDraft((p) => ({ ...p, billNo: e.target.value }))}
                   className="kac-bill-edit font-mono font-bold text-[#111214] text-right w-32"
                 />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-[#78746c] font-medium">Memo no.</span>
+                <span
+                  aria-label="Memo number"
+                  className="font-mono font-bold text-[#111214] text-right"
+                >
+                  {draft.billNo}
+                </span>
               </div>
               <div className="flex items-center justify-between gap-4">
                 <span className="text-[#78746c] font-medium">Issued</span>

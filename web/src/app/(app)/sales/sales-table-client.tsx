@@ -1,18 +1,49 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Trash2 } from "@/components/ui/icons";
+import { Printer, Trash2 } from "@/components/ui/icons";
 import type { SaleListItem } from "@/server/sales";
 import { deleteSaleAction } from "@/app/actions/sales";
 import { pruneDeletedSaleFromCounterSheet } from "@/lib/counter-sheet";
 import { formatDateDisplay } from "@/lib/dates";
-import { formatTaka } from "@/lib/money";
+import { formatTaka, toDecimal } from "@/lib/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { RemoveReasonDialog } from "@/components/ui/remove-reason-dialog";
+import {
+  SaleBillPrintModal,
+  type BillSourceRow,
+} from "@/components/ui/sale-bill-print-modal";
 import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
+
+function saleToBillSourceRow(sale: SaleListItem, rowNum: number): BillSourceRow {
+  const paidDec = toDecimal(sale.amountPaid);
+  const dueDec = sale.dueTotal ? toDecimal(sale.dueTotal) : toDecimal(0);
+  const resolvedGross =
+    sale.grossTotal ?? (dueDec.gt(0) ? paidDec.plus(dueDec).toFixed(2) : sale.amountPaid);
+  return {
+    uid: sale.saleId,
+    rowNum,
+    memoId: sale.memoId,
+    carName: sale.carName,
+    color: sale.color,
+    carReg: sale.carReg,
+    customerMobile: sale.customerMobile,
+    staffNames: sale.staffNames.length > 0 ? sale.staffNames : [sale.staffName],
+    services: sale.serviceNames.map((name, idx) => ({
+      name,
+      rate: sale.serviceCharges?.[idx] ?? "0",
+    })),
+    grossTotal: resolvedGross,
+    discountPercent: sale.discountPercent ?? "0",
+    amountPaid: sale.amountPaid,
+    paymentStatus: sale.paymentStatus,
+    accountHolder: sale.accountHolder ?? "",
+    dueReference: sale.dueReference ?? "",
+  };
+}
 
 export function SalesLedgerTable({
   items,
@@ -25,7 +56,16 @@ export function SalesLedgerTable({
   const readOnly = useReadOnly();
   const { toast } = useToast();
   const [targetSale, setTargetSale] = useState<SaleListItem | null>(null);
+  const [printSale, setPrintSale] = useState<SaleListItem | null>(null);
+  const closePrintModal = useCallback(() => setPrintSale(null), []);
   const [isPending, save] = useSave();
+
+  const printRows = useMemo<BillSourceRow[]>(() => {
+    if (!printSale) return [];
+    const siblings = items.filter((s) => s.memoId === printSale.memoId);
+    const list = siblings.length > 0 ? siblings : [printSale];
+    return list.map((s, idx) => saleToBillSourceRow(s, idx + 1));
+  }, [items, printSale]);
 
   const handleDelete = (reason: string) => {
     if (!targetSale) return;
@@ -75,7 +115,7 @@ export function SalesLedgerTable({
                 <th>Service &amp; Staff</th>
                 <th className="text-right">Paid</th>
                 <th>Status</th>
-                {!readOnly ? <th className="no-print text-right">Actions</th> : null}
+                <th className="no-print text-right">Actions</th>
               </tr>
             ) : (
               <tr>
@@ -85,7 +125,7 @@ export function SalesLedgerTable({
                 <th>Service</th>
                 <th>Staff</th>
                 <th className="text-right">Amount Paid</th>
-                {!readOnly ? <th className="no-print text-right">Actions</th> : null}
+                <th className="no-print text-right">Actions</th>
               </tr>
             )}
           </thead>
@@ -93,7 +133,7 @@ export function SalesLedgerTable({
             {items.length === 0 ? (
               <tr>
                 <td
-                  colSpan={mode === "full" ? (readOnly ? 10 : 11) : readOnly ? 6 : 7}
+                  colSpan={mode === "full" ? 11 : 7}
                   className="py-10 text-center text-sm"
                   style={{ color: "var(--fg-muted)" }}
                 >
@@ -147,18 +187,29 @@ export function SalesLedgerTable({
                         }
                       />
                     </td>
-                    {!readOnly ? (
-                      <td className="no-print text-right">
+                    <td className="no-print text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setTargetSale(sale)}
-                          className="kac-btn kac-btn-danger kac-btn-sm min-h-8 min-w-8 p-1.5"
-                          aria-label={`Delete sale ${sale.saleId}`}
+                          onClick={() => setPrintSale(sale)}
+                          className="kac-btn kac-btn-secondary kac-btn-sm min-h-8 min-w-8 p-1.5"
+                          aria-label={`Print invoice for memo ${sale.memoId} sale ${sale.saleId}`}
+                          title={`Print invoice #${sale.memoId}`}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Printer className="h-3.5 w-3.5" />
                         </button>
-                      </td>
-                    ) : null}
+                        {!readOnly ? (
+                          <button
+                            type="button"
+                            onClick={() => setTargetSale(sale)}
+                            className="kac-btn kac-btn-danger kac-btn-sm min-h-8 min-w-8 p-1.5"
+                            aria-label={`Delete sale ${sale.saleId}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </td>
                   </tr>
                 ) : (
                   <tr key={sale.saleId}>
@@ -174,18 +225,29 @@ export function SalesLedgerTable({
                     <td className="text-right num font-semibold whitespace-nowrap">
                       {formatTaka(sale.amountPaid)}
                     </td>
-                    {!readOnly ? (
-                      <td className="no-print text-right">
+                    <td className="no-print text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setTargetSale(sale)}
-                          className="kac-btn kac-btn-danger kac-btn-sm min-h-8 min-w-8 p-1.5"
-                          aria-label={`Delete sale ${sale.saleId}`}
+                          onClick={() => setPrintSale(sale)}
+                          className="kac-btn kac-btn-secondary kac-btn-sm min-h-8 min-w-8 p-1.5"
+                          aria-label={`Print invoice for memo ${sale.memoId} sale ${sale.saleId}`}
+                          title={`Print invoice #${sale.memoId}`}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Printer className="h-3.5 w-3.5" />
                         </button>
-                      </td>
-                    ) : null}
+                        {!readOnly ? (
+                          <button
+                            type="button"
+                            onClick={() => setTargetSale(sale)}
+                            className="kac-btn kac-btn-danger kac-btn-sm min-h-8 min-w-8 p-1.5"
+                            aria-label={`Delete sale ${sale.saleId}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </td>
                   </tr>
                 );
               })
@@ -216,6 +278,18 @@ export function SalesLedgerTable({
         onConfirm={handleDelete}
         onCancel={() => setTargetSale(null)}
       />
+
+      {printSale ? (
+        <SaleBillPrintModal
+          open
+          initialMode="customer"
+          initialRowUid={printSale.saleId}
+          memoId={printSale.memoId}
+          saleDate={printSale.saleDate}
+          rows={printRows}
+          onClose={closePrintModal}
+        />
+      ) : null}
     </>
   );
 }
