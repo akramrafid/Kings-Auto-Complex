@@ -874,3 +874,77 @@ test("Month-to-Month can go back a year", async ({ page }) => {
   await page.getByRole("navigation", { name: "Year" }).getByRole("link", { name: String(year - 1) }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(String(year - 1));
 });
+
+test("dynamically adds and edits services from More services dropdown and extra service pills", async ({ page }) => {
+  await page.goto("/sales/new");
+
+  // Row 1: primary Full Wash (Sedan) (৳500)
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
+  await page.getByLabel("Row 1 Car Name").fill("Mazda CX-5 DynamicSvc");
+  await pick(page, "Row 1 Vehicle Color", "Black");
+  await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
+  await pick(page, "Row 1 Payment Status", "Cash Paid");
+  await expect(main(page).getByText("Counted", { exact: true })).toHaveCount(1);
+
+  // Dynamically add a brand-new service from + More services (using search box prefill)
+  await page.getByLabel("Row 1 Add More Services").click();
+  await page.getByLabel("Search services...").fill("Headlight Restoration");
+  await page.getByRole("button", { name: /Add new service "Headlight Restoration"/ }).click();
+  const addDialog = page.getByRole("dialog", { name: "Add New Service" });
+  await expect(addDialog.getByLabel(/Service Name/)).toHaveValue("Headlight Restoration");
+  await addDialog.getByLabel(/Price/).fill("800");
+  await addDialog.getByRole("button", { name: "Add Service" }).click();
+  await expect(addDialog).toBeHidden();
+
+  await expect(main(page)).toContainText("Headlight Restoration (৳ 800.00)");
+  await expect(page.getByLabel("Row 1 Gross Total")).toHaveValue("1300");
+  await expect(page.getByLabel("Row 1 Amount Paid")).toHaveValue("1300.00");
+
+  // Dynamically edit the already-added extra service directly from its pill
+  await page.getByRole("button", { name: "Edit Headlight Restoration on row 1" }).click();
+  const editPillDialog = page.getByRole("dialog", { name: "Edit Service" });
+  await editPillDialog.getByLabel(/Service Name/).fill("Headlight Polish");
+  await editPillDialog.getByLabel(/Price/).fill("950");
+  await editPillDialog.getByRole("button", { name: "Save Service" }).click();
+  await expect(editPillDialog).toBeHidden();
+
+  await expect(main(page)).toContainText("Headlight Polish (৳ 950.00)");
+  await expect(page.getByLabel("Row 1 Gross Total")).toHaveValue("1450");
+  await expect(page.getByLabel("Row 1 Amount Paid")).toHaveValue("1450.00");
+
+  // Row 2: dynamically edit a service right inside the + More services dropdown
+  await page.getByRole("button", { name: "Add Row" }).click();
+  await pick(page, "Row 2 Staff", "Fahim Chowdhury");
+  await page.getByLabel("Row 2 Car Name").fill("Toyota CH-R DynamicSvc");
+  await pick(page, "Row 2 Vehicle Color", /^White$/);
+  await pick(page, "Row 2 Service", /^Full Wash \(Sedan\)/); // ৳500
+  await page.getByLabel("Row 2 Add More Services").click();
+  await page.getByRole("button", { name: "Edit Headlight Polish", exact: true }).click();
+  const editMenuDialog = page.getByRole("dialog", { name: "Edit Service" });
+  await editMenuDialog.getByLabel(/Price/).fill("1100");
+  await editMenuDialog.getByRole("button", { name: "Save Service" }).click();
+  await expect(editMenuDialog).toBeHidden();
+
+  // Row 1 keeps its already-agreed ৳950 price; selecting Headlight Polish on Row 2 uses the new ৳1,100 price
+  await expect(page.getByLabel("Row 1 Gross Total")).toHaveValue("1450");
+  await expect(main(page)).toContainText("Headlight Polish (৳ 950.00)");
+  await pick(page, "Row 2 Add More Services", /^Headlight Polish/);
+  await expect(main(page)).toContainText("Headlight Polish (৳ 1,100.00)");
+  await expect(page.getByLabel("Row 2 Gross Total")).toHaveValue("1600");
+  await pick(page, "Row 2 Payment Status", "Cash Paid");
+  await expect(page.getByLabel("Row 2 Amount Paid")).toHaveValue("1600.00");
+
+  // Save both rows and confirm updated service name + totals appear on Sales Ledger
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("dialog")).toContainText("2 car rows (4 services)");
+  await expect(page.getByRole("dialog")).toContainText("৳ 3,050.00");
+  await page.keyboard.press("Enter");
+
+  await expect(page).toHaveURL("/sales?tab=today");
+  const row1 = main(page).locator("tr", { hasText: "Mazda CX-5 DynamicSvc" });
+  const row2 = main(page).locator("tr", { hasText: "Toyota CH-R DynamicSvc" });
+  await expect(row1).toContainText("Full Wash (Sedan), Headlight Polish");
+  await expect(row1).toContainText("৳ 1,450.00");
+  await expect(row2).toContainText("Full Wash (Sedan), Headlight Polish");
+  await expect(row2).toContainText("৳ 1,600.00");
+});

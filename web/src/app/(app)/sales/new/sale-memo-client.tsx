@@ -33,6 +33,7 @@ import {
   AlertTriangle,
   Eye,
   Lock,
+  Pencil,
   Printer,
 } from "@/components/ui/icons";
 import {
@@ -789,7 +790,15 @@ export function SaleMemoClient({
       if (lostEdits) {
         toast("A row you were editing was changed or closed on another device. Showing the latest version.", "error");
       }
-      if (added.concat(stay).some((r) => r.serviceId && !services.some((s) => String(s.serviceId) === r.serviceId))) {
+      if (
+        added
+          .concat(stay)
+          .some((r) =>
+            [r.serviceId, ...r.extraServiceIds].some(
+              (id) => id && !services.some((s) => String(s.serviceId) === id)
+            )
+          )
+      ) {
         router.refresh(); // a service added on the other device
       }
     },
@@ -1119,16 +1128,42 @@ export function SaleMemoClient({
     setServiceDialog(null);
     showService(saved);
     const list = [...services.filter((s) => s.serviceId !== saved.serviceId), saved];
+
+    if (before && !toDecimal(before.serviceCharge).eq(saved.serviceCharge)) {
+      // Keep the prior price on other open rows that already use this service so their bills and pills stay consistent
+      commitRows((prev) =>
+        prev.map((other) => {
+          if (other.uid === uid) return other;
+          const uses = other.serviceId === id || other.extraServiceIds.includes(id);
+          if (!uses || id in other.serviceRates) return other;
+          return {
+            ...other,
+            serviceRates: { ...other.serviceRates, [id]: before.serviceCharge },
+          };
+        })
+      );
+    }
+
+    if (!before) {
+      updateRow(
+        uid,
+        (r) =>
+          asExtra && r.serviceId
+            ? applyServicesChange(r, r.serviceId, [...r.extraServiceIds, id], list)
+            : applyServicesChange(r, id, r.extraServiceIds, list),
+        { syncImmediate: true }
+      );
+      return;
+    }
+
+    const target = rowsRef.current.find((r) => r.uid === uid);
+    if (!target) return;
+    const isOnRow = target.serviceId === id || target.extraServiceIds.includes(id);
+    if (!isOnRow || serviceCharge(target, id, [before]).eq(saved.serviceCharge)) return;
+
     updateRow(
       uid,
       (r) => {
-        if (!before) {
-          return asExtra && r.serviceId
-            ? applyServicesChange(r, r.serviceId, [...r.extraServiceIds, id], list)
-            : applyServicesChange(r, id, r.extraServiceIds, list);
-        }
-        const isOnRow = r.serviceId === id || r.extraServiceIds.includes(id);
-        if (!isOnRow || toDecimal(before.serviceCharge).eq(saved.serviceCharge)) return r;
         const isOnly = r.extraServiceIds.length === 0;
         const gross = isOnly
           ? toDecimal(saved.serviceCharge)
@@ -2102,8 +2137,7 @@ export function SaleMemoClient({
                         </div>
                       </td>
                     </tr>
-                    {staff.length > 1 || services.length > 1 ? (
-                      <tr>
+                    <tr>
                         <td
                           colSpan={7}
                           className="py-2 pl-12 pr-4"
@@ -2209,99 +2243,134 @@ export function SaleMemoClient({
                               </div>
                             ) : null}
 
-                            {services.length > 1 ? (
-                              <div className="flex flex-wrap items-center gap-2 ml-auto">
-                                <span
-                                  className="inline-flex items-center gap-1 font-semibold"
-                                  style={{ color: "var(--fg-secondary)" }}
-                                >
-                                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                                  More services:
-                                </span>
-                                {row.extraServiceIds.map((extraId) => {
-                                  const svc = services.find((s) => String(s.serviceId) === extraId);
-                                  if (!svc) return null;
-                                  const label = svc.serviceName.trim();
+                            <div className="flex flex-wrap items-center gap-2 ml-auto">
+                              <span
+                                className="inline-flex items-center gap-1 font-semibold"
+                                style={{ color: "var(--fg-secondary)" }}
+                              >
+                                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                                More services:
+                              </span>
+                              {row.extraServiceIds.map((extraId) => {
+                                const svc = services.find((s) => String(s.serviceId) === extraId);
+                                if (!svc) return null;
+                                const label = svc.serviceName.trim();
+                                return (
+                                  <span
+                                    key={extraId}
+                                    className="inline-flex items-center gap-0.5 rounded-full border pl-2.5 pr-1 py-0.5 text-xs font-semibold"
+                                    style={{
+                                      backgroundColor: "var(--gold-soft)",
+                                      borderColor: "var(--border-strong)",
+                                      color: "var(--gold-text)",
+                                    }}
+                                  >
+                                    <span className="mr-0.5">
+                                      {label} ({formatTaka(row.serviceRates[extraId] ?? svc.serviceCharge)})
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setServiceDialog({
+                                          uid: row.uid,
+                                          service: svc,
+                                          name: "",
+                                          asExtra: true,
+                                        })
+                                      }
+                                      aria-label={`Edit ${label} on row ${rowNum}`}
+                                      title="Edit name and price"
+                                      className="inline-flex items-center justify-center rounded-full h-6 w-6 hover:opacity-75 cursor-pointer"
+                                      style={{ color: "var(--gold-text)" }}
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        removeExtraService(row.uid, extraId);
+                                        window.setTimeout(
+                                          () => document.getElementById(`addsvc-${row.uid}`)?.focus(),
+                                          0
+                                        );
+                                      }}
+                                      aria-label={`Remove ${label} from row ${rowNum}`}
+                                      className="inline-flex items-center justify-center rounded-full h-6 w-6 hover:opacity-75 cursor-pointer"
+                                      style={{ color: "var(--gold-text)" }}
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  </span>
+                                );
+                              })}
+                              {(() => {
+                                const takenSvcs = new Set([row.serviceId, ...row.extraServiceIds]);
+                                const availableSvcs = services.filter(
+                                  (s) => !takenSvcs.has(String(s.serviceId))
+                                );
+                                if (availableSvcs.length === 0) {
                                   return (
-                                    <span
-                                      key={extraId}
-                                      className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                                    <button
+                                      id={`addsvc-${row.uid}`}
+                                      type="button"
+                                      onClick={() =>
+                                        setServiceDialog({ uid: row.uid, service: null, name: "", asExtra: true })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 h-7 text-xs font-semibold cursor-pointer hover:opacity-85 transition-opacity"
                                       style={{
-                                        backgroundColor: "var(--gold-soft)",
                                         borderColor: "var(--border-strong)",
                                         color: "var(--gold-text)",
+                                        backgroundColor: "var(--bg-surface)",
                                       }}
                                     >
-                                      <span>
-                                        {label} ({formatTaka(row.serviceRates[extraId] ?? svc.serviceCharge)})
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          removeExtraService(row.uid, extraId);
-                                          window.setTimeout(
-                                            () => document.getElementById(`addsvc-${row.uid}`)?.focus(),
-                                            0
-                                          );
-                                        }}
-                                        aria-label={`Remove ${label} from row ${rowNum}`}
-                                        className="inline-flex items-center justify-center rounded-full h-6 w-6 -mr-1 hover:opacity-75 cursor-pointer"
-                                        style={{ color: "var(--gold-text)" }}
-                                      >
-                                        <X className="h-3 w-3" />
-                                      </button>
-                                    </span>
+                                      <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                      <span>Add new service</span>
+                                    </button>
                                   );
-                                })}
-                                {(() => {
-                                  const takenSvcs = new Set([row.serviceId, ...row.extraServiceIds]);
-                                  const availableSvcs = services.filter(
-                                    (s) => !takenSvcs.has(String(s.serviceId))
-                                  );
-                                  if (availableSvcs.length === 0) {
-                                    return (
-                                      <span style={{ color: "var(--fg-muted)" }}>
-                                        All services added
-                                      </span>
-                                    );
-                                  }
-                                  return (
-                                    <>
-                                      <label htmlFor={`addsvc-${row.uid}`} className="sr-only">
-                                        Row {rowNum} Add More Services
-                                      </label>
-                                      <PremiumSelect
-                                        id={`addsvc-${row.uid}`}
-                                        value=""
-                                        options={availableSvcs.map((svc) => ({
-                                          value: String(svc.serviceId),
-                                          label: svc.serviceName.trim(),
-                                          meta: formatTaka(svc.serviceCharge),
-                                        }))}
-                                        placeholder="+ Add service..."
-                                        searchable
-                                        searchPlaceholder="Search services..."
-                                        compact
-                                        triggerClassName="w-48"
-                                        minMenuWidth={300}
-                                        onChange={(nextSvc) => {
-                                          if (!nextSvc) return;
-                                          addExtraService(row.uid, nextSvc);
-                                        }}
-                                        onAddOption={(name) =>
-                                          setServiceDialog({ uid: row.uid, service: null, name, asExtra: true })
-                                        }
-                                        addLabel="Add new service"
-                                      />
-                                    </>
-                                  );
-                                })()}
-                              </div>
-                            ) : null}
+                                }
+                                return (
+                                  <>
+                                    <label htmlFor={`addsvc-${row.uid}`} className="sr-only">
+                                      Row {rowNum} Add More Services
+                                    </label>
+                                    <PremiumSelect
+                                      id={`addsvc-${row.uid}`}
+                                      value=""
+                                      options={availableSvcs.map((svc) => ({
+                                        value: String(svc.serviceId),
+                                        label: svc.serviceName.trim(),
+                                        meta: formatTaka(svc.serviceCharge),
+                                      }))}
+                                      placeholder="+ Add service..."
+                                      searchable
+                                      searchPlaceholder="Search services..."
+                                      compact
+                                      triggerClassName="w-48"
+                                      minMenuWidth={320}
+                                      onChange={(nextSvc) => {
+                                        if (!nextSvc) return;
+                                        addExtraService(row.uid, nextSvc);
+                                      }}
+                                      onEditOption={(id) =>
+                                        setServiceDialog({
+                                          uid: row.uid,
+                                          service: services.find((s) => String(s.serviceId) === id) ?? null,
+                                          name: "",
+                                          asExtra: true,
+                                        })
+                                      }
+                                      onAddOption={(name) =>
+                                        setServiceDialog({ uid: row.uid, service: null, name, asExtra: true })
+                                      }
+                                      addLabel="Add new service"
+                                    />
+                                  </>
+                                );
+                              })()}
+                            </div>
                           </div>
                         </td>
                       </tr>
-                    ) : null}
                     {row.paymentStatus === "account" ? (
                       <tr>
                         <td

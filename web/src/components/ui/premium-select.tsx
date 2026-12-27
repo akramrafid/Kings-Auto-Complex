@@ -253,7 +253,13 @@ export function PremiumSelect({
         openMenu();
       } else {
         const chosen = filteredOptions[activeIndex];
-        if (chosen) selectOption(chosen);
+        if (chosen) {
+          selectOption(chosen);
+        } else if (onAddOption && query.trim()) {
+          const typed = query.trim();
+          closeMenu();
+          onAddOption(typed);
+        }
       }
       return true;
     }

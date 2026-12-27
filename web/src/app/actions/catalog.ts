@@ -53,8 +53,11 @@ export async function updateServiceAction(
   }
   const db = await getDb();
   await updateService(db, serviceId, parsed.data);
+  revalidatePath("/");
   revalidatePath("/services");
+  revalidatePath("/sales");
   revalidatePath("/sales/new");
+  revalidatePath("/dues");
   return { ok: true };
 }
 
