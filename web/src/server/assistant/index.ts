@@ -62,7 +62,7 @@ export interface AssistantReply {
     nagad: string;
     card: string;
     account?: string;
-    unpaid: string;
+    methodNotRecorded: string;
   };
   items?: AssistantListItem[];
   steps?: string[];
@@ -495,11 +495,6 @@ export async function answerWorkshopQuestion(
     const periodLabel = parsedRange ? parsedRange.label : `Today (${formatDateDisplay(today)})`;
     const shortSuffix = parsedRange && !parsedRange.isToday ? parsedRange.label : "Today";
     const breakdown = await getPaymentBreakdownInRange(db, startDate, endDate);
-    const total = toDecimal(breakdown.cash)
-      .plus(breakdown.bkash)
-      .plus(breakdown.nagad)
-      .plus(breakdown.card)
-      .plus(breakdown.account);
 
     const askedChannel = concepts.has("bkash") && !concepts.has("nagad") && !concepts.has("card") && !concepts.has("cash")
       ? { label: `bKash · ${shortSuffix}`, value: formatTaka(breakdown.bkash) }
@@ -517,12 +512,12 @@ export async function answerWorkshopQuestion(
         ? askedChannel.label
         : `Settlement Mix · ${periodLabel}`,
       message: askedChannel
-        ? `${askedChannel.label}: ${askedChannel.value}. Full settled channel breakdown across Cash, bKash, Nagad, and Card:`
-        : `Collected ${formatTaka(total)} across settled payment channels for ${periodLabel}, with ${formatTaka(breakdown.unpaid)} unpaid without due.`,
+        ? `${askedChannel.label}: ${askedChannel.value}. Sales and collected dues together, by payment method:`
+        : `Received ${formatTaka(breakdown.totalReceived)} for ${periodLabel}, sales and collected dues together.`,
       metrics: askedChannel
         ? [
             { label: askedChannel.label, value: askedChannel.value, tone: "gold" },
-            { label: "All Settled", value: formatTaka(total) },
+            { label: "All Received", value: formatTaka(breakdown.totalReceived) },
           ]
         : undefined,
       paymentMix: breakdown,
@@ -1316,6 +1311,7 @@ export async function answerWorkshopQuestion(
         metrics: [
           { label: "Sale Lines", value: String(sales.totalCount) },
           { label: "Today Total", value: formatTaka(sales.totalAmount), tone: "gold" },
+          { label: "Received With Dues", value: formatTaka(breakdown.totalReceived), tone: "positive" },
         ],
         paymentMix: breakdown,
         actions: [

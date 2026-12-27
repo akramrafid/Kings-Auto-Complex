@@ -24,6 +24,8 @@ export interface SheetSnapshot {
   keys: string[];
   rows: SheetRow[];
   today?: TodayFigures;
+  /** The date in Bangladesh now, by the server's clock. */
+  todayDate?: string;
 }
 
 export interface SheetSaveResult {
@@ -53,6 +55,7 @@ export interface SheetHandlers {
   /** Another device changed the sheet. */
   onRemote(change: SheetChange): void;
   onToday?(today: TodayFigures): void;
+  onTodayDate?(date: string): void;
   /** Revs changed: update the copy kept in this browser. */
   onSaved(): void;
 }
@@ -283,6 +286,7 @@ export class SharedSheet {
       this.handlers?.onRemote({ rows, gone, date, lostEdits: lost.length > 0 });
     }
     if (snapshot.today) this.handlers?.onToday?.(snapshot.today);
+    if (snapshot.todayDate) this.handlers?.onTodayDate?.(snapshot.todayDate);
   }
 
   private async request<T>(query: string, body?: unknown): Promise<T | null> {

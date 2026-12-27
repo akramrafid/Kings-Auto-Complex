@@ -39,7 +39,35 @@ function saleToBillSourceRow(sale: SaleListItem, rowNum: number): BillSourceRow 
     paymentStatus: sale.paymentStatus,
     accountHolder: sale.accountHolder ?? "",
     dueReference: sale.dueReference ?? "",
+    duesCollected: sale.dueReceived ?? undefined,
   };
+}
+
+/** How the bill was settled; once its due is paid off on the Dues page it no longer reads Due or Unpaid. */
+function SaleStatus({ sale }: { sale: SaleListItem }) {
+  const collected = toDecimal(sale.dueReceived);
+  const left = toDecimal(sale.dueTotal).minus(collected);
+  const isSettledLater = collected.gt(0) && left.lte(0);
+  const isOpenBill = sale.paymentStatus === "due" || sale.paymentStatus === "unpaid";
+  return (
+    <>
+      {isSettledLater && isOpenBill ? (
+        <StatusBadge status="paid" label="Due Paid" />
+      ) : (
+        <StatusBadge
+          status={sale.paymentStatus}
+          label={
+            sale.paymentStatus === "account" && sale.accountHolder ? `Accounts · ${sale.accountHolder}` : undefined
+          }
+        />
+      )}
+      {collected.gt(0) ? (
+        <div className="text-[11px] mt-0.5 num whitespace-nowrap" style={{ color: "var(--fg-muted)" }}>
+          {formatTaka(collected)} due collected{left.gt(0) ? ` · ${formatTaka(left)} left` : ""}
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 export function SalesLedgerTable({
@@ -183,14 +211,7 @@ export function SalesLedgerTable({
                       {formatTaka(sale.amountPaid)}
                     </td>
                     <td>
-                      <StatusBadge
-                        status={sale.paymentStatus}
-                        label={
-                          sale.paymentStatus === "account" && sale.accountHolder
-                            ? `Accounts · ${sale.accountHolder}`
-                            : undefined
-                        }
-                      />
+                      <SaleStatus sale={sale} />
                     </td>
                     <td className="no-print text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
@@ -276,6 +297,11 @@ export function SalesLedgerTable({
               ]
                 .filter(Boolean)
                 .join(" · ")
+            : undefined
+        }
+        warning={
+          targetSale && toDecimal(targetSale.dueReceived).gt(0)
+            ? `${formatTaka(targetSale.dueReceived ?? 0)} of this bill's due was already collected. Deleting the sale also takes that money out of the totals of the days it was paid.`
             : undefined
         }
         confirmLabel="Delete Sale"

@@ -93,6 +93,9 @@ describe("dashboard", () => {
     expect(year.items.slice(0, 2)).toEqual(d.latestDueCollections.slice(0, 2));
     expect((await listDueCollectionsForDate(db, "2026-01-01", "2026-01-02")).items).toEqual([]);
     expect(d.todaySales).toBe(before.todaySales);
+    // The Dashboard's payment mix is all money received: sales and dues
+    const more = (key: "cash" | "bkash") => Number(d.todayByStatus[key]) - Number(before.todayByStatus[key]);
+    expect([more("bkash"), more("cash")]).toEqual([200, 300]);
     expect(d.latestMemos).toEqual(before.latestMemos);
   });
 

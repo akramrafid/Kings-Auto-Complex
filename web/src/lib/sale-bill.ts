@@ -31,6 +31,8 @@ export interface BillSourceRow {
   paymentStatus: PaymentStatus;
   accountHolder?: string;
   dueReference: string;
+  /** Collected on the Dues page since the sale. */
+  duesCollected?: string;
 }
 
 export type BillPrintMode = "customer" | "whole";
@@ -69,6 +71,8 @@ export interface EditableBillDraft {
   discountAmount: string;
   /** Null: paid in full, whatever the total becomes. */
   amountPaid: string | null;
+  /** Paid on the Dues page: printed, never saved from here. */
+  duesCollected: string;
   amountInWordsOverride: string | null;
   remarks: string;
   signoffHeadline: string;
@@ -296,6 +300,7 @@ export function buildDraftFromSource(
       vehicleReg: activeRow.carReg,
       items: buildLineItemsForSingleCar(activeRow),
       discountAmount: toDecimal(activeRow.discountAmount).toString(),
+      duesCollected: toDecimal(activeRow.duesCollected).toFixed(2),
       amountPaid: isPaidInFull ? null : toDecimal(activeRow.amountPaid).toFixed(2),
     };
   }
@@ -365,11 +370,12 @@ export function buildDraftFromSource(
         ? items
         : [{ id: nextId(), description: "Workshop Service", sublabel: "", qty: "1", rate: "0.00" }],
     discountAmount: totalDiscountAmt.toString(),
+    duesCollected: rows.reduce((sum, r) => sum.plus(toDecimal(r.duesCollected)), new Decimal(0)).toFixed(2),
     amountPaid: totalPaid.toFixed(2),
   };
 }
 
-export function billTotals(draft: Pick<EditableBillDraft, "items" | "discountAmount" | "amountPaid">) {
+export function billTotals(draft: Pick<EditableBillDraft, "items" | "discountAmount" | "amountPaid" | "duesCollected">) {
   const zero = new Decimal(0);
   const subtotal = draft.items
     .reduce((sum, item) => sum.plus(toDecimal(item.qty || "1").mul(toDecimal(item.rate || "0"))), zero)
@@ -377,8 +383,9 @@ export function billTotals(draft: Pick<EditableBillDraft, "items" | "discountAmo
   const discountAmt = Decimal.min(subtotal, Decimal.max(zero, toDecimal(draft.discountAmount).toDecimalPlaces(2)));
   const netPayable = Decimal.max(zero, subtotal.minus(discountAmt));
   const paid = draft.amountPaid === null ? netPayable : Decimal.max(zero, toDecimal(draft.amountPaid));
-  const due = Decimal.max(zero, netPayable.minus(paid));
-  return { subtotal, discountAmt, netPayable, paid, due, autoWords: takaToWords(netPayable) };
+  const collected = toDecimal(draft.duesCollected);
+  const due = Decimal.max(zero, netPayable.minus(paid).minus(collected));
+  return { subtotal, discountAmt, netPayable, paid, collected, due, autoWords: takaToWords(netPayable) };
 }
 
 export interface BillChanges {

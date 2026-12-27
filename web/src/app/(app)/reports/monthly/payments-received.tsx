@@ -93,7 +93,7 @@ export function PaymentsReceivedTable({
         {toDecimal(totals.methodNotRecorded).gt(0) ? (
           <tr>
             <td>
-              <StatusBadge status="due" label="Part paid on Due bills" />
+              <StatusBadge status="due" label="Part paid on Due / Unpaid bills" />
             </td>
             <td className="text-right num font-semibold">{formatTaka(totals.methodNotRecorded)}</td>
           </tr>
@@ -101,12 +101,6 @@ export function PaymentsReceivedTable({
         <tr>
           <td className="font-bold">Total Received (Sales + Dues Collected)</td>
           <td className="text-right num text-base font-bold">{formatTaka(totals.totalReceived)}</td>
-        </tr>
-        <tr>
-          <td>
-            <StatusBadge status="unpaid" label="Unpaid (Without Due)" />
-          </td>
-          <td className="text-right num font-semibold">{formatTaka(totals.unpaid)}</td>
         </tr>
       </tbody>
     </table>

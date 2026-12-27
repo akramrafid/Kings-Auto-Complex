@@ -109,6 +109,7 @@ export default async function SalesPage({
     end?: string;
     mobile?: string;
     registration?: string;
+    memo?: string;
   }>;
 }) {
   const session = await requirePageSession();
@@ -129,6 +130,7 @@ export default async function SalesPage({
 
   const mobile = params.mobile?.trim() ?? "";
   const registration = params.registration?.trim() ?? "";
+  const memoId = /^\d+$/.test(params.memo?.trim() ?? "") ? Number(params.memo) : 0;
 
   const todayData = tab === "today" ? await listSalesToday(db, today, page) : null;
   const rangeWindow = tab === "range" ? await resolveRange("sales_range") : null;
@@ -153,7 +155,7 @@ export default async function SalesPage({
       ? await listSalesByService(db, byServiceWindow)
       : null;
   const allData =
-    tab === "all" ? await listSalesAll(db, { mobile, registration, page }) : null;
+    tab === "all" ? await listSalesAll(db, { mobile, registration, memoId, page }) : null;
 
   return (
     <div>
@@ -374,6 +376,20 @@ export default async function SalesPage({
           <div className="space-y-4">
             <form method="GET" action="/sales" className="no-print kac-sheet p-3.5 flex flex-wrap items-end gap-3">
               <input type="hidden" name="tab" value="all" />
+              <div className="w-36">
+                <label htmlFor="sales-memo-search" className="block text-xs font-semibold mb-1" style={{ color: "var(--fg-secondary)" }}>
+                  Memo Number
+                </label>
+                <input
+                  id="sales-memo-search"
+                  name="memo"
+                  type="search"
+                  inputMode="numeric"
+                  defaultValue={memoId || ""}
+                  placeholder="e.g. 7650"
+                  className="kac-input kac-input-compact font-mono"
+                />
+              </div>
               <div className="flex-1 min-w-[180px]">
                 <label htmlFor="sales-mobile-search" className="block text-xs font-semibold mb-1" style={{ color: "var(--fg-secondary)" }}>
                   Search by Mobile Number
@@ -404,7 +420,7 @@ export default async function SalesPage({
                 <Search className="h-3.5 w-3.5" />
                 Search
               </button>
-              {mobile || registration ? (
+              {mobile || registration || memoId ? (
                 <Link href="/sales?tab=all" className="kac-btn kac-btn-secondary kac-btn-sm h-9">
                   Clear
                 </Link>

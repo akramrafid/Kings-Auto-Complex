@@ -391,7 +391,9 @@ export function WorkshopAssistant() {
                                 ...(r.paymentMix.account && Number(r.paymentMix.account) > 0
                                   ? ([["account", "Accounts Pay", r.paymentMix.account]] as const)
                                   : []),
-                                ["unpaid", "Unpaid", r.paymentMix.unpaid],
+                                ...(Number(r.paymentMix.methodNotRecorded) > 0
+                                  ? ([["due", "Part paid", r.paymentMix.methodNotRecorded]] as const)
+                                  : []),
                               ] as const
                             ).map(([key, label, amount]) => (
                               <div

@@ -78,6 +78,8 @@ export interface SaleListItem {
   accountHolder: AccountPayHolder | null;
   dueReference?: DueReference | null;
   dueTotal?: string | null;
+  /** Collected on the Dues page since the sale. */
+  dueReceived?: string | null;
 }
 
 export interface PaginatedSalesResult {
@@ -836,7 +838,7 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
 
   const staffMap = new Map<number, Array<{ id: number; name: string }>>();
   const serviceMap = new Map<number, Array<{ id: number; name: string; charge: string }>>();
-  const dueMap = new Map<number, { dueTotal: string; referenceName: DueReference | null }>();
+  const dueMap = new Map<number, { dueTotal: string; dueReceived: string; referenceName: DueReference | null }>();
   const saleIds = rows.map((r) => r.sale_id);
   const CHUNK_SIZE = 500;
   for (let i = 0; i < saleIds.length; i += CHUNK_SIZE) {
@@ -861,7 +863,8 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
         args: chunk,
       },
       {
-        sql: `SELECT d.memo_id_id AS sale_id, CAST(d.due_total AS TEXT) AS due_total, dm.reference_name
+        sql: `SELECT d.memo_id_id AS sale_id, CAST(d.due_total AS TEXT) AS due_total,
+                     CAST(d.due_received AS TEXT) AS due_received, dm.reference_name
               FROM main_dues d
               LEFT JOIN app_due_meta dm ON dm.due_id = d.due_id
               WHERE d.memo_id_id IN (${placeholders})
@@ -887,11 +890,13 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
     for (const l of (dueLinksRaw ?? []) as Array<{
       sale_id: number;
       due_total: string;
+      due_received: string;
       reference_name: string | null;
     }>) {
       if (!dueMap.has(l.sale_id)) {
         dueMap.set(l.sale_id, {
           dueTotal: toMoneyString(l.due_total),
+          dueReceived: toMoneyString(l.due_received),
           referenceName: isDueReference(l.reference_name) ? l.reference_name : null,
         });
       }
@@ -946,6 +951,7 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
       accountHolder: isAccountPayHolder(r.account_holder) ? r.account_holder : null,
       dueReference: dueInfo?.referenceName ?? null,
       dueTotal: dueInfo?.dueTotal ?? null,
+      dueReceived: dueInfo?.dueReceived ?? null,
     };
   });
 }
@@ -1057,20 +1063,24 @@ export async function listSalesRange(
 
 export async function listSalesAll(
   db: Db,
-  options: { mobile?: string; registration?: string; page?: number }
+  options: { mobile?: string; registration?: string; memoId?: number; page?: number }
 ): Promise<PaginatedSalesResult> {
   const mobile = options.mobile?.trim() ?? "";
   const reg = options.registration?.trim() ?? "";
+  const memoId = options.memoId ?? 0;
 
   const summary = (await db.get<{ c: number; total: number | string }>(
     `SELECT COUNT(*) AS c, COALESCE(SUM(sale_total), 0) AS total
      FROM main_sale
      WHERE (? = '' OR COALESCE(customer_name, '') LIKE '%' || ? || '%')
-       AND (? = '' OR COALESCE(car_reg, '') LIKE '%' || ? || '%')`,
+       AND (? = '' OR COALESCE(car_reg, '') LIKE '%' || ? || '%')
+       AND (? = 0 OR memo_id = ?)`,
     mobile,
     mobile,
     reg,
-    reg
+    reg,
+    memoId,
+    memoId
   )) ?? { c: 0, total: 0 };
 
   const totalPages = Math.max(1, Math.ceil(summary.c / PAGE_SIZE));
@@ -1089,12 +1099,15 @@ export async function listSalesAll(
      LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
      WHERE (? = '' OR COALESCE(s.customer_name, '') LIKE '%' || ? || '%')
        AND (? = '' OR COALESCE(s.car_reg, '') LIKE '%' || ? || '%')
+       AND (? = 0 OR s.memo_id = ?)
      ORDER BY s.memo_id DESC, s.sale_id ASC
      LIMIT ? OFFSET ?`,
     mobile,
     mobile,
     reg,
     reg,
+    memoId,
+    memoId,
     PAGE_SIZE,
     offset
   );
@@ -1270,6 +1283,8 @@ export interface RemovedSaleRecord {
   paymentStatus: string;
   dueReference: string | null;
   accountHolder: AccountPayHolder | null;
+  /** Due money collected on this sale before it was removed; it left the totals with the sale. */
+  dueCollected: string;
 }
 
 export interface LogRemovedSaleInput {
@@ -1303,6 +1318,24 @@ export interface RemovedSalesListResult {
   totalPaidRemoved: string;
 }
 
+async function dueCollectedOn(tx: DbExecutor, saleId: number): Promise<Decimal> {
+  const row = await tx.get<{ t: number | string }>(
+    "SELECT COALESCE(SUM(due_received), 0) AS t FROM main_dues WHERE memo_id_id = ?",
+    saleId
+  );
+  return toDecimal(row?.t);
+}
+
+/** The counter sheet can't show what was collected on the Dues page, so it must not erase it unseen. */
+async function refuseIfDueCollected(tx: DbExecutor, saleId: number): Promise<void> {
+  const collected = await dueCollectedOn(tx, saleId);
+  if (collected.gt(0)) {
+    throw new Error(
+      `৳ ${toMoneyString(collected)} of this car's due is already collected on the Dues page. To remove it anyway, delete it in Sales Ledger.`
+    );
+  }
+}
+
 async function insertRemovedSaleTx(tx: DbExecutor, input: LogRemovedSaleInput): Promise<number> {
   const cleanReason = input.reason.trim();
   if (cleanReason.length < 2) {
@@ -1318,9 +1351,9 @@ async function insertRemovedSaleTx(tx: DbExecutor, input: LogRemovedSaleInput): 
        source, memo_id, sale_id, sale_date, removed_date, removed_time, removed_at,
        removed_by, reason, customer_mobile, car_name, color, car_reg,
        service_names, staff_names, gross_total, discount_amount, amount_paid,
-       payment_status, due_reference, account_holder
+       payment_status, due_reference, account_holder, due_collected
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     input.source,
     input.memoId && input.memoId > 0 ? input.memoId : null,
     input.saleId && input.saleId > 0 ? input.saleId : null,
@@ -1341,7 +1374,8 @@ async function insertRemovedSaleTx(tx: DbExecutor, input: LogRemovedSaleInput): 
     toMoneyString(toDecimal(input.amountPaid ?? 0)),
     (input.paymentStatus ?? "unpaid").trim().toLowerCase() || "unpaid",
     input.dueReference && isDueReference(input.dueReference) ? input.dueReference : null,
-    input.accountHolder && isAccountPayHolder(input.accountHolder) ? input.accountHolder : null
+    input.accountHolder && isAccountPayHolder(input.accountHolder) ? input.accountHolder : null,
+    toMoneyString(input.saleId ? await dueCollectedOn(tx, input.saleId) : 0)
   );
   return res.lastInsertRowid;
 }
@@ -1384,7 +1418,10 @@ export async function uncountSheetRow(
 ): Promise<{ nextMemoId: number; sheetRev: number }> {
   return runTransaction(db, async (tx) => {
     const liveId = await liveIdOfSheetRow(tx, "sales", ref);
-    if (liveId !== null) await deleteSaleRowTx(tx, liveId);
+    if (liveId !== null) {
+      await refuseIfDueCollected(tx, liveId);
+      await deleteSaleRowTx(tx, liveId);
+    }
     const sheetRev = await linkSheetRow(tx, "sales", ref.sheetKey, null);
     return { nextMemoId: await getNextMemoId(tx), sheetRev };
   });
@@ -1402,6 +1439,7 @@ export async function removeCounterRowAndLog(
   return runTransaction(db, async (tx) => {
     const claimed = await claimSheetRows(tx, "sales", [input]);
     const saleId = input.sheetKey ? claimed.get(input.sheetKey) : input.saleId;
+    if (saleId) await refuseIfDueCollected(tx, saleId);
     const removedId = await insertRemovedSaleTx(tx, {
       ...input,
       saleId,
@@ -1625,12 +1663,13 @@ export async function listRemovedSales(
     payment_status: string;
     due_reference: string | null;
     account_holder: string | null;
+    due_collected: string | null;
   }>(
     `SELECT
        id, source, memo_id, sale_id, sale_date, removed_date, removed_time, removed_at,
        removed_by, reason, customer_mobile, car_name, color, car_reg,
        service_names, staff_names, gross_total, discount_percent, discount_amount, amount_paid,
-       payment_status, due_reference, account_holder
+       payment_status, due_reference, account_holder, due_collected
      FROM app_removed_sale
      ${whereClause}
      ORDER BY removed_date DESC, id DESC
@@ -1673,6 +1712,7 @@ export async function listRemovedSales(
       paymentStatus: r.payment_status,
       dueReference: r.due_reference,
       accountHolder: isAccountPayHolder(r.account_holder) ? r.account_holder : null,
+      dueCollected: toMoneyString(r.due_collected ?? 0),
     };
   });
 

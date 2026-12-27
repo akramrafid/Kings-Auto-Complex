@@ -301,12 +301,22 @@ export async function updateExpense(
   costId: number,
   input: { costName: string; costAmount: string | number }
 ): Promise<void> {
-  await db.run(
-    "UPDATE main_cost SET cost_name = ?, cost_amount = ? WHERE cost_id = ?",
-    input.costName.trim() || null,
-    toMoneyNumber(input.costAmount),
-    costId
-  );
+  const costName = input.costName.trim();
+  await runTransaction(db, async (tx) => {
+    await tx.run(
+      "UPDATE main_cost SET cost_name = ?, cost_amount = ? WHERE cost_id = ?",
+      costName || null,
+      toMoneyNumber(input.costAmount),
+      costId
+    );
+    // Still on the open sheet: Confirm & Save would otherwise put the old amount back
+    await tx.run(
+      `INSERT OR REPLACE INTO app_sheet_row (sheet, row_key, live_id, data)
+       SELECT sheet, row_key, live_id, ? FROM app_sheet_row WHERE sheet = 'expenses' AND live_id = ?`,
+      JSON.stringify({ costName, costAmount: toMoneyString(input.costAmount) }),
+      costId
+    );
+  });
 }
 
 export async function deleteExpense(db: Db, costId: number): Promise<void> {

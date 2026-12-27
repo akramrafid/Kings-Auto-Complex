@@ -88,6 +88,7 @@ export async function loadSheet(db: Db, sheet: SheetName, since = 0): Promise<Sh
       })
     ),
     today,
+    todayDate: todayInDhaka(),
   };
 }
 

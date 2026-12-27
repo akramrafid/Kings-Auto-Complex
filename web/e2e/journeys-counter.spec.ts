@@ -660,12 +660,29 @@ test("a part payment stays when a service is added to the car", async ({ page })
   await removeCar(page);
 });
 
+test("a paid car without a color says what is missing, and is counted once it has one", async ({ page }) => {
+  await page.goto("/sales/new");
+  await page.getByLabel("Row 1 Car Name").fill("Colorless Car");
+  await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
+  await pick(page, "Row 1 Payment Status", "bKash Paid");
+  await expect(main(page).getByText("Not counted: add color")).toBeVisible();
+  await expect(main(page)).toContainText("1 paid car (৳ 500.00) not on Dashboard yet");
+  // The note doesn't push the row's buttons off the sheet
+  const sheet = (await main(page).locator("table").first().locator("..").boundingBox())!;
+  const remove = (await page.getByRole("button", { name: "Remove row 1" }).boundingBox())!;
+  expect(remove.x + remove.width).toBeLessThanOrEqual(sheet.x + sheet.width);
+  await pick(page, "Row 1 Vehicle Color", "Black");
+  await expect(main(page).getByText("Counted", { exact: true })).toBeVisible();
+  await expect(main(page)).not.toContainText("not on Dashboard yet");
+  await removeCar(page);
+});
+
 test("a paid car the server didn't take says so, and is counted when the page is opened again", async ({ page }) => {
   await page.route("**/api/sales/live", (route) => route.abort());
   await fillCar(page, "Offline Car");
   await pick(page, "Row 1 Payment Status", "Cash Paid");
   await expect(main(page).getByText("Not saved yet, retrying")).toBeVisible();
-  await expect(main(page).getByText("Fill car & service")).toBeHidden();
+  await expect(main(page).getByText("Not counted")).toBeHidden(); // nothing is missing on the row
 
   await page.unroute("**/api/sales/live");
   await page.goto("/sales");
@@ -802,4 +819,58 @@ test("auto-saves expenses live when clicking Add Row, persists across visits, an
   // Confirm zero double-counting: exactly 1 row for each expense
   await expect(main(page).locator("tr", { hasText: "Live Workshop Electricity" })).toHaveCount(1);
   await expect(main(page).locator("tr", { hasText: "Live Microfiber Cloth" })).toHaveCount(1);
+});
+
+test("search opens the one memo, and a due paid later shows on the ledger, the invoice and the delete warning", async ({ page }) => {
+  await page.goto("/sales/new");
+  await page.getByLabel("Row 1 Car Name").fill("Paid Later Car");
+  await pick(page, "Row 1 Vehicle Color", /^White$/);
+  await pick(page, "Row 1 Service", /Full Wash \(Sedan\)/);
+  const memo = (await main(page).getByText(/^#\d+$/).first().innerText()).trim().slice(1);
+  await page.getByRole("button", { name: "Confirm & Save" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm & Save Memo" }).click();
+  await expect(page).toHaveURL(/\/sales\?tab=today/);
+
+  await page.goto("/dues");
+  const due = main(page).locator("tr", { hasText: "Paid Later Car" });
+  await due.getByRole("button", { name: "Full" }).click();
+  await due.getByRole("button", { name: "Receive" }).click();
+  await expect(main(page).locator("tr", { hasText: "Paid Later Car" }).getByRole("button", { name: "Receive" })).toHaveCount(0);
+
+  await page.goto("/sales?tab=all");
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type(memo);
+  await page.getByRole("button", { name: new RegExp(`Memo #${memo}`) }).click();
+  await expect(page).toHaveURL(`/sales?tab=all&memo=${memo}`);
+  await expect(main(page).locator("tbody tr")).toHaveCount(1);
+  const ledgerRow = memoRows(page, `#${memo}`);
+  await expect(ledgerRow).toContainText("Paid Later Car");
+  await expect(ledgerRow).toContainText("Due Paid");
+  await ledgerRow.getByRole("button", { name: /^Print invoice/ }).click();
+  await expect(page.locator("article")).toContainText("Due paid later");
+  await expect(page.locator("article")).toContainText("Total paid");
+  await page.keyboard.press("Escape");
+  await ledgerRow.getByRole("button", { name: /^Delete sale/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("due was already collected");
+});
+
+test("a counter sheet that isn't dated today says so, and can be moved to today while nothing on it is counted", async ({ page, request }) => {
+  const day = today();
+  const key = `${Date.now()}-e2eolddate`;
+  const save = await request.post("/api/sheets/expenses", {
+    data: { date: "2026-01-05", setDate: true, rows: [{ key, rev: null, data: { costName: "Left overnight", costAmount: "" } }], removed: [] },
+  });
+  expect(save.ok()).toBe(true);
+  await page.goto("/expenses/new");
+  await expect(main(page)).toContainText("This sheet is dated 05 Jan 2026, but today is");
+  await page.getByRole("button", { name: "Change to today" }).click();
+  await expect(main(page)).not.toContainText("This sheet is dated");
+  await expect(page.getByLabel("Expense Date")).toHaveValue(day);
+});
+
+test("Month-to-Month can go back a year", async ({ page }) => {
+  await page.goto("/reports/month-to-month");
+  const year = Number(today().slice(0, 4));
+  await page.getByRole("navigation", { name: "Year" }).getByRole("link", { name: String(year - 1) }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(String(year - 1));
 });

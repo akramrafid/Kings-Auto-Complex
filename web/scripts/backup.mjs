@@ -27,11 +27,11 @@ async function copyFromTurso(cloud, target) {
 
   const db = new DatabaseSync(target, { enableForeignKeyConstraints: false });
   try {
+    db.exec("BEGIN"); // before the tables: saving each one to disk takes so long that Turso hangs up
     db.exec(schema.map((s) => s.sql).join(";\n"));
     // The one table of its own that the old Django app can't start without
     db.exec("CREATE TABLE django_session (session_key varchar(40) NOT NULL PRIMARY KEY, session_data text NOT NULL, expire_date datetime NOT NULL)");
     const before = await state();
-    db.exec("BEGIN");
     for (const table of tables) {
       let last = -1;
       for (;;) {

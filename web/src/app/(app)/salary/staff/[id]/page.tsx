@@ -105,7 +105,7 @@ export default async function StaffSalaryReportPage({
               <th>Payment ID</th>
               <th>Date</th>
               <th className="text-right">Amount</th>
-              <th>Status at Entry</th>
+              <th>Status</th>
             </tr>
           </thead>
           <tbody>
@@ -119,7 +119,14 @@ export default async function StaffSalaryReportPage({
               summary.payments.map((p) => (
                 <tr key={p.salaryId}>
                   <td className="font-mono text-xs">#{p.salaryId}</td>
-                  <td className="num text-xs">{formatDateDisplay(p.salaryDate)}</td>
+                  <td className="num text-xs">
+                    {formatDateDisplay(p.salaryDate)}
+                    {p.period ? (
+                      <div className="text-[11px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
+                        For {formatDateDisplay(p.period.startDate)} – {formatDateDisplay(p.period.endDate)}
+                      </div>
+                    ) : null}
+                  </td>
                   <td className="text-right num font-semibold">{formatTaka(p.amount)}</td>
                   <td>
                     <StatusBadge

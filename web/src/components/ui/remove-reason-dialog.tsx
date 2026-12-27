@@ -14,6 +14,8 @@ interface RemoveReasonDialogProps {
   open: boolean;
   title: string;
   summary?: string;
+  /** What else is lost with this entry. */
+  warning?: string;
   confirmLabel?: string;
   pending?: boolean;
   onConfirm: (reason: string) => void;
@@ -28,6 +30,7 @@ export function RemoveReasonDialog(props: RemoveReasonDialogProps) {
 function RemoveReasonDialogOpen({
   title,
   summary,
+  warning,
   confirmLabel = "Remove & Log",
   pending = false,
   onConfirm,
@@ -166,6 +169,20 @@ function RemoveReasonDialogOpen({
 
         {/* Precision Form Body */}
         <div className="px-5 py-4 space-y-3.5">
+          {warning ? (
+            <div
+              role="alert"
+              className="rounded-lg border px-3 py-2 flex items-start gap-2 text-xs font-semibold"
+              style={{
+                backgroundColor: "var(--danger-soft)",
+                borderColor: "var(--status-unpaid-bd)",
+                color: "var(--danger-fg)",
+              }}
+            >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{warning}</span>
+            </div>
+          ) : null}
           <div>
             <div className="flex items-center justify-between gap-2 mb-2">
               <label

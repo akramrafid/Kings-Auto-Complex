@@ -66,6 +66,11 @@ export function SalaryListClient({ items }: { items: SalaryRecord[] }) {
                     </td>
                     <td className="num text-xs whitespace-nowrap">
                       {formatDateDisplay(sal.salaryDate)}
+                      {sal.period ? (
+                        <div className="text-[11px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
+                          For {formatDateDisplay(sal.period.startDate)} – {formatDateDisplay(sal.period.endDate)}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="font-medium">
                       <Link

@@ -27,7 +27,7 @@ export default async function EditSalaryPage({
   ]);
   if (!salary) notFound();
 
-  const period = defaultSalaryPeriod(salary.salaryDate || todayInDhaka());
+  const period = salary.period ?? defaultSalaryPeriod(salary.salaryDate || todayInDhaka());
 
   return (
     <div>

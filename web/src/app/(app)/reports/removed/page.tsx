@@ -424,6 +424,11 @@ export default async function RemovedDataPage({
                       <div className="text-[11px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
                         Paid: {formatTaka(item.amountPaid)}
                       </div>
+                      {Number(item.dueCollected) > 0 ? (
+                        <div className="text-[11px] mt-0.5 font-semibold" style={{ color: "var(--danger-fg)" }}>
+                          Due collected: {formatTaka(item.dueCollected)}
+                        </div>
+                      ) : null}
                     </td>
 
                     <td className="align-top whitespace-nowrap">

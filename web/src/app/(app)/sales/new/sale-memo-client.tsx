@@ -57,6 +57,7 @@ import { PaymentStatusSelect } from "@/components/ui/payment-status-select";
 import { PremiumSelect, type PremiumSelectOption } from "@/components/ui/premium-select";
 import { RemoveReasonDialog } from "@/components/ui/remove-reason-dialog";
 import { SaleBillPrintModal } from "@/components/ui/sale-bill-print-modal";
+import { SheetDateNotice } from "@/components/ui/sheet-date-notice";
 import type { BillChanges, BillPrintMode, BillSourceRow } from "@/lib/sale-bill";
 import { useToast } from "@/components/ui/toast";
 import { ServiceDialog, type ServiceOption } from "./service-dialog";
@@ -296,6 +297,20 @@ function buildValidatedRowPayload(r: MemoRowState) {
   };
 }
 
+/** What keeps a paid row from being counted, in words for the row's own message. */
+function missingToCount(r: MemoRowState): string {
+  if (buildValidatedRowPayload(r)) return "";
+  const missing = [
+    !r.carName.trim() && "car name",
+    !(r.isCustomColor ? r.customColor : r.color).trim() && "color",
+    !r.serviceId && r.extraServiceIds.length === 0 && "service",
+    !r.staffId && r.extraStaffIds.length === 0 && "staff",
+    r.customerMobile.trim() !== "01" && !/^01\d{9}$/.test(r.customerMobile.trim()) && "11-digit mobile",
+    r.paymentStatus === "account" && !isAccountPayHolder(r.accountHolder) && "account holder",
+  ].filter(Boolean);
+  return missing.join(", ") || "correct amounts";
+}
+
 function computeRow(row: MemoRowState) {
   const gross = Decimal.max(0, toDecimal(row.grossTotal));
   const discAmt = Decimal.min(gross, Decimal.max(0, toDecimal(row.discountAmount).toDecimalPlaces(2)));
@@ -351,6 +366,7 @@ export function SaleMemoClient({
     asExtra: boolean;
   } | null>(null);
   const [saleDate, setSaleDate] = useState(initialDate);
+  const [todayDate, setTodayDate] = useState(initialDate);
   const [baseNextMemoId, setBaseNextMemoId] = useState(nextMemoId);
   const [dirty, setDirty] = useState(false);
   const [invalidKeys, setInvalidKeys] = useState<Set<string>>(new Set());
@@ -811,6 +827,7 @@ export function SaleMemoClient({
       stop = sheet.start({
         onRemote: (change) => handlersRef.current.takeRemote(change),
         onToday: (figures) => handlersRef.current.takeToday(figures),
+        onTodayDate: setTodayDate,
         onSaved: () => handlersRef.current.persistDraft(),
       });
     });
@@ -1229,6 +1246,8 @@ export function SaleMemoClient({
     let due = new Decimal(0);
     let serviceCount = 0;
     let liveCount = 0;
+    let uncountedCount = 0;
+    let uncountedPaid = new Decimal(0);
     let incompleteDueCount = 0;
     let incompleteAccountCount = 0;
     const byChannel: Record<"cash" | "bkash" | "nagad" | "card" | "account", Decimal> = {
@@ -1253,6 +1272,10 @@ export function SaleMemoClient({
       due = due.plus(c.due);
       serviceCount += (r.serviceId ? 1 : 0) + r.extraServiceIds.length;
       if (r.saleId !== null) liveCount += 1;
+      else if (isPaidStatus(r.paymentStatus) && missingToCount(r)) {
+        uncountedCount += 1;
+        uncountedPaid = uncountedPaid.plus(c.paid);
+      }
       if (
         r.paymentStatus === "due" &&
         (!isDueReference(r.dueReference) || !isValidDueBillImage(r.dueBillImage))
@@ -1277,6 +1300,8 @@ export function SaleMemoClient({
       due,
       serviceCount,
       liveCount,
+      uncountedCount,
+      uncountedPaid,
       incompleteDueCount,
       incompleteAccountCount,
       byChannel,
@@ -1285,7 +1310,7 @@ export function SaleMemoClient({
   }, [rows]);
 
   const activeDueCollections =
-    saleDate === initialDate && todayDueCollections && todayDueCollections.items.length > 0
+    saleDate === todayDate && todayDueCollections && todayDueCollections.items.length > 0
       ? todayDueCollections
       : null;
   const dueAddedTotal = activeDueCollections
@@ -1293,7 +1318,7 @@ export function SaleMemoClient({
     : new Decimal(0);
   const combinedRegisterTotal = totals.paid.plus(dueAddedTotal);
   // Today = sales not on this sheet + this sheet (while it is dated today); profit matches the Dashboard.
-  const todaySalesTotal = toDecimal(today?.otherSales).plus(saleDate === initialDate ? totals.paid : 0);
+  const todaySalesTotal = toDecimal(today?.otherSales).plus(saleDate === todayDate ? totals.paid : 0);
   const todaySalaries = toDecimal(today?.salaries);
   const todayExpensesTotal = toDecimal(today?.expenses).plus(todaySalaries);
   const todayNetProfit = todaySalesTotal.plus(toDecimal(today?.duesReceived)).minus(todayExpensesTotal);
@@ -1517,14 +1542,37 @@ export function SaleMemoClient({
         }`,
         "success"
       );
-      return latestDate === initialDate
+      return latestDate === todayDate
         ? "/sales?tab=today"
         : `/sales?tab=range&start=${latestDate}&end=${latestDate}`;
     });
   };
 
+  const changeDate = (nextDate: string) => {
+    saleDateRef.current = nextDate;
+    setSaleDate(nextDate);
+    setInvalidKeys((prev) => {
+      if (!prev.has("saleDate")) return prev;
+      const next = new Set(prev);
+      next.delete("saleDate");
+      return next;
+    });
+    setDirty(true);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      for (const r of rowsRef.current) {
+        if (r.saleId !== null) syncRowNow(r.uid);
+      }
+    }
+  };
+
   return (
     <div className="space-y-4">
+      <SheetDateNotice
+        date={saleDate}
+        today={todayDate}
+        hasCounted={totals.liveCount > 0}
+        onUseToday={() => changeDate(todayDate)}
+      />
       {/* Memo Header Specification Bar */}
       <div className="kac-sheet p-4 flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-wrap items-end gap-4">
@@ -1540,22 +1588,7 @@ export function SaleMemoClient({
               id="sale-date"
               value={saleDate}
               invalid={invalidKeys.has("saleDate")}
-              onChange={(nextDate) => {
-                saleDateRef.current = nextDate;
-                setSaleDate(nextDate);
-                setInvalidKeys((prev) => {
-                  if (!prev.has("saleDate")) return prev;
-                  const next = new Set(prev);
-                  next.delete("saleDate");
-                  return next;
-                });
-                setDirty(true);
-                if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
-                  for (const r of rowsRef.current) {
-                    if (r.saleId !== null) syncRowNow(r.uid);
-                  }
-                }
-              }}
+              onChange={changeDate}
               compact
               className="w-44"
               required
@@ -1978,7 +2011,7 @@ export function SaleMemoClient({
                               onChange={(status) => handleStatusChange(row.uid, status)}
                             />
                           </div>
-                          <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
                             <div className="min-w-0">
                               {row.syncState === "error" &&
                               (isPaidStatus(row.paymentStatus) ? buildValidatedRowPayload(row) : row.saleId !== null) ? (
@@ -1996,6 +2029,13 @@ export function SaleMemoClient({
                                   >
                                     Counting...
                                   </span>
+                                ) : missingToCount(row) ? (
+                                  <span
+                                    className="text-[11px] font-semibold leading-tight block"
+                                    style={{ color: "var(--danger-fg)" }}
+                                  >
+                                    {row.saleId === null ? "Not counted" : "Change not saved"}: add {missingToCount(row)}
+                                  </span>
                                 ) : row.saleId !== null ? (
                                   <span
                                     className="inline-flex items-center gap-1 text-[11px] font-semibold"
@@ -2011,9 +2051,9 @@ export function SaleMemoClient({
                                 ) : (
                                   <span
                                     className="text-[11px] font-medium leading-tight block"
-                                    style={{ color: "var(--gold-text)" }}
+                                    style={{ color: "var(--fg-muted)" }}
                                   >
-                                    Fill car &amp; service
+                                    Counting...
                                   </span>
                                 )
                               ) : row.paymentStatus === "due" ? (
@@ -2602,6 +2642,12 @@ export function SaleMemoClient({
                   </span>
                 ) : null}
               </div>
+              {totals.uncountedCount > 0 ? (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#FCA5A5]">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {totals.uncountedCount} paid car{totals.uncountedCount === 1 ? "" : "s"} ({formatTaka(totals.uncountedPaid)}) not on Dashboard yet: see the red note on the row
+                </span>
+              ) : null}
               {totals.liveCount > 0 ? (
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#6ee7b7]">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#34d399]" aria-hidden="true" />

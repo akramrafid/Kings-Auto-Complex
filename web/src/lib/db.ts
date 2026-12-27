@@ -38,7 +38,7 @@ const globalForDb = globalThis as unknown as {
   __kacInitPromise?: Promise<Db>;
 };
 
-const APP_SCHEMA_VERSION = "v11-shared-sheet";
+const APP_SCHEMA_VERSION = "v12-salary-period";
 
 const PERF_INDEXES_SQL = `
   CREATE INDEX IF NOT EXISTS idx_kac_sale_date ON main_sale(sale_date, payment_status, sale_total);
@@ -159,6 +159,13 @@ const APP_SCHEMA_SQL = `
     UNIQUE (sheet, row_key)
   );
 
+  -- The payroll period a salary payment was made for. Payments from before this was kept have no row.
+  CREATE TABLE IF NOT EXISTS app_salary_period (
+    salary_id INTEGER PRIMARY KEY REFERENCES main_salary(salary_id) ON DELETE CASCADE,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS app_removed_sale (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source TEXT NOT NULL DEFAULT 'counter' CHECK (source IN ('counter', 'ledger')),
@@ -182,7 +189,8 @@ const APP_SCHEMA_SQL = `
     amount_paid TEXT NOT NULL DEFAULT '0.00',
     payment_status TEXT NOT NULL DEFAULT 'unpaid',
     due_reference TEXT,
-    account_holder TEXT
+    account_holder TEXT,
+    due_collected TEXT
   );
 
   CREATE INDEX IF NOT EXISTS idx_app_removed_sale_date ON app_removed_sale(removed_date DESC, id DESC);
@@ -486,6 +494,11 @@ export async function ensureAppSchema(db: Db): Promise<void> {
   }
   try {
     await db.exec("ALTER TABLE app_removed_sale ADD COLUMN discount_amount TEXT;");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db.exec("ALTER TABLE app_removed_sale ADD COLUMN due_collected TEXT;");
   } catch {
     // Column already exists
   }

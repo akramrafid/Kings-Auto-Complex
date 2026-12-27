@@ -219,9 +219,7 @@ export function CommandSearch() {
                       key={m.memoId}
                       type="button"
                       onClick={() =>
-                        navigate(
-                          `/sales?tab=all&mobile=${encodeURIComponent(m.customerMobile || "")}&registration=${encodeURIComponent(m.carReg || "")}`
-                        )
+                        navigate(`/sales?tab=all&memo=${m.memoId}`)
                       }
                       className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-sm hover:bg-[var(--bg-subtle)] cursor-pointer"
                     >

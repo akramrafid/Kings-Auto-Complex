@@ -55,7 +55,7 @@ export function ProfitTrajectoryChart({ series }: { series: DashboardMonthPoint[
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 num">
           <div>
             <span className="mr-1.5" style={{ color: "var(--fg-muted)" }}>
-              Gross Sales
+              Sales
             </span>
             <strong style={{ color: "var(--fg-primary)" }}>
               {formatTaka(activePoint ? activePoint.sales : summary.totalSales)}
@@ -202,7 +202,7 @@ export function ProfitTrajectoryChart({ series }: { series: DashboardMonthPoint[
                 fill={isActive ? "var(--bg-subtle)" : "transparent"}
               />
 
-              {/* Gross Sales Bar */}
+              {/* Sales Bar */}
               <rect
                 x={salesX}
                 y={172 - salesHeight}
@@ -363,7 +363,7 @@ export function ProfitTrajectoryChart({ series }: { series: DashboardMonthPoint[
               className="h-2.5 w-2.5 rounded-[3px] inline-block"
               style={{ backgroundColor: "var(--chart-sales-bar)" }}
             />
-            Gross Counter Sales
+            Counter Sales
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span

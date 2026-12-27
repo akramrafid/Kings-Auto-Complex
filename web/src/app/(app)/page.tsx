@@ -126,7 +126,7 @@ export default async function DashboardPage() {
     { key: "nagad", label: "Nagad", amount: toDecimal(data.todayByStatus.nagad), color: "#f26522" },
     { key: "card", label: "Card", amount: toDecimal(data.todayByStatus.card), color: "#3b82f6" },
     { key: "account", label: "Accounts", amount: toDecimal(data.todayByStatus.account), color: "#2185d5" },
-    { key: "unpaid", label: "Unpaid", amount: toDecimal(data.todayByStatus.unpaid), color: "#ef4444" },
+    { key: "part", label: "Part paid", amount: toDecimal(data.todayByStatus.methodNotRecorded), color: "#f59e0b" },
   ];
   // A due payment goes above the first memo that isn't newer than it; older ones have scrolled off the list
   const memos = data.latestMemos;
@@ -154,7 +154,7 @@ export default async function DashboardPage() {
             </span>
           </div>
           <InteractiveHoverButton
-            href="/reports/monthly"
+            href={`/reports/monthly?start=${data.monthRange.startDate}&end=${data.monthRange.endDate}`}
             text="Monthly Statement"
             tone="obsidian-gold"
           />
@@ -201,7 +201,7 @@ export default async function DashboardPage() {
         <div className="px-5 sm:px-6 py-3 border-t border-white/[0.08] bg-black/25 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
             <span className="font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#A29F96]">
-              Settlement Mix
+              Received Today (Sales + Dues)
             </span>
             {channelEntries.map((c) => (
               <span key={c.key} className="inline-flex items-center gap-1.5 num">

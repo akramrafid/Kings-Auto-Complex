@@ -14,6 +14,7 @@ import { formatTaka, toDecimal } from "@/lib/money";
 import { createExpensesAction } from "@/app/actions/expenses";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DatePickerField } from "@/components/ui/calendar-range-select";
+import { SheetDateNotice } from "@/components/ui/sheet-date-notice";
 import { useToast } from "@/components/ui/toast";
 
 type LiveResult = { ok: true; costId: number; sheetRev: number } | { ok: false; error: string };
@@ -75,6 +76,7 @@ export function NewExpenseClient({
   const uidRef = useRef(2);
   const [sheet] = useState(() => new SharedSheet("expenses", initialSheet));
   const [costDate, setCostDate] = useState(today);
+  const [todayDate, setTodayDate] = useState(today);
   const [rows, setRows] = useState<ExpenseRow[]>(() => [makeBlankRow(1)]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isPending, save] = useSave();
@@ -340,6 +342,7 @@ export function NewExpenseClient({
       }
       stop = sheet.start({
         onRemote: (change) => handlersRef.current.takeRemote(change),
+        onTodayDate: setTodayDate,
         onSaved: () => handlersRef.current.persistDraft(),
       });
     });
@@ -505,14 +508,32 @@ export function NewExpenseClient({
       clearExpenseSheetDraft();
       lastSyncedSigRef.current.clear();
       toast(`Saved ${res.count} expense entry(s) totaling ${formatTaka(grandTotal)}.`, "success");
-      return latestDate === today
+      return latestDate === todayDate
         ? "/expenses?tab=today"
         : `/expenses?tab=range&start=${latestDate}&end=${latestDate}`;
     });
   };
 
+  const changeDate = (nextDate: string) => {
+    costDateRef.current = nextDate;
+    setCostDate(nextDate);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      for (const r of rowsRef.current) {
+        if (r.costId !== null && toDecimal(r.costAmount).gt(0)) {
+          queueRowSync(r.uid, false);
+        }
+      }
+    }
+  };
+
   return (
     <form onSubmit={validateAndConfirm} noValidate className="space-y-4 max-w-3xl">
+      <SheetDateNotice
+        date={costDate}
+        today={todayDate}
+        hasCounted={liveCount > 0}
+        onUseToday={() => changeDate(todayDate)}
+      />
       <div className="kac-sheet p-4 flex flex-wrap items-end justify-between gap-4">
         <div>
           <label
@@ -525,20 +546,7 @@ export function NewExpenseClient({
           <DatePickerField
             id="exp-date"
             value={costDate}
-            onChange={(nextDate) => {
-              costDateRef.current = nextDate;
-              setCostDate(nextDate);
-              if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
-                for (const r of rowsRef.current) {
-                  if (
-                    r.costId !== null &&
-                    toDecimal(r.costAmount).gt(0)
-                  ) {
-                    queueRowSync(r.uid, false);
-                  }
-                }
-              }
-            }}
+            onChange={changeDate}
             required
             compact
             className="w-44"

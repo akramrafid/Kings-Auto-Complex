@@ -1070,6 +1070,13 @@ export function SaleBillPrintModal({
                     {formatTaka(totals.paid)}
                   </span>
                 </div>
+
+                {totals.collected.gt(0) ? (
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-[#68645c]">Due paid later</span>
+                    <span className="font-mono font-semibold text-[#111214]">{formatTaka(totals.collected)}</span>
+                  </div>
+                ) : null}
               </div>
 
               {/* Signature Rounded Solid Forged-Brass Callout Pill (mirrors reference violet block) */}
