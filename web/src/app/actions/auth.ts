@@ -25,6 +25,7 @@ const loginSchema = z.object({
   username: z.string().trim().min(1, "Enter your username.").max(100, "Username is too long."),
   password: z.string().min(1, "Enter your password.").max(128, "Password is too long."),
   next: z.string().optional(),
+  touchOnly: z.literal("1").optional().catch(undefined),
 });
 
 export interface LoginActionState {
@@ -39,6 +40,7 @@ export async function loginAction(
     username: formData.get("username"),
     password: formData.get("password"),
     next: formData.get("next") || undefined,
+    touchOnly: formData.get("touchOnly") || undefined,
   });
 
   if (!parsed.success) {
@@ -62,7 +64,9 @@ export async function loginAction(
   }
 
   await clearLoginRateLimit(db, key);
-  const readOnly = user.allowMobileWrite ? false : isMobileOrTabletHeaders(await headers());
+  // A phone set to "Desktop site" sends a PC's headers, so the sign-in page also says when there is no mouse
+  const isPhone = parsed.data.touchOnly === "1" || isMobileOrTabletHeaders(await headers());
+  const readOnly = !user.allowMobileWrite && isPhone;
   const { token, expiresAt } = await createSessionRecord(db, user.id, { readOnly });
   await setSessionCookie(token, expiresAt);
 

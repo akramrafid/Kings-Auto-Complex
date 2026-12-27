@@ -1,5 +1,4 @@
 import React from "react";
-import { ACCOUNT_PAY_HOLDERS } from "@/lib/constants";
 import { requirePageSession } from "@/lib/auth";
 import {
   formatDateDisplay,
@@ -10,11 +9,11 @@ import {
 import { getDb } from "@/lib/db";
 import { formatTaka, toDecimal } from "@/lib/money";
 import { getReportRangePref } from "@/server/prefs";
-import { getMonthlyStatement } from "@/server/reports";
+import { getMonthlyStatement, getPaymentsReceived } from "@/server/reports";
 import { PageHeader } from "@/components/ui/page-header";
 import { DateRangeBar } from "@/components/ui/date-range-bar";
 import { PrintLetterhead } from "@/components/ui/print-letterhead";
-import { StatusBadge } from "@/components/ui/status-badge";
+import { PaymentsReceivedTable } from "./payments-received";
 
 export const metadata = { title: "Monthly Statement" };
 
@@ -32,7 +31,10 @@ export default async function MonthlyStatementPage({
 
   const { startDate, endDate } = resolveDateRangeParams(params, saved);
 
-  const stmt = await getMonthlyStatement(db, { startDate, endDate, today });
+  const [stmt, received] = await Promise.all([
+    getMonthlyStatement(db, { startDate, endDate, today }),
+    getPaymentsReceived(db, today),
+  ]);
   const monthlyProfitDec = toDecimal(stmt.monthlyProfit);
   const todayProfitDec = toDecimal(stmt.todayProfit);
 
@@ -126,7 +128,7 @@ export default async function MonthlyStatementPage({
           </table>
         </div>
 
-        {/* Balanced 5-row Reconciliation & Payment Breakdown */}
+        {/* Reconciliation & Payment Breakdown */}
         <div className="grid grid-cols-1 md:grid-cols-2 border break-inside-avoid" style={{ borderColor: "var(--border-subtle)" }}>
           <div className="border-b md:border-b-0 md:border-r" style={{ borderColor: "var(--border-subtle)" }}>
             <table className="kac-table">
@@ -181,82 +183,7 @@ export default async function MonthlyStatementPage({
           </div>
 
           <div>
-            <table className="kac-table">
-              <thead>
-                <tr>
-                  <th colSpan={2}>Today&apos;s Sales by Payment Status ({formatDateDisplay(today)})</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>
-                    <StatusBadge status="unpaid" label="Unpaid (Without Due)" />
-                  </td>
-                  <td className="text-right num font-semibold">
-                    {formatTaka(stmt.todayByStatus.unpaid)}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    <StatusBadge status="cash" label="Cash" />
-                  </td>
-                  <td className="text-right num font-semibold">
-                    {formatTaka(stmt.todayByStatus.cash)}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    <StatusBadge status="bkash" label="bKash" />
-                  </td>
-                  <td className="text-right num font-semibold">
-                    {formatTaka(stmt.todayByStatus.bkash)}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    <StatusBadge status="card" label="Card" />
-                  </td>
-                  <td className="text-right num font-semibold">
-                    {formatTaka(stmt.todayByStatus.card)}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    <StatusBadge status="nagad" label="Nagad" />
-                  </td>
-                  <td className="text-right num font-semibold">
-                    {formatTaka(stmt.todayByStatus.nagad)}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    <StatusBadge status="account" label="Accounts Pay" />
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {ACCOUNT_PAY_HOLDERS.map((holder) => {
-                        const holderAmt = toDecimal(stmt.todayByStatus.accountByHolder[holder]);
-                        if (holderAmt.isZero()) return null;
-                        return (
-                          <span
-                            key={holder}
-                            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold num"
-                            style={{
-                              backgroundColor: "var(--bg-subtle)",
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--fg-secondary)",
-                            }}
-                          >
-                            {holder}: <strong style={{ color: "var(--fg-primary)" }}>{formatTaka(holderAmt)}</strong>
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </td>
-                  <td className="text-right num font-semibold align-top">
-                    {formatTaka(stmt.todayByStatus.account)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <PaymentsReceivedTable today={today} received={received} />
           </div>
         </div>
       </div>

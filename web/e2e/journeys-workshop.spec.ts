@@ -132,6 +132,28 @@ test("leaving a half-typed memo asks first", async ({ page }) => {
   await expect(page).toHaveURL("/dues");
 });
 
+test("the calendar sets only the date being picked", async ({ page }) => {
+  await page.goto("/reports/monthly?start=2026-12-10&end=2026-12-28");
+  const start = page.getByLabel("Start Date");
+  const end = page.getByLabel("End Date");
+  const day = (iso: string) => page.locator(`td[data-day="${iso}"] button`);
+  await start.click();
+  await day("2026-12-16").click();
+  await expect(start).toHaveValue("2026-12-16");
+  await expect(end).toHaveValue("2026-12-28"); // was overwritten with the start date
+  await day("2026-12-20").click();
+  await expect(end).toHaveValue("2026-12-20");
+  await end.click();
+  await day("2026-12-24").click();
+  await expect(start).toHaveValue("2026-12-16");
+  await expect(end).toHaveValue("2026-12-24");
+  await start.click();
+  await day("2026-12-26").click(); // past the end date, which must be picked again
+  await expect(end).toHaveValue("");
+  await day("2026-12-26").click(); // a single day is still possible
+  await expect(end).toHaveValue("2026-12-26");
+});
+
 test("a date range prints every row and is remembered for next time", async ({ page }) => {
   const prints = await countPrints(page);
   await page.goto("/sales?tab=range");

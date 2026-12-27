@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Decimal from "decimal.js";
 import {
+  ArrowDownLeft,
   Car,
+  Check,
   Plus,
   Printer,
   Receipt,
@@ -12,424 +14,95 @@ import {
   Trash2,
   X,
 } from "@/components/ui/icons";
-import { SHOP_INFO, type PaymentStatus } from "@/lib/constants";
+import { ACCOUNT_PAY_HOLDERS, DUE_REFERENCES, type PaymentStatus } from "@/lib/constants";
 import { formatDateDisplay } from "@/lib/dates";
+import { pdfOfJpeg } from "@/lib/invoice-pdf";
 import { formatTaka, toDecimal } from "@/lib/money";
+import {
+  billChanges,
+  billError,
+  billNumber,
+  billTotals,
+  buildDraftFromSource,
+  formatStatusLabel,
+  STATUS_DISPLAY,
+  withBillChanges,
+  type BillChanges,
+  type BillPrintMode,
+  type BillSourceRow,
+  type EditableBillDraft,
+  type EditableLineItem,
+} from "@/lib/sale-bill";
 
-export interface BillSourceService {
-  name: string;
-  rate: string;
-}
+type BillPaperFormat = "a4" | "thermal";
 
-export interface BillSourceRow {
-  uid: number;
-  rowNum: number;
-  memoId?: number;
-  carName: string;
-  color: string;
-  carReg: string;
-  customerMobile: string;
-  staffNames: string[];
-  services: BillSourceService[];
-  grossTotal: string;
-  discountPercent: string;
-  amountPaid: string;
-  paymentStatus: PaymentStatus;
-  accountHolder?: string;
-  dueReference: string;
-}
-
-export type BillPrintMode = "customer" | "whole";
-export type BillPaperFormat = "a4" | "thermal";
-
-interface EditableLineItem {
-  id: number;
-  description: string;
-  sublabel: string;
-  qty: string;
-  rate: string;
-}
-
-interface EditableBillDraft {
-  companyName: string;
-  companyBangla: string;
-  companyAddressLine1: string;
-  companyAddressLine2: string;
-  companyPhone: string;
-  documentTitle: string;
-  billNo: string;
-  billDate: string;
-  billTime: string;
-  paymentLabel: string;
-  referenceName: string;
-  customerName: string;
-  customerMobile: string;
-  customerAddress: string;
-  vehicleName: string;
-  vehicleColor: string;
-  vehicleReg: string;
-  odometer: string;
-  technician: string;
-  items: EditableLineItem[];
-  discountPercent: string;
-  amountPaid: string;
-  amountInWordsOverride: string | null;
-  remarks: string;
-  signoffHeadline: string;
-  footerContact: string;
-  customerSignLabel: string;
-  authorizedSignLabel: string;
-}
-
-const STATUS_DISPLAY: Record<PaymentStatus, string> = {
-  cash: "Cash Paid",
-  bkash: "bKash Paid",
-  nagad: "Nagad Paid",
-  card: "Card Paid",
-  account: "Accounts Pay",
-  due: "Due (Credit)",
-  unpaid: "Unpaid",
-};
-
-function formatStatusLabel(status: PaymentStatus, accountHolder?: string): string {
-  if (status === "account" && accountHolder) {
-    return `Accounts Pay (${accountHolder})`;
-  }
-  return STATUS_DISPLAY[status];
-}
-
-const ONES = [
-  "",
-  "One",
-  "Two",
-  "Three",
-  "Four",
-  "Five",
-  "Six",
-  "Seven",
-  "Eight",
-  "Nine",
-  "Ten",
-  "Eleven",
-  "Twelve",
-  "Thirteen",
-  "Fourteen",
-  "Fifteen",
-  "Sixteen",
-  "Seventeen",
-  "Eighteen",
-  "Nineteen",
-];
-const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
-
-function twoDigitsToWords(n: number): string {
-  if (n < 20) return ONES[n] ?? "";
-  const t = Math.floor(n / 10);
-  const o = n % 10;
-  return o ? `${TENS[t]} ${ONES[o]}` : (TENS[t] ?? "");
-}
-
-function threeDigitsToWords(n: number): string {
-  const h = Math.floor(n / 100);
-  const rem = n % 100;
-  if (h && rem) return `${ONES[h]} Hundred ${twoDigitsToWords(rem)}`;
-  if (h) return `${ONES[h]} Hundred`;
-  return twoDigitsToWords(rem);
-}
-
-/** Converts a Taka amount into clean South Asian (Crore / Lakh / Thousand) words. */
-function takaToWords(amount: Decimal): string {
-  const safe = amount.isNegative() ? new Decimal(0) : amount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-  const whole = Math.floor(safe.toNumber());
-  const paisa = Math.round((safe.toNumber() - whole) * 100);
-
-  if (whole === 0 && paisa === 0) return "Taka Zero Only";
-
-  const parts: string[] = [];
-  let rem = whole;
-  const crore = Math.floor(rem / 10_000_000);
-  rem %= 10_000_000;
-  const lakh = Math.floor(rem / 100_000);
-  rem %= 100_000;
-  const thousand = Math.floor(rem / 1_000);
-  rem %= 1_000;
-
-  if (crore > 0) parts.push(`${threeDigitsToWords(crore)} Crore`);
-  if (lakh > 0) parts.push(`${twoDigitsToWords(lakh)} Lakh`);
-  if (thousand > 0) parts.push(`${twoDigitsToWords(thousand)} Thousand`);
-  if (rem > 0) parts.push(threeDigitsToWords(rem));
-
-  const mainText = parts.length > 0 ? `Taka ${parts.join(" ")}` : "Taka Zero";
-  if (paisa > 0) {
-    return `${mainText} and ${twoDigitsToWords(paisa)} Paisa Only`;
-  }
-  return `${mainText} Only`;
-}
-
-function titleCaseColor(raw: string): string {
-  return raw
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
-}
-
-function currentDhakaTimeLabel(): string {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Dhaka",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  }).format(new Date());
-}
-
-function buildLineItemsForSingleCar(row: BillSourceRow): EditableLineItem[] {
-  let idSeq = 1;
-  const nextId = () => idSeq++;
-  const grossDec = toDecimal(row.grossTotal);
-  const staffSub = row.staffNames.length > 0 ? `Served by ${row.staffNames.join(", ")}` : "";
-
-  if (row.services.length === 0) {
-    return [
-      {
-        id: nextId(),
-        description: "Workshop Service",
-        sublabel: staffSub,
-        qty: "1",
-        rate: grossDec.toFixed(2),
-      },
-    ];
-  }
-
-  const catalogSum = row.services.reduce((acc, s) => acc.plus(toDecimal(s.rate)), new Decimal(0));
-  const needsAdjust = !grossDec.eq(catalogSum);
-
-  return row.services.map((svc, idx) => {
-    let rate = toDecimal(svc.rate);
-    if (needsAdjust) {
-      if (row.services.length === 1) {
-        rate = grossDec;
-      } else if (catalogSum.gt(0)) {
-        if (idx === row.services.length - 1) {
-          const priorSum = row.services
-            .slice(0, idx)
-            .reduce(
-              (acc, prev) =>
-                acc.plus(
-                  grossDec
-                    .mul(toDecimal(prev.rate))
-                    .div(catalogSum)
-                    .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-                ),
-              new Decimal(0)
-            );
-          rate = grossDec.minus(priorSum);
-        } else {
-          rate = grossDec.mul(rate).div(catalogSum).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-        }
-      } else if (idx === 0) {
-        rate = grossDec;
-      }
-    }
-    return {
-      id: nextId(),
-      description: svc.name,
-      sublabel: idx === 0 ? staffSub : "",
-      qty: "1",
-      rate: rate.toFixed(2),
-    };
-  });
-}
-
-function buildDraftFromSource(
-  mode: BillPrintMode,
-  rows: BillSourceRow[],
-  targetUid: number | null,
-  memoId: number,
-  saleDate: string
-): EditableBillDraft {
-  let idSeq = 1;
-  const nextId = () => idSeq++;
-  const activeRow = rows.find((r) => r.uid === targetUid) ?? rows[0];
-  const allRowMemos = rows
-    .map((r) => r.memoId)
-    .filter((id): id is number => typeof id === "number" && id > 0);
-  const minMemo = allRowMemos.length > 0 ? Math.min(...allRowMemos) : memoId;
-  const maxMemo = allRowMemos.length > 0 ? Math.max(...allRowMemos) : memoId;
-  const resolvedBillNo =
-    mode === "customer" && activeRow?.memoId
-      ? `#${activeRow.memoId}`
-      : minMemo === maxMemo
-        ? `#${minMemo}`
-        : `#${minMemo}–#${maxMemo}`;
-
-  const base = {
-    companyName: SHOP_INFO.name,
-    companyBangla: SHOP_INFO.banglaName,
-    companyAddressLine1: "Beside Kolka CNG Pump, Shagorika",
-    companyAddressLine2: "P.C Road, Chattogram",
-    companyPhone: "",
-    billNo: resolvedBillNo,
-    billDate: formatDateDisplay(saleDate),
-    billTime: currentDhakaTimeLabel(),
-    customerName: "",
-    customerAddress: "",
-    odometer: "",
-    amountInWordsOverride: null as string | null,
-    remarks:
-      "Please check your vehicle and personal belongings before leaving the workshop. Keep this invoice for service reference.",
-    signoffHeadline: "Thank you for choosing Kings Auto Complex.",
-    footerContact: `${SHOP_INFO.name} · ${SHOP_INFO.shortAddress}`,
-    customerSignLabel: "Customer Signature",
-    authorizedSignLabel: "Authorized Signature",
-  };
-
-  if (mode === "customer" && activeRow) {
-    return {
-      ...base,
-      documentTitle: "Invoice",
-      paymentLabel: formatStatusLabel(activeRow.paymentStatus, activeRow.accountHolder),
-      referenceName: activeRow.dueReference || "",
-      customerMobile: activeRow.customerMobile === "01" ? "" : activeRow.customerMobile,
-      vehicleName: activeRow.carName,
-      vehicleColor: titleCaseColor(activeRow.color),
-      vehicleReg: activeRow.carReg,
-      technician: activeRow.staffNames.join(", "),
-      items: buildLineItemsForSingleCar(activeRow),
-      discountPercent: toDecimal(activeRow.discountPercent).gt(0)
-        ? toDecimal(activeRow.discountPercent).toString()
-        : "0",
-      amountPaid: toDecimal(activeRow.amountPaid).toFixed(2),
-    };
-  }
-
-  // Whole Bill mode: consolidate every car row on the counter sheet
-  const items: EditableLineItem[] = [];
-  let totalGross = new Decimal(0);
-  let totalDiscountAmt = new Decimal(0);
-  let totalPaid = new Decimal(0);
-
-  for (const r of rows) {
-    const g = toDecimal(r.grossTotal);
-    const pct = toDecimal(r.discountPercent);
-    const disc = g.mul(pct).div(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-    totalGross = totalGross.plus(g);
-    totalDiscountAmt = totalDiscountAmt.plus(disc);
-    totalPaid = totalPaid.plus(toDecimal(r.amountPaid));
-
-    const vehicleTag = [
-      r.carName || `Vehicle #${r.rowNum}`,
-      r.color ? `(${titleCaseColor(r.color)})` : "",
-      r.carReg ? `· ${r.carReg}` : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-    const svcSummary =
-      r.services.length > 0 ? r.services.map((s) => s.name).join(" + ") : "Workshop Service";
-    const metaBits = [
-      r.memoId ? `Memo #${r.memoId}` : "",
-      vehicleTag,
-      r.customerMobile && r.customerMobile !== "01" ? `Mob: ${r.customerMobile}` : "",
-      r.staffNames.length > 0 ? `Staff: ${r.staffNames.join(", ")}` : "",
-      formatStatusLabel(r.paymentStatus, r.accountHolder),
-    ].filter(Boolean);
-
-    items.push({
-      id: nextId(),
-      description: svcSummary,
-      sublabel: metaBits.join(" · "),
-      qty: "1",
-      rate: g.toFixed(2),
-    });
-  }
-
-  const effectiveDiscPct = totalGross.gt(0)
-    ? totalDiscountAmt.mul(100).div(totalGross).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString()
-    : "0";
-
-  const uniqueStatuses = Array.from(
-    new Set(rows.map((r) => formatStatusLabel(r.paymentStatus, r.accountHolder)))
-  );
-  const uniqueMobiles = Array.from(
-    new Set(rows.map((r) => r.customerMobile).filter((m) => m && m !== "01"))
-  );
-  const uniqueVehicles = Array.from(new Set(rows.map((r) => r.carName).filter(Boolean)));
-  const uniqueRegs = Array.from(new Set(rows.map((r) => r.carReg).filter(Boolean)));
-  const uniqueStaff = Array.from(new Set(rows.flatMap((r) => r.staffNames)));
-  const uniqueRefs = Array.from(new Set(rows.map((r) => r.dueReference).filter(Boolean)));
-
-  return {
-    ...base,
-    documentTitle: "Invoice",
-    paymentLabel: uniqueStatuses.length === 1 ? uniqueStatuses[0]! : "Mixed Settlement",
-    referenceName: uniqueRefs.join(", "),
-    customerMobile: uniqueMobiles.join(", "),
-    vehicleName:
-      uniqueVehicles.length <= 2
-        ? uniqueVehicles.join(", ")
-        : `${uniqueVehicles.length} Vehicles (${uniqueVehicles.slice(0, 2).join(", ")}...)`,
-    vehicleColor: rows.length === 1 ? titleCaseColor(rows[0]?.color ?? "") : `${rows.length} Vehicles`,
-    vehicleReg: uniqueRegs.join(", "),
-    technician: uniqueStaff.join(", "),
-    items:
-      items.length > 0
-        ? items
-        : [{ id: nextId(), description: "Workshop Service", sublabel: "", qty: "1", rate: "0.00" }],
-    discountPercent: effectiveDiscPct,
-    amountPaid: totalPaid.toFixed(2),
-  };
-}
+const PX_PER_MM = 96 / 25.4;
+/** Fits an A4 or Letter page, also in browsers that add their own margins. */
+const PRINT_HEIGHT_MM = 265;
+const PICTURE_SCALE = 2.5;
 
 export interface SaleBillPrintModalProps {
-  open: boolean;
   initialMode: BillPrintMode;
   initialRowUid: number | null;
   memoId: number;
   saleDate: string;
   rows: BillSourceRow[];
+  /** Saves what was changed on one car's invoice; returns what is wrong, or null. Without it, edits are only printed. */
+  onSave?: (uid: number, changes: BillChanges) => Promise<string | null>;
+  /** The open counter sheet has one date for all its cars, so it can't be changed on an invoice there. */
+  canEditDate?: boolean;
   onClose: () => void;
 }
 
 export function SaleBillPrintModal({
-  open,
   initialMode,
   initialRowUid,
   memoId,
   saleDate,
-  rows,
+  rows: openedRows,
+  onSave,
+  canEditDate = false,
   onClose,
 }: SaleBillPrintModalProps) {
+  const paperRef = useRef<HTMLElement>(null);
   const [mode, setMode] = useState<BillPrintMode>(initialMode);
   const [selectedUid, setSelectedUid] = useState<number | null>(
-    initialRowUid ?? rows[0]?.uid ?? null
+    initialRowUid ?? openedRows[0]?.uid ?? null
   );
   const [paperFormat, setPaperFormat] = useState<BillPaperFormat>("a4");
+  // As opened, plus what was saved from here: edits are compared with this
+  const [source, setSource] = useState({ rows: openedRows, saleDate });
   const [draft, setDraft] = useState<EditableBillDraft>(() =>
-    buildDraftFromSource(initialMode, rows, initialRowUid, memoId, saleDate)
+    buildDraftFromSource(initialMode, openedRows, initialRowUid, saleDate)
   );
+  const [busy, setBusy] = useState<"save" | "download" | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [isLeaving, setIsLeaving] = useState(false);
 
-  // Sync draft cleanly when parent switches the target row or mode while open
-  const openKey = open ? `${initialMode}:${initialRowUid ?? "all"}:${memoId}:${saleDate}` : "closed";
-  const [syncedKey, setSyncedKey] = useState(openKey);
-  if (syncedKey !== openKey) {
-    setSyncedKey(openKey);
-    if (open) {
-      const nextUid = initialRowUid ?? rows[0]?.uid ?? null;
-      setMode(initialMode);
-      setSelectedUid(nextUid);
-      setDraft(buildDraftFromSource(initialMode, rows, nextUid, memoId, saleDate));
-    }
-  }
+  const rows = source.rows;
+  const activeRow = rows.find((r) => r.uid === selectedUid) ?? rows[0];
+  const billNo = billNumber(mode, openedRows, selectedUid, memoId);
+  const totals = useMemo(() => billTotals(draft), [draft]);
+  const canSave = Boolean(onSave) && mode === "customer" && activeRow !== undefined;
+  const isDirty = useMemo(() => {
+    if (!canSave || !activeRow) return false;
+    const opened = buildDraftFromSource("customer", [activeRow], activeRow.uid, source.saleDate);
+    return JSON.stringify(billChanges(draft, activeRow)) !== JSON.stringify(billChanges(opened, activeRow));
+  }, [activeRow, canSave, draft, source.saleDate]);
+
+  const requestClose = () => (isDirty ? setIsLeaving(true) : onClose());
+  const requestCloseRef = useRef(requestClose);
+  useEffect(() => {
+    requestCloseRef.current = requestClose;
+  });
 
   // 1. Isolate printable sheet & Escape shortcut once while modal is open
   useEffect(() => {
-    if (!open) return;
     document.body.setAttribute("data-kac-printing-bill", "true");
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        onClose();
+        requestCloseRef.current();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -437,68 +110,124 @@ export function SaleBillPrintModal({
       document.body.removeAttribute("data-kac-printing-bill");
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, onClose]);
+  }, []);
 
-  // 2. Force @page margin: 0 so Chrome/Edge omits the browser URL & timestamp header/footer
+  // 2. One page on any device: lay the invoice out as on paper, measure it, and shrink it if it is too tall
   useEffect(() => {
-    if (!open) return;
     const pageStyle = document.createElement("style");
-    pageStyle.setAttribute("data-kac-bill-page", "true");
-    pageStyle.textContent = `@page { size: ${paperFormat === "thermal" ? "80mm auto" : "A4 portrait"}; margin: 0; }`;
     document.head.appendChild(pageStyle);
+    const setPage = (size: string) => {
+      // No margin, so Chrome/Edge leaves out the page address and time
+      pageStyle.textContent = `@page { size: ${size}; margin: 0; }`;
+    };
+    setPage(paperFormat === "thermal" ? "80mm 297mm" : "A4 portrait");
+    const beforePrint = () => {
+      const paper = paperRef.current;
+      if (!paper) return;
+      paper.setAttribute("data-paper", "");
+      const heightMm = paper.offsetHeight / PX_PER_MM;
+      if (paperFormat === "thermal") setPage(`80mm ${Math.ceil(heightMm) + 6}mm`);
+      else paper.style.setProperty("--bill-fit", Math.min(1, PRINT_HEIGHT_MM / heightMm).toFixed(3));
+    };
+    const afterPrint = () => {
+      paperRef.current?.removeAttribute("data-paper");
+      paperRef.current?.style.removeProperty("--bill-fit");
+    };
+    window.addEventListener("beforeprint", beforePrint);
+    window.addEventListener("afterprint", afterPrint);
     return () => {
+      window.removeEventListener("beforeprint", beforePrint);
+      window.removeEventListener("afterprint", afterPrint);
       pageStyle.remove();
     };
-  }, [open, paperFormat]);
+  }, [paperFormat]);
 
-  // 3. Set clean PDF filename while studio is open without re-binding listeners on keystrokes
+  // 3. Set clean PDF filename while studio is open
+  const fileName = `Kings-Auto-Invoice-${billNo.replace(/[^A-Za-z0-9_-]+/g, "") || "Bill"}`;
   useEffect(() => {
-    if (!open) return;
     const prevTitle = document.title;
-    const safeNo = draft.billNo.trim().replace(/[^A-Za-z0-9_-]+/g, "") || "Bill";
-    document.title = `Kings-Auto-Invoice-${safeNo}`;
+    document.title = fileName;
     return () => {
       document.title = prevTitle;
     };
-  }, [open, draft.billNo]);
+  }, [fileName]);
 
-  const totals = useMemo(() => {
-    let subtotal = new Decimal(0);
-    for (const item of draft.items) {
-      const qty = toDecimal(item.qty || "1");
-      const rate = toDecimal(item.rate || "0");
-      subtotal = subtotal.plus(qty.mul(rate));
+  /** Saves the edits that belong to the sale. False if they could not be saved. */
+  const saveChanges = async (): Promise<boolean> => {
+    setProblem(null);
+    if (!isDirty || !activeRow || !onSave) return true;
+    const changes = billChanges(draft, activeRow);
+    setBusy("save");
+    const error =
+      billError(changes, totals.netPayable) ??
+      (await onSave(activeRow.uid, changes).catch(
+        () => "No answer from the app, so this may not be saved. Check the connection, then try again."
+      ));
+    setBusy(null);
+    if (error) {
+      setProblem(error);
+      return false;
     }
-    subtotal = subtotal.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-    const discPct = Decimal.min(
-      new Decimal(100),
-      Decimal.max(new Decimal(0), toDecimal(draft.discountPercent))
-    );
-    const discountAmt = subtotal.mul(discPct).div(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-    const netPayable = Decimal.max(new Decimal(0), subtotal.minus(discountAmt));
-    const paid = Decimal.max(new Decimal(0), toDecimal(draft.amountPaid));
-    const due = Decimal.max(new Decimal(0), netPayable.minus(paid));
-    return {
-      subtotal,
-      discPct,
-      discountAmt,
-      netPayable,
-      paid,
-      due,
-      autoWords: takaToWords(netPayable),
-    };
-  }, [draft.amountPaid, draft.discountPercent, draft.items]);
+    setSource((prev) => ({
+      rows: prev.rows.map((r) => (r.uid === activeRow.uid ? withBillChanges(r, changes) : r)),
+      saleDate: changes.saleDate,
+    }));
+    return true;
+  };
 
-  const switchMode = (nextMode: BillPrintMode, nextUid: number | null = selectedUid) => {
-    const resolvedUid = nextUid ?? rows[0]?.uid ?? null;
+  const printBill = async () => {
+    if (await saveChanges()) window.print();
+  };
+
+  const downloadBill = async () => {
+    if (!(await saveChanges())) return;
+    const paper = paperRef.current;
+    if (!paper) return;
+    setBusy("download");
+    paper.setAttribute("data-paper", "download");
+    try {
+      const { toJpeg } = await import("html-to-image");
+      const size = { width: paper.offsetWidth, height: paper.offsetHeight };
+      const options = { ...size, pixelRatio: PICTURE_SCALE, quality: 0.92, backgroundColor: "#ffffff" };
+      await toJpeg(paper, options); // Safari leaves the logo out of the first picture
+      const picture = await toJpeg(paper, options);
+      const jpeg = Uint8Array.from(atob(picture.slice(picture.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(pdfOfJpeg(jpeg, size, paperFormat));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${fileName}.pdf`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      console.error(err);
+      setProblem("The invoice could not be downloaded. Use Print Bill and choose Save as PDF.");
+    } finally {
+      paper.removeAttribute("data-paper");
+      setBusy(null);
+    }
+  };
+
+  const switchMode = async (nextMode: BillPrintMode, nextUid: number | null = selectedUid) => {
+    if (nextMode === mode && nextUid === selectedUid) return;
+    const saved = isDirty && activeRow ? withBillChanges(activeRow, billChanges(draft, activeRow)) : null;
+    if (!(await saveChanges())) return;
+    const latest = rows.map((r) => (r.uid === saved?.uid ? saved : r));
     setMode(nextMode);
-    setSelectedUid(resolvedUid);
-    setDraft(buildDraftFromSource(nextMode, rows, resolvedUid, memoId, saleDate));
+    setSelectedUid(nextUid);
+    setDraft(buildDraftFromSource(nextMode, latest, nextUid, saved ? draft.saleDate : source.saleDate));
   };
 
   const resetDraft = () => {
-    setDraft(buildDraftFromSource(mode, rows, selectedUid, memoId, saleDate));
+    setProblem(null);
+    setDraft(buildDraftFromSource(mode, rows, selectedUid, source.saleDate));
   };
+
+  const changeStatus = (status: PaymentStatus) =>
+    setDraft((prev) => {
+      const isPaid = status !== "unpaid" && status !== "due";
+      const wasPaid = prev.paymentStatus !== "unpaid" && prev.paymentStatus !== "due";
+      return { ...prev, paymentStatus: status, amountPaid: !isPaid ? "0.00" : wasPaid ? prev.amountPaid : null };
+    });
 
   const addItem = () => {
     setDraft((prev) => {
@@ -527,7 +256,7 @@ export function SaleBillPrintModal({
     });
   };
 
-  if (!open || typeof document === "undefined") return null;
+  if (typeof document === "undefined") return null;
 
   const isThermal = paperFormat === "thermal";
   const wordsValue = draft.amountInWordsOverride ?? totals.autoWords;
@@ -566,7 +295,9 @@ export function SaleBillPrintModal({
                 Bill &amp; Invoice Print Studio
               </div>
               <div className="text-[11px] text-[#a8a49b]">
-                Click any text, item, or amount on the invoice to edit before printing
+                {canSave
+                  ? "Car, services, discount and payment are saved to the sale. Customer name, address, mileage and notes are only printed."
+                  : "Click any text, item, or amount to edit it. Changes here are only printed."}
               </div>
             </div>
           </div>
@@ -579,7 +310,8 @@ export function SaleBillPrintModal({
           >
             <button
               type="button"
-              onClick={() => switchMode("customer")}
+              disabled={busy !== null}
+              onClick={() => void switchMode("customer")}
               className={`px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
                 mode === "customer"
                   ? "bg-[#f0be28] text-[#171512]"
@@ -590,7 +322,8 @@ export function SaleBillPrintModal({
             </button>
             <button
               type="button"
-              onClick={() => switchMode("whole")}
+              disabled={busy !== null}
+              onClick={() => void switchMode("whole")}
               className={`px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
                 mode === "whole"
                   ? "bg-[#f0be28] text-[#171512]"
@@ -635,15 +368,37 @@ export function SaleBillPrintModal({
         <div className="flex items-center gap-2 ml-auto">
           <button
             type="button"
+            disabled={busy !== null}
             onClick={resetDraft}
             className="kac-btn kac-btn-sm border border-white/15 bg-white/[0.06] text-[#e5e3dc] hover:bg-white/[0.12]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reset
           </button>
+          {isDirty ? (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void saveChanges()}
+              className="kac-btn kac-btn-sm border border-[#f0be28]/60 bg-[#f0be28]/15 text-[#f7d774] hover:bg-[#f0be28]/25"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {busy === "save" ? "Saving…" : "Save Changes"}
+            </button>
+          ) : null}
           <button
             type="button"
-            onClick={() => window.print()}
+            disabled={busy !== null}
+            onClick={() => void downloadBill()}
+            className="kac-btn kac-btn-sm border border-white/15 bg-white/[0.06] text-[#e5e3dc] hover:bg-white/[0.12]"
+          >
+            <ArrowDownLeft className="h-3.5 w-3.5" />
+            {busy === "download" ? "Preparing…" : "Download"}
+          </button>
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void printBill()}
             className="kac-btn kac-btn-primary kac-btn-sm px-4"
           >
             <Printer className="h-4 w-4" />
@@ -651,7 +406,7 @@ export function SaleBillPrintModal({
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Close bill print studio"
             className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-[#e5e3dc] hover:bg-white/[0.14] cursor-pointer"
           >
@@ -659,6 +414,42 @@ export function SaleBillPrintModal({
           </button>
         </div>
       </div>
+
+      {problem || isLeaving ? (
+        <div
+          role="alert"
+          className="no-print shrink-0 px-4 sm:px-6 py-2 flex flex-wrap items-center gap-3 bg-[#fbf6e8] text-sm font-semibold text-[#4d3600]"
+        >
+          <span>{problem ?? "This invoice has changes that aren't saved."}</span>
+          {isLeaving ? (
+            <span className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={async () => {
+                  if (await saveChanges()) onClose();
+                }}
+                className="kac-btn kac-btn-primary kac-btn-sm"
+              >
+                Save and Close
+              </button>
+              <button type="button" onClick={onClose} className="kac-btn kac-btn-secondary kac-btn-sm">
+                Discard
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLeaving(false);
+                  setProblem(null);
+                }}
+                className="kac-btn kac-btn-secondary kac-btn-sm"
+              >
+                Keep Editing
+              </button>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Car Switcher Strip when in Customer Bill mode with multiple cars */}
       {mode === "customer" && rows.length > 1 ? (
@@ -678,7 +469,8 @@ export function SaleBillPrintModal({
               <button
                 key={r.uid}
                 type="button"
-                onClick={() => switchMode("customer", r.uid)}
+                disabled={busy !== null}
+                onClick={() => void switchMode("customer", r.uid)}
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold shrink-0 transition-colors cursor-pointer ${
                   active
                     ? "bg-[#f0be28] text-[#171512]"
@@ -699,6 +491,7 @@ export function SaleBillPrintModal({
       {/* Scrollable Gallery Paper Stage */}
       <div className="kac-bill-stage flex-1 overflow-y-auto px-3 sm:px-6 py-6 sm:py-9 flex justify-center items-start">
         <article
+          ref={paperRef}
           data-bill-format={paperFormat}
           className={`kac-bill-paper bg-white text-[#111214] shadow-2xl border border-[#e7e5e0] flex flex-col ${
             isThermal
@@ -719,7 +512,7 @@ export function SaleBillPrintModal({
               className={
                 isThermal
                   ? "h-12 w-auto object-contain mx-auto"
-                  : "h-10 sm:h-11 w-auto object-contain shrink-0"
+                  : "h-10 sm:h-11 paper:h-11 w-auto object-contain shrink-0"
               }
             />
             <div className={`min-w-0 ${isThermal ? "w-full text-center" : "flex items-baseline gap-2.5 flex-wrap"}`}>
@@ -748,7 +541,7 @@ export function SaleBillPrintModal({
                     : { width: `${Math.max(12, draft.companyBangla.length + 1)}ch` }
                 }
                 className={`kac-bill-edit text-xs font-semibold text-[#9a6d00] ${
-                  !draft.companyBangla.trim() ? "print:hidden" : ""
+                  !draft.companyBangla.trim() ? "paper:hidden" : ""
                 } ${isThermal ? "text-center w-full" : ""}`}
               />
             </div>
@@ -759,7 +552,7 @@ export function SaleBillPrintModal({
             className={`mt-6 ${
               isThermal
                 ? "space-y-3 text-center"
-                : "flex flex-col sm:flex-row sm:items-end sm:justify-between gap-6"
+                : "flex flex-col sm:flex-row paper:flex-row sm:items-end paper:items-end sm:justify-between paper:justify-between gap-6"
             }`}
           >
             <div className="min-w-0 flex-1">
@@ -769,25 +562,21 @@ export function SaleBillPrintModal({
                 value={draft.documentTitle}
                 onChange={(e) => setDraft((p) => ({ ...p, documentTitle: e.target.value }))}
                 className={`kac-bill-edit font-extrabold tracking-[-0.04em] leading-none text-[#0e0f12] w-full ${
-                  isThermal ? "text-3xl text-center" : "text-[46px] sm:text-[54px]"
+                  isThermal ? "text-3xl text-center" : "text-[46px] sm:text-[54px] paper:text-[54px]"
                 }`}
               />
             </div>
 
             <div
               className={`shrink-0 text-[13px] ${
-                isThermal ? "w-full space-y-1 text-left" : "w-full sm:w-[248px] space-y-1.5"
+                isThermal ? "w-full space-y-1 text-left" : "w-full sm:w-[248px] paper:w-[248px] space-y-1.5"
               }`}
             >
               <div className="flex items-center justify-between gap-4">
                 <span className="text-[#78746c] font-medium">Invoice no.</span>
-                <input
-                  type="text"
-                  aria-label="Bill number"
-                  value={draft.billNo}
-                  onChange={(e) => setDraft((p) => ({ ...p, billNo: e.target.value }))}
-                  className="kac-bill-edit font-mono font-bold text-[#111214] text-right w-32"
-                />
+                <span aria-label="Bill number" className="font-mono font-bold text-[#111214] text-right">
+                  {billNo}
+                </span>
               </div>
               <div className="flex items-center justify-between gap-4">
                 <span className="text-[#78746c] font-medium">Memo no.</span>
@@ -795,18 +584,27 @@ export function SaleBillPrintModal({
                   aria-label="Memo number"
                   className="font-mono font-bold text-[#111214] text-right"
                 >
-                  {draft.billNo}
+                  {billNo}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-4">
                 <span className="text-[#78746c] font-medium">Issued</span>
-                <input
-                  type="text"
-                  aria-label="Bill date"
-                  value={draft.billDate}
-                  onChange={(e) => setDraft((p) => ({ ...p, billDate: e.target.value }))}
-                  className="kac-bill-edit font-mono font-semibold text-[#111214] text-right w-32"
-                />
+                {canSave && canEditDate ? (
+                  <input
+                    type="date"
+                    aria-label="Bill date"
+                    value={draft.saleDate}
+                    onChange={(e) => setDraft((p) => ({ ...p, saleDate: e.target.value }))}
+                    className="kac-bill-edit font-mono font-semibold text-[#111214] text-right paper:hidden"
+                  />
+                ) : null}
+                <span
+                  className={`font-mono font-semibold text-[#111214] text-right ${
+                    canSave && canEditDate ? "hidden paper:inline" : ""
+                  }`}
+                >
+                  {formatDateDisplay(canEditDate ? draft.saleDate : saleDate)}
+                </span>
               </div>
               <div className="flex items-center justify-between gap-4">
                 <span className="text-[#78746c] font-medium">Time</span>
@@ -827,7 +625,7 @@ export function SaleBillPrintModal({
           {/* ─── 3. Airy 3-Column Reference Info Grid (FROM · BILL TO · VEHICLE) ─── */}
           <section
             className={`grid gap-6 text-[13px] leading-[1.48] ${
-              isThermal ? "grid-cols-1 gap-4 text-xs" : "grid-cols-1 sm:grid-cols-3"
+              isThermal ? "grid-cols-1 gap-4 text-xs" : "grid-cols-1 sm:grid-cols-3 paper:grid-cols-3"
             }`}
           >
             {/* FROM */}
@@ -857,7 +655,7 @@ export function SaleBillPrintModal({
                 onChange={(e) => setDraft((p) => ({ ...p, companyPhone: e.target.value }))}
                 placeholder="Hotline / Phone (optional)"
                 className={`kac-bill-edit w-full font-mono text-xs text-[#4a4740] ${
-                  !draft.companyPhone.trim() ? "print:hidden" : ""
+                  !draft.companyPhone.trim() ? "paper:hidden" : ""
                 }`}
               />
             </div>
@@ -874,7 +672,7 @@ export function SaleBillPrintModal({
                 onChange={(e) => setDraft((p) => ({ ...p, customerName: e.target.value }))}
                 placeholder="Customer name (optional)"
                 className={`kac-bill-edit w-full font-semibold text-[#111214] ${
-                  !draft.customerName.trim() ? "print:hidden" : ""
+                  !draft.customerName.trim() ? "paper:hidden" : ""
                 }`}
               />
               <input
@@ -892,7 +690,7 @@ export function SaleBillPrintModal({
                 onChange={(e) => setDraft((p) => ({ ...p, customerAddress: e.target.value }))}
                 placeholder="Address / Company (optional)"
                 className={`kac-bill-edit w-full text-[#302e2a] ${
-                  !draft.customerAddress.trim() ? "print:hidden" : ""
+                  !draft.customerAddress.trim() ? "paper:hidden" : ""
                 }`}
               />
             </div>
@@ -918,7 +716,7 @@ export function SaleBillPrintModal({
                   onChange={(e) => setDraft((p) => ({ ...p, vehicleColor: e.target.value }))}
                   placeholder="Color"
                   className={`kac-bill-edit w-full text-[#302e2a] ${
-                    !draft.vehicleColor.trim() ? "print:hidden" : ""
+                    !draft.vehicleColor.trim() ? "paper:hidden" : ""
                   }`}
                 />
               </div>
@@ -929,17 +727,7 @@ export function SaleBillPrintModal({
                 onChange={(e) => setDraft((p) => ({ ...p, vehicleReg: e.target.value }))}
                 placeholder="Registration no."
                 className={`kac-bill-edit w-full font-mono text-xs text-[#302e2a] ${
-                  !draft.vehicleReg.trim() ? "print:hidden" : ""
-                }`}
-              />
-              <input
-                type="text"
-                aria-label="Served By"
-                value={draft.technician}
-                onChange={(e) => setDraft((p) => ({ ...p, technician: e.target.value }))}
-                placeholder="Staff / Technician"
-                className={`kac-bill-edit w-full text-xs text-[#646058] ${
-                  !draft.technician.trim() ? "print:hidden" : ""
+                  !draft.vehicleReg.trim() ? "paper:hidden" : ""
                 }`}
               />
               <input
@@ -949,7 +737,7 @@ export function SaleBillPrintModal({
                 onChange={(e) => setDraft((p) => ({ ...p, odometer: e.target.value }))}
                 placeholder="Mileage km (optional)"
                 className={`kac-bill-edit w-full font-mono text-xs text-[#646058] ${
-                  !draft.odometer.trim() ? "print:hidden" : ""
+                  !draft.odometer.trim() ? "paper:hidden" : ""
                 }`}
               />
             </div>
@@ -957,7 +745,7 @@ export function SaleBillPrintModal({
 
           {/* ─── 4. Soft-Tinted Header Pill & Minimalist Borderless Line Items Table ─── */}
           <section className="mt-7">
-            <div className="no-print flex items-center justify-end mb-2">
+            <div className="paper:hidden flex items-center justify-end mb-2">
               <button
                 type="button"
                 onClick={addItem}
@@ -989,13 +777,13 @@ export function SaleBillPrintModal({
                     </th>
                   ) : null}
                   <th
-                    className={`py-2.5 text-right text-[10.5px] font-bold uppercase tracking-[0.11em] text-[#27241e] w-28 rounded-r-lg print:rounded-r-lg ${
+                    className={`py-2.5 text-right text-[10.5px] font-bold uppercase tracking-[0.11em] text-[#27241e] w-28 rounded-r-lg paper:rounded-r-lg ${
                       isThermal ? "pr-2.5 pl-1.5" : "pr-4 pl-3"
                     }`}
                   >
                     Amount
                   </th>
-                  <th className="no-print w-8 rounded-r-lg" aria-label="Remove item" />
+                  <th className="paper:hidden w-8 rounded-r-lg" aria-label="Remove item" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#efede8]">
@@ -1019,11 +807,11 @@ export function SaleBillPrintModal({
                           rows={item.sublabel.length > 54 ? 2 : 1}
                           value={item.sublabel}
                           onChange={(e) => updateItem(item.id, { sublabel: e.target.value })}
-                          placeholder="Staff / vehicle / note (optional)"
-                          className="kac-bill-edit w-full text-[11.5px] leading-snug text-[#78746c] mt-0.5 resize-none overflow-hidden print:hidden"
+                          placeholder="Note (optional)"
+                          className="kac-bill-edit w-full text-[11.5px] leading-snug text-[#78746c] mt-0.5 resize-none overflow-hidden paper:hidden"
                         />
                         {item.sublabel.trim() ? (
-                          <div className="hidden print:block text-[11.5px] leading-snug text-[#5c5850] mt-0.5">
+                          <div className="hidden paper:block text-[11.5px] leading-snug text-[#5c5850] mt-0.5">
                             {item.sublabel}
                           </div>
                         ) : null}
@@ -1050,9 +838,9 @@ export function SaleBillPrintModal({
                             aria-label={`Item ${idx + 1} rate`}
                             value={item.rate}
                             onChange={(e) => updateItem(item.id, { rate: e.target.value })}
-                            className="kac-bill-edit w-full text-right font-mono text-[13.5px] font-medium text-[#111214] print:hidden"
+                            className="kac-bill-edit w-full text-right font-mono text-[13.5px] font-medium text-[#111214] paper:hidden"
                           />
-                          <span className="hidden print:inline font-mono text-[13.5px] font-medium text-[#111214]">
+                          <span className="hidden paper:inline font-mono text-[13.5px] font-medium text-[#111214]">
                             {formatTaka(toDecimal(item.rate || "0"))}
                           </span>
                         </td>
@@ -1073,9 +861,9 @@ export function SaleBillPrintModal({
                               onChange={(e) =>
                                 updateItem(item.id, { qty: "1", rate: e.target.value })
                               }
-                              className="kac-bill-edit w-full text-right font-mono text-[13px] font-semibold print:hidden"
+                              className="kac-bill-edit w-full text-right font-mono text-[13px] font-semibold paper:hidden"
                             />
-                            <span className="hidden print:inline font-mono text-[13px] font-semibold">
+                            <span className="hidden paper:inline font-mono text-[13px] font-semibold">
                               {formatTaka(lineAmt)}
                             </span>
                           </>
@@ -1083,7 +871,7 @@ export function SaleBillPrintModal({
                           formatTaka(lineAmt)
                         )}
                       </td>
-                      <td className="no-print py-3 px-1 text-center">
+                      <td className="paper:hidden py-3 px-1 text-center">
                         <button
                           type="button"
                           disabled={draft.items.length <= 1}
@@ -1104,33 +892,89 @@ export function SaleBillPrintModal({
           {/* ─── 5. Reference Asymmetric Payment & Total Pill Section ─── */}
           <section
             className={`mt-6 pt-5 border-t border-[#efede8] grid gap-8 items-start ${
-              isThermal ? "grid-cols-1 gap-5" : "grid-cols-1 sm:grid-cols-12"
+              isThermal ? "grid-cols-1 gap-5" : "grid-cols-1 sm:grid-cols-12 paper:grid-cols-12"
             }`}
           >
             {/* Left: PAYMENT + NOTES */}
-            <div className={isThermal ? "space-y-4" : "sm:col-span-6 space-y-5"}>
+            <div className={isThermal ? "space-y-4" : "sm:col-span-6 paper:col-span-6 space-y-5"}>
               <div className="space-y-1">
                 <div className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#9a6d00]">
                   Payment
                 </div>
-                <input
-                  type="text"
-                  aria-label="Payment"
-                  value={draft.paymentLabel}
-                  onChange={(e) => setDraft((p) => ({ ...p, paymentLabel: e.target.value }))}
-                  placeholder="Cash / bKash / Nagad / Card / Accounts Pay / Due"
-                  className="kac-bill-edit w-full text-[13px] font-semibold text-[#111214]"
-                />
-                <input
-                  type="text"
-                  aria-label="Reference"
-                  value={draft.referenceName}
-                  onChange={(e) => setDraft((p) => ({ ...p, referenceName: e.target.value }))}
-                  placeholder="Authorized Reference (optional — for Due)"
-                  className={`kac-bill-edit w-full text-xs font-medium text-[#524e47] ${
-                    !draft.referenceName.trim() ? "print:hidden" : ""
-                  }`}
-                />
+                {draft.paymentStatus === null ? (
+                  <>
+                    <input
+                      type="text"
+                      aria-label="Payment"
+                      value={draft.paymentLabel}
+                      onChange={(e) => setDraft((p) => ({ ...p, paymentLabel: e.target.value }))}
+                      placeholder="Cash / bKash / Nagad / Card / Accounts Pay / Due"
+                      className="kac-bill-edit w-full text-[13px] font-semibold text-[#111214]"
+                    />
+                    <input
+                      type="text"
+                      aria-label="Reference"
+                      value={draft.referenceName}
+                      onChange={(e) => setDraft((p) => ({ ...p, referenceName: e.target.value }))}
+                      placeholder="Authorized Reference (optional — for Due)"
+                      className={`kac-bill-edit w-full text-xs font-medium text-[#524e47] ${
+                        !draft.referenceName.trim() ? "paper:hidden" : ""
+                      }`}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2 paper:hidden">
+                      <select
+                        aria-label="Payment"
+                        value={draft.paymentStatus}
+                        onChange={(e) => changeStatus(e.target.value as PaymentStatus)}
+                        className="kac-bill-edit text-[13px] font-semibold text-[#111214]"
+                      >
+                        {(Object.keys(STATUS_DISPLAY) as PaymentStatus[])
+                          // A bill becomes Due on New Sale Memo, with its reference and signed photo
+                          .filter((status) => status !== "due" || activeRow?.paymentStatus === "due")
+                          .map((status) => (
+                            <option key={status} value={status}>
+                              {STATUS_DISPLAY[status]}
+                            </option>
+                          ))}
+                      </select>
+                      {draft.paymentStatus === "account" ? (
+                        <select
+                          aria-label="Account holder"
+                          value={draft.accountHolder}
+                          onChange={(e) => setDraft((p) => ({ ...p, accountHolder: e.target.value }))}
+                          className="kac-bill-edit text-[13px] font-semibold text-[#111214]"
+                        >
+                          <option value="">Whose account?</option>
+                          {ACCOUNT_PAY_HOLDERS.map((name) => (
+                            <option key={name}>{name}</option>
+                          ))}
+                        </select>
+                      ) : null}
+                      {draft.paymentStatus === "due" ? (
+                        <select
+                          aria-label="Reference"
+                          value={draft.dueReference}
+                          onChange={(e) => setDraft((p) => ({ ...p, dueReference: e.target.value }))}
+                          className="kac-bill-edit text-[13px] font-medium text-[#524e47]"
+                        >
+                          {draft.dueReference ? null : <option value="">Reference</option>}
+                          {DUE_REFERENCES.map((name) => (
+                            <option key={name}>{name}</option>
+                          ))}
+                        </select>
+                      ) : null}
+                    </div>
+                    <div className="hidden paper:block text-[13px] font-semibold text-[#111214]">
+                      {formatStatusLabel(draft.paymentStatus, draft.accountHolder)}
+                      {draft.paymentStatus === "due" && draft.dueReference ? (
+                        <div className="text-xs font-medium text-[#524e47]">{draft.dueReference}</div>
+                      ) : null}
+                    </div>
+                  </>
+                )}
                 <input
                   type="text"
                   aria-label="Amount in words"
@@ -1152,10 +996,10 @@ export function SaleBillPrintModal({
                   value={draft.remarks}
                   onChange={(e) => setDraft((p) => ({ ...p, remarks: e.target.value }))}
                   placeholder="Workshop note or warranty terms..."
-                  className="kac-bill-edit w-full text-xs leading-relaxed text-[#68645c] resize-none print:hidden"
+                  className="kac-bill-edit w-full text-xs leading-relaxed text-[#68645c] resize-none paper:hidden"
                 />
                 {draft.remarks.trim() ? (
-                  <p className="hidden print:block text-xs leading-relaxed text-[#68645c] whitespace-pre-wrap">
+                  <p className="hidden paper:block text-xs leading-relaxed text-[#68645c] whitespace-pre-wrap">
                     {draft.remarks}
                   </p>
                 ) : null}
@@ -1163,7 +1007,7 @@ export function SaleBillPrintModal({
             </div>
 
             {/* Right: Borderless Totals + Signature Solid Accent Pill Callout */}
-            <div className={isThermal ? "space-y-2.5" : "sm:col-span-6 space-y-2.5"}>
+            <div className={isThermal ? "space-y-2.5" : "sm:col-span-6 paper:col-span-6 space-y-2.5"}>
               <div className="space-y-2 px-1 text-[13.5px]">
                 <div className="flex items-center justify-between gap-4">
                   <span className="text-[#68645c]">Subtotal</span>
@@ -1174,24 +1018,25 @@ export function SaleBillPrintModal({
 
                 <div
                   className={`flex items-center justify-between gap-4 ${
-                    totals.discPct.isZero() ? "print:hidden" : ""
+                    totals.discountAmt.isZero() ? "paper:hidden" : ""
                   }`}
                 >
                   <span className="text-[#68645c] inline-flex items-center gap-1">
-                    Discount (
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.5"
-                      aria-label="Discount percent"
-                      value={draft.discountPercent}
-                      onChange={(e) =>
-                        setDraft((p) => ({ ...p, discountPercent: e.target.value }))
-                      }
-                      className="kac-bill-edit w-10 text-center font-mono font-semibold text-[#9a6d00]"
-                    />
-                    %)
+                    Discount
+                    <span className="inline-flex items-center gap-1 paper:hidden">
+                      ৳
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        aria-label="Discount amount in taka"
+                        value={draft.discountAmount}
+                        onChange={(e) =>
+                          setDraft((p) => ({ ...p, discountAmount: e.target.value }))
+                        }
+                        className="kac-bill-edit w-20 text-right font-mono font-semibold text-[#9a6d00]"
+                      />
+                    </span>
                   </span>
                   <span className="font-mono font-medium text-[#9a6d00]">
                     −{formatTaka(totals.discountAmt)}
@@ -1209,21 +1054,21 @@ export function SaleBillPrintModal({
 
                 <div className="flex items-center justify-between gap-4">
                   <span className="text-[#68645c]">Amount paid</span>
-                  <div className="flex items-center gap-1 print:hidden">
+                  <div className="flex items-center gap-1 paper:hidden">
                     <span className="font-mono font-semibold text-[#111214]">৳</span>
                     <input
                       type="number"
                       min="0"
                       step="0.01"
                       aria-label="Amount paid"
-                      value={draft.amountPaid}
+                      value={draft.amountPaid ?? totals.paid.toFixed(2)}
                       onChange={(e) =>
                         setDraft((p) => ({ ...p, amountPaid: e.target.value }))
                       }
                       className="kac-bill-edit w-24 text-right font-mono font-semibold text-[#111214]"
                     />
                   </div>
-                  <span className="hidden print:inline font-mono font-semibold text-[#111214]">
+                  <span className="hidden paper:inline font-mono font-semibold text-[#111214]">
                     {formatTaka(totals.paid)}
                   </span>
                 </div>
@@ -1236,7 +1081,7 @@ export function SaleBillPrintModal({
                 </span>
                 <span
                   className={`font-mono font-extrabold tracking-tight text-[#111214] ${
-                    isThermal ? "text-xl" : "text-2xl sm:text-[26px]"
+                    isThermal ? "text-xl" : "text-2xl sm:text-[26px] paper:text-[26px]"
                   }`}
                 >
                   {formatTaka(heroAmount)}
@@ -1253,13 +1098,13 @@ export function SaleBillPrintModal({
               value={draft.signoffHeadline}
               onChange={(e) => setDraft((p) => ({ ...p, signoffHeadline: e.target.value }))}
               className={`kac-bill-edit w-full font-extrabold tracking-[-0.03em] text-[#0e0f12] ${
-                isThermal ? "text-lg text-center" : "text-2xl sm:text-[26px]"
+                isThermal ? "text-lg text-center" : "text-2xl sm:text-[26px] paper:text-[26px]"
               }`}
             />
           </div>
 
           {/* ─── 7. Bottom-Anchored Workshop Signature Rules & Hairline Footer ─── */}
-          <div className={isThermal ? "mt-10" : "mt-auto pt-20 print:pt-16"}>
+          <div className={isThermal ? "mt-10" : "mt-auto pt-20 paper:pt-16"}>
             <div
               className={`grid grid-cols-2 text-xs ${
                 isThermal ? "gap-4" : "gap-14"
@@ -1287,7 +1132,7 @@ export function SaleBillPrintModal({
                     onChange={(e) =>
                       setDraft((p) => ({ ...p, authorizedSignLabel: e.target.value }))
                     }
-                    className="kac-bill-edit w-full text-[11.5px] font-semibold text-[#524e47] sm:text-right"
+                    className="kac-bill-edit w-full text-[11.5px] font-semibold text-[#524e47] sm:text-right paper:text-right"
                   />
                 </div>
               </div>

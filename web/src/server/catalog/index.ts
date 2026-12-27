@@ -1,4 +1,4 @@
-import { runTransaction, type Db } from "@/lib/db";
+import { runTransaction, type Db, type Statement } from "@/lib/db";
 import { toMoneyNumber } from "@/lib/money";
 
 export interface ServiceRecord {
@@ -530,6 +530,27 @@ export async function listCars(db: Db, search = ""): Promise<CarRecord[]> {
     carName: r.car_name,
     carColor: r.car_color,
   }));
+}
+
+/** Each car name once, for suggestions on New Sale Memo. */
+export async function listCarNames(db: Db): Promise<string[]> {
+  const rows = await db.all<{ name: string }>(
+    `SELECT MIN(TRIM(car_name)) AS name FROM main_car
+     WHERE TRIM(car_name) <> '' GROUP BY LOWER(TRIM(car_name)) ORDER BY LOWER(TRIM(car_name))`
+  );
+  return rows.map((r) => r.name);
+}
+
+/** Adds the cars of a saved sale to the directory without a colour, each name only once in any letter case. */
+export function rememberCarNames(names: string[]): Statement[] {
+  return names
+    .map((name) => name.trim().replace(/\s+/g, " "))
+    .filter(Boolean)
+    .map((name) => ({
+      sql: `INSERT INTO main_car (car_name, car_color)
+            SELECT ?, '' WHERE NOT EXISTS (SELECT 1 FROM main_car WHERE LOWER(TRIM(car_name)) = LOWER(?))`,
+      args: [name, name],
+    }));
 }
 
 export async function getCarById(db: Db, carId: number): Promise<CarRecord | null> {

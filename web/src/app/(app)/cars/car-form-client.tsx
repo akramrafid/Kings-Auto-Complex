@@ -59,12 +59,11 @@ export function CarFormClient({
       </div>
       <div>
         <label htmlFor="car-color" className="block text-xs font-semibold uppercase tracking-wider mb-1" style={{ color: "var(--fg-secondary)" }}>
-          Car Color *
+          Car Color (Optional)
         </label>
         <input
           id="car-color"
           type="text"
-          required
           value={carColor}
           onChange={(e) => setCarColor(e.target.value)}
           placeholder="e.g. Pearl White"

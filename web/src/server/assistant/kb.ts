@@ -102,7 +102,7 @@ export const KNOWLEDGE_BASE: KnowledgeArticle[] = [
       "Net Profit = Counter Sales + Dues Collected − Shop Expenses − Staff Salaries.",
       "Counter Sales sums exact paid amounts from main_sale (Cash, bKash, Nagad, Card).",
       "Dues Collected attributes each partial or full due payment to the exact calendar date it was received.",
-      "Unpaid sales without a due record are tracked separately under Today's Sales by Payment Status.",
+      "Unpaid sales without a due record are listed on Dues until they are fully paid.",
     ],
     actions: [
       { label: "Monthly Statement", href: "/reports/monthly" },
@@ -206,10 +206,10 @@ export const KNOWLEDGE_BASE: KnowledgeArticle[] = [
   {
     id: "guide_discount",
     title: "Discounts & Partial Payments on Sale Memos",
-    message: "Apply percentage discounts per service row while automatically computing net payable and any remaining customer due.",
+    message: "Apply a discount in taka to each car row while automatically computing net payable and any remaining customer due.",
     steps: [
       "Select a service on New Sale Memo to auto-fill its Gross Total.",
-      "Enter a Discount % (0–100); Net Payable updates immediately using exact decimal math.",
+      "Type the discount in taka in Disc ৳ (up to the row's total); Net Payable updates immediately.",
       "Enter the actual Amount Paid—if Paid is less than Net Payable, the exact shortfall is automatically recorded as a Customer Due without overwriting older dues.",
     ],
     actions: [{ label: "New Sale Memo", href: "/sales/new" }],
@@ -433,7 +433,7 @@ export const KNOWLEDGE_BASE: KnowledgeArticle[] = [
     steps: [
       "Click + New Sale in the top bar (or Counter → New Sale Memo).",
       "Choose staff and enter mobile (01XXXXXXXXX)—returning vehicles auto-match so you can fill car details in 1 click.",
-      "Pick a primary service (and add extra services or co-staff right on the same car row—Gross Total sums automatically), adjust Discount % or Amount Paid, and choose Cash, bKash, Nagad, Card, or Unpaid.",
+      "Pick a primary service (and add extra services or co-staff right on the same car row—Gross Total sums automatically), adjust Discount (৳) or Amount Paid, and choose Cash, bKash, Nagad, Card, or Unpaid.",
       "Press Alt + A (or + Add Row) for another vehicle, then press Ctrl + Enter or click Confirm & Save.",
     ],
     actions: [
@@ -451,8 +451,8 @@ export const KNOWLEDGE_BASE: KnowledgeArticle[] = [
     message: "Every due collection is validated (must be > 0 and ≤ remaining) and logged with its exact payment date so daily & monthly profit statements stay auditable.",
     steps: [
       "Open Money → Customer Dues from the sidebar.",
-      "Search by car name, mobile number, or Memo #, or switch between Outstanding and Pending Only.",
-      "Type the collected Taka amount (or click Full) and click Receive—already-settled dues cannot be double-collected.",
+      "Search by car name, mobile number, or Memo #, or switch between Outstanding and Fully Paid.",
+      "Type any Taka amount to take an installment (or click Full) and click Receive. The bill stays on Dues, listing each installment and what is left, until it is fully paid—already-settled dues cannot be double-collected.",
     ],
     actions: [{ label: "Open Customer Dues", href: "/dues" }],
     followUps: ["Pending dues", "Biggest due customer", "Today's summary"],

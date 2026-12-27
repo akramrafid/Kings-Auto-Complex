@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useSyncExternalStore, useTransition } from "react";
+import React, { useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -122,6 +122,10 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+const REFRESH_MS = 60_000;
+/** Pages someone may be typing in; the open sale and expense sheets keep themselves in step. */
+const FORM_PATH = /\/(new|edit|pay|move)(\/|$)|^\/account/;
+
 export function AppShell({
   user,
   children,
@@ -136,6 +140,25 @@ export function AppShell({
   const [themeOverride, setThemeOverride] = useState<"light" | "dark" | null>(null);
   const [logoutBlockMessage, setLogoutBlockMessage] = useState<string | null>(null);
   const [signingOut, startSignOut] = useTransition();
+
+  useEffect(() => {
+    if (FORM_PATH.test(pathname)) return;
+    let last = Date.now();
+    const refresh = (minAge: number) => {
+      if (document.visibilityState !== "visible" || Date.now() - last < minAge) return;
+      last = Date.now();
+      router.refresh();
+    };
+    const onFocus = () => refresh(REFRESH_MS / 4);
+    const timer = window.setInterval(() => refresh(REFRESH_MS), REFRESH_MS);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [pathname, router]);
 
   const sheetStatus = useSyncExternalStore(
     subscribeCounterSheet,
@@ -220,7 +243,7 @@ export function AppShell({
           />
           <div className="min-w-0">
             <div className="text-[13.5px] font-bold tracking-[-0.015em] leading-tight truncate text-[#F7F6F2]">
-              Kings Auto
+              {SHOP_INFO.name}
             </div>
             <div className="text-[10.5px] leading-tight truncate mt-0.5 font-medium" style={{ color: "var(--gold-fill)" }}>
               {SHOP_INFO.banglaName}

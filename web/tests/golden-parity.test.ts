@@ -231,7 +231,7 @@ describe("saving a form leaves the same rows as the old app", () => {
     const f = form("memo_mixed", "/create_sale/");
     const rows = [1, 2, 3].map((n) => ({
       staffId: Number(f[`stuff${n}`]), customerMobile: f[`customer-name${n}`]!, carName: f[`car-name${n}`]!, color: f[`color${n}`]!,
-      carReg: f[`car-registration${n}`]!, serviceId: Number(f[`service${n}`]), grossTotal: f[`total${n}`]!, discountPercent: 0,
+      carReg: f[`car-registration${n}`]!, serviceId: Number(f[`service${n}`]), grossTotal: f[`total${n}`]!, discountAmount: 0,
       amountPaid: f[`paid-total${n}`]!, paymentStatus: f[`payment-status${n}`] as PaymentStatus,
     }));
     await createSaleMemo(db, { saleDate: f.sale_date!, rows });

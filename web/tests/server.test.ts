@@ -37,7 +37,7 @@ const count = async (table: string) => ((await db.get<{ c: number }>(`SELECT COU
 const memo = (over: Partial<Parameters<typeof createSaleMemo>[1]["rows"][number]> = {}) =>
   createSaleMemo(db, {
     saleDate: TODAY,
-    rows: [{ staffId: 7, customerMobile: "01712345678", carName: "Toyota Noah", color: "white", carReg: "Metro-Ga 11-0001", serviceId: 7, grossTotal: 500, discountPercent: 0, amountPaid: 500, paymentStatus: "cash", ...over }],
+    rows: [{ staffId: 7, customerMobile: "01712345678", carName: "Toyota Noah", color: "white", carReg: "Metro-Ga 11-0001", serviceId: 7, grossTotal: 500, discountAmount: 0, amountPaid: 500, paymentStatus: "cash", ...over }],
   });
 
 describe("dashboard", () => {
@@ -235,7 +235,7 @@ it("preserves prior legacy due collections when collecting remaining balance on 
         carReg: "",
         serviceId: 7,
         grossTotal: 1000,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 0,
         paymentStatus: "unpaid",
       },
@@ -323,7 +323,7 @@ it("saves multiple services and co-staff on a single car row, allocates By Servi
         serviceId: 7, // Full Wash (Sedan) ৳500
         serviceIds: [7, 11, topcoatId, 11], // ৳500 + ৳300 + ৳1200 = ৳2000 (duplicate 11 dedupes)
         grossTotal: 2000,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 1000,
         paymentStatus: "cash",
       },
@@ -387,7 +387,7 @@ it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, a
         carReg: "",
         serviceId: 7,
         grossTotal: 500,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 0,
         paymentStatus: "unpaid",
       },
@@ -405,7 +405,7 @@ it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, a
       carReg: "Metro-Ga 55-1234",
       serviceId: 7, // ৳500
       grossTotal: 500,
-      discountPercent: 0,
+      discountAmount: 0,
       amountPaid: 500,
       paymentStatus: "cash",
     },
@@ -429,7 +429,7 @@ it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, a
       serviceId: 7,
       serviceIds: [7, 11], // ৳500 + ৳300 = ৳800
       grossTotal: 800,
-      discountPercent: 0,
+      discountAmount: 0,
       amountPaid: 800,
       paymentStatus: "bkash",
     },
@@ -454,7 +454,7 @@ it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, a
       carReg: "",
       serviceId: 8, // ৳700
       grossTotal: 700,
-      discountPercent: 0,
+      discountAmount: 0,
       amountPaid: 700,
       paymentStatus: "nagad",
     },
@@ -484,7 +484,7 @@ it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, a
         serviceId: 7,
         serviceIds: [7, 11],
         grossTotal: 800,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 800,
         paymentStatus: "bkash",
       },
@@ -496,7 +496,7 @@ it("counts paid rows live via upsertLiveSaleRow, updates or un-counts cleanly, a
         carReg: "",
         serviceId: 8,
         grossTotal: 700,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 0,
         paymentStatus: "unpaid",
       },
@@ -537,7 +537,7 @@ it("enforces authorized Reference and bill image for Due rows, groups by 4 refer
           carReg: "",
           serviceId: 13,
           grossTotal: 2500,
-          discountPercent: 0,
+          discountAmount: 0,
           amountPaid: 0,
           paymentStatus: "due",
         },
@@ -557,7 +557,7 @@ it("enforces authorized Reference and bill image for Due rows, groups by 4 refer
         carReg: "Metro-Gha 14-8899",
         serviceId: 13,
         grossTotal: 2500,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 0,
         paymentStatus: "due",
         dueReference: "Rafsun",
@@ -614,6 +614,40 @@ it("enforces authorized Reference and bill image for Due rows, groups by 4 refer
   expect(drawerDues.byChannel.cash).toBe("2500.00");
 });
 
+it("keeps a due open through installments and says which one each day's money was", async () => {
+  const day = (n: number) => `2028-03-0${n}`;
+  const saved = await createSaleMemo(db, {
+    saleDate: day(1),
+    rows: [{ staffId: 7, customerMobile: "01755667788", carName: "Installment Car", color: "white", carReg: "", serviceId: 7, grossTotal: 10000, discountAmount: 0, amountPaid: 0, paymentStatus: "unpaid" }],
+  });
+  const dueId = saved.dueIds[0]!;
+  const pay = (amount: number, today: string) => collectDuePayment(db, { dueId, amount, today, paymentMethod: "bkash" });
+
+  await pay(5000, day(2));
+  await pay(2000.5, day(3));
+  const open = (await listDues(db, { query: "Installment Car" })).items;
+  expect(open).toHaveLength(1);
+  expect(open[0]).toMatchObject({ dueTotal: "10000.00", dueReceived: "7000.50", remaining: "2999.50" });
+  expect(open[0]!.payments.map((p) => p.amount)).toEqual(["2000.50", "5000.00"]);
+
+  await pay(2999.5, day(4));
+  expect((await listDues(db, { query: "Installment Car" })).items).toHaveLength(0);
+
+  const onDay = async (n: number) => (await listDueCollectionsForDate(db, day(n))).items;
+  expect(await onDay(2)).toMatchObject([{ installmentNo: 1, amount: "5000.00", dueTotal: "10000.00", remainingAfter: "5000.00" }]);
+  expect(await onDay(3)).toMatchObject([{ installmentNo: 2, amount: "2000.50", remainingAfter: "2999.50" }]);
+  expect(await onDay(4)).toMatchObject([{ installmentNo: 3, amount: "2999.50", remainingAfter: "0.00" }]);
+});
+
+it("takes a discount in taka and refuses one above the total", async () => {
+  const row = { staffId: 7, customerMobile: "01", carName: "Discount Car", color: "white", carReg: "", serviceId: 7, grossTotal: 500, amountPaid: 0, paymentStatus: "unpaid" as const };
+  const saved = await createSaleMemo(db, { saleDate: "2028-03-05", rows: [{ ...row, discountAmount: 75.5 }] });
+  expect(saved.grandDue).toBe("424.50");
+  const [due] = (await listDues(db, { query: "Discount Car" })).items;
+  expect(due).toMatchObject({ discountAmount: "75.50", dueTotal: "424.50" });
+  await expect(createSaleMemo(db, { saleDate: "2028-03-05", rows: [{ ...row, discountAmount: 501 }] })).rejects.toThrow("Discount");
+});
+
 it("tracks open live counter memos for logout lock until Confirm & Save or deletion", async () => {
   const cleanDate = "2026-12-30";
   expect(await getOpenCounterMemos(db)).toHaveLength(0);
@@ -629,7 +663,7 @@ it("tracks open live counter memos for logout lock until Confirm & Save or delet
       carReg: "",
       serviceId: 7,
       grossTotal: 500,
-      discountPercent: 0,
+      discountAmount: 0,
       amountPaid: 500,
       paymentStatus: "cash",
     },
@@ -654,7 +688,7 @@ it("tracks open live counter memos for logout lock until Confirm & Save or delet
       carReg: "",
       serviceId: 7,
       grossTotal: 500,
-      discountPercent: 0,
+      discountAmount: 0,
       amountPaid: 500,
       paymentStatus: "bkash",
     },
@@ -674,7 +708,7 @@ it("tracks open live counter memos for logout lock until Confirm & Save or delet
         carReg: "",
         serviceId: 7,
         grossTotal: 500,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 500,
         paymentStatus: "bkash",
       },
@@ -706,7 +740,7 @@ it("logs removed counter rows and deleted ledger sales with reason, date/time, a
       carReg: "Metro-Gha 22-4455",
       serviceId: 13,
       grossTotal: 2500,
-      discountPercent: 0,
+      discountAmount: 0,
       amountPaid: 2500,
       paymentStatus: "cash",
     },
@@ -726,7 +760,7 @@ it("logs removed counter rows and deleted ledger sales with reason, date/time, a
     serviceNames: "Regular Polish (Sedan)",
     staffNames: "Sumon Sarkar",
     grossTotal: 2500,
-    discountPercent: 0,
+    discountAmount: 0,
     amountPaid: 2500,
     paymentStatus: "cash",
   });
@@ -751,7 +785,7 @@ it("logs removed counter rows and deleted ledger sales with reason, date/time, a
         serviceId: 7,
         serviceIds: [7, 13],
         grossTotal: 3000,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 3000,
         paymentStatus: "bkash",
       },
@@ -797,7 +831,7 @@ it("requires account holder (Rafsun, Ikti, Karim, Hamid) for Accounts Pay and at
         carReg: "Metro-Ga 11-2233",
         serviceId: 7,
         grossTotal: 500,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 500,
         paymentStatus: "account",
       },
@@ -814,7 +848,7 @@ it("requires account holder (Rafsun, Ikti, Karim, Hamid) for Accounts Pay and at
       carReg: "Metro-Ga 11-2233",
       serviceId: 7,
       grossTotal: 500,
-      discountPercent: 0,
+      discountAmount: 0,
       amountPaid: 500,
       paymentStatus: "account",
       accountHolder: "Ikti",
@@ -834,7 +868,7 @@ it("requires account holder (Rafsun, Ikti, Karim, Hamid) for Accounts Pay and at
         carReg: "Metro-Ga 11-2233",
         serviceId: 7,
         grossTotal: 500,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 500,
         paymentStatus: "account",
         accountHolder: "Ikti",
@@ -847,7 +881,7 @@ it("requires account holder (Rafsun, Ikti, Karim, Hamid) for Accounts Pay and at
         carReg: "Metro-Ga 44-5566",
         serviceId: 8,
         grossTotal: 700,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 700,
         paymentStatus: "account",
         accountHolder: "Rafsun",

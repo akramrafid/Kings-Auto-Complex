@@ -10,10 +10,13 @@ import {
 import { nowTimeInDhaka, todayInDhaka } from "@/lib/dates";
 import { runTransaction, type Db, type DbExecutor } from "@/lib/db";
 import { addMoney, percentOf, toDecimal, toMoneyNumber, toMoneyString } from "@/lib/money";
+import { colorFields } from "@/lib/counter-sheet";
+import { rememberCarNames } from "@/server/catalog";
+import { claimSheetRows, deleteLiveSheetRow, linkSheetRow, liveIdOfSheetRow, type SheetRef } from "@/server/sheets";
 
 const BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
-export interface SaleRowInput {
+export interface SaleRowInput extends SheetRef {
   staffId: number;
   /** Optional full list of assigned staff (primary + co-staff) for a single vehicle row. */
   staffIds?: number[];
@@ -24,8 +27,10 @@ export interface SaleRowInput {
   serviceId: number;
   /** Optional full list of services (primary + additional) performed on this vehicle row. */
   serviceIds?: number[];
+  /** Prices agreed for this car only, by service id. Other services take their list price. */
+  serviceRates?: Record<string, string | number>;
   grossTotal: string | number;
-  discountPercent: string | number;
+  discountAmount: string | number;
   amountPaid: string | number;
   paymentStatus: PaymentStatus;
   /** Authorized account holder (Rafsun, Ikti, Karim, Hamid) required when paymentStatus === "account". */
@@ -66,7 +71,7 @@ export interface SaleListItem {
   staffNames: string[];
   amountPaid: string;
   grossTotal: string | null;
-  discountPercent: string | null;
+  discountAmount: string | null;
   paymentStatus: PaymentStatus;
   accountHolder: AccountPayHolder | null;
   dueReference?: DueReference | null;
@@ -116,7 +121,7 @@ interface RawSaleRow {
   stuff_name: string | null;
   sale_total: string;
   gross_total: string | null;
-  discount_percent: string | null;
+  discount_amount: string | null;
   payment_status: string;
   account_holder: string | null;
 }
@@ -171,25 +176,25 @@ export async function lookupVehicleByMobile(
  */
 export function computeSaleRowAmounts(row: {
   grossTotal: string | number;
-  discountPercent: string | number;
+  discountAmount: string | number;
   amountPaid: string | number;
 }): {
   grossTotal: Decimal;
-  discountPercent: Decimal;
   discountAmount: Decimal;
   netPayable: Decimal;
   amountPaid: Decimal;
   dueAmount: Decimal;
 } {
   const gross = Decimal.max(0, toDecimal(row.grossTotal).toDecimalPlaces(2));
-  const discPct = Decimal.min(100, Decimal.max(0, toDecimal(row.discountPercent).toDecimalPlaces(2)));
-  const discAmt = percentOf(gross, discPct);
+  const discAmt = toDecimal(row.discountAmount).toDecimalPlaces(2);
+  if (discAmt.lt(0) || discAmt.gt(gross)) {
+    throw new Error("Discount can't be less than ৳ 0 or more than the row's total.");
+  }
   const netPayable = Decimal.max(0, gross.minus(discAmt).toDecimalPlaces(2));
   const paid = Decimal.max(0, toDecimal(row.amountPaid).toDecimalPlaces(2));
   const due = Decimal.max(0, netPayable.minus(paid).toDecimalPlaces(2));
   return {
     grossTotal: gross,
-    discountPercent: discPct,
     discountAmount: discAmt,
     netPayable,
     amountPaid: paid,
@@ -226,6 +231,9 @@ async function fetchServiceChargeMap(tx: DbExecutor, serviceLists: number[][]): 
   return serviceChargeMap;
 }
 
+const lineCharge = (row: SaleRowInput, serviceId: number, listPrices: Map<number, string>): string =>
+  toMoneyString(row.serviceRates?.[serviceId] ?? listPrices.get(serviceId) ?? "0");
+
 async function syncSingleSaleDue(
   tx: DbExecutor,
   saleId: number,
@@ -237,6 +245,11 @@ async function syncSingleSaleDue(
     "SELECT due_id, due_received FROM main_dues WHERE memo_id_id = ? LIMIT 1",
     saleId
   );
+  if (existing && dueAmount.lessThan(toDecimal(existing.due_received))) {
+    throw new Error(
+      `৳ ${toMoneyString(existing.due_received)} of this bill's due is already collected on the Dues page, so its due can't go below that.`
+    );
+  }
 
   if (dueAmount.greaterThan(0)) {
     let dueId: number;
@@ -313,13 +326,20 @@ function resolveAccountHolder(row: SaleRowInput): AccountPayHolder | null {
  */
 export async function upsertLiveSaleRow(
   db: Db,
-  input: {
+  input: SheetRef & {
     saleDate: string;
     memoId?: number | null;
     saleId?: number | null;
     row: SaleRowInput;
   }
-): Promise<{ memoId: number; saleId: number; amountPaid: string; dueAmount: string; nextMemoId: number }> {
+): Promise<{
+  memoId: number;
+  saleId: number;
+  amountPaid: string;
+  dueAmount: string;
+  nextMemoId: number;
+  sheetRev: number | null;
+}> {
   if (input.row.paymentStatus === "unpaid" || input.row.paymentStatus === "due") {
     throw new Error("Only paid rows (Cash, bKash, Nagad, Card, or Accounts Pay) can be counted live.");
   }
@@ -339,11 +359,12 @@ export async function upsertLiveSaleRow(
     );
     const serviceChargeMap = await fetchServiceChargeMap(tx, [serviceIds]);
 
+    const liveId = input.sheetKey ? await liveIdOfSheetRow(tx, "sales", input) : input.saleId;
     const existingRow =
-      input.saleId && Number.isInteger(input.saleId) && input.saleId > 0
+      liveId && Number.isInteger(liveId) && liveId > 0
         ? await tx.get<{ sale_id: number; memo_id: number | null }>(
             "SELECT sale_id, memo_id FROM main_sale WHERE sale_id = ?",
-            input.saleId
+            liveId
           )
         : undefined;
 
@@ -378,17 +399,16 @@ export async function upsertLiveSaleRow(
           ],
         },
         {
-          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount, account_holder)
-                VALUES (?, ?, ?, ?, ?)
+          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_amount, account_holder)
+                VALUES (?, ?, ?, ?)
                 ON CONFLICT(sale_id) DO UPDATE SET
                   gross_total = excluded.gross_total,
-                  discount_percent = excluded.discount_percent,
+                  discount_percent = '0',
                   discount_amount = excluded.discount_amount,
                   account_holder = excluded.account_holder`,
           args: [
             saleId,
             toMoneyString(amounts.grossTotal),
-            toMoneyString(amounts.discountPercent),
             toMoneyString(amounts.discountAmount),
             accountHolder,
           ],
@@ -404,7 +424,7 @@ export async function upsertLiveSaleRow(
         ...(serviceIds.length > 1
           ? serviceIds.map((serviceId, sortOrder) => ({
               sql: "INSERT INTO app_sale_service (sale_id, service_id, service_charge, sort_order) VALUES (?, ?, ?, ?)",
-              args: [saleId, serviceId, serviceChargeMap.get(serviceId) ?? "0.00", sortOrder],
+              args: [saleId, serviceId, lineCharge(input.row, serviceId, serviceChargeMap), sortOrder],
             }))
           : []),
       ]);
@@ -427,12 +447,11 @@ export async function upsertLiveSaleRow(
       saleId = inserted.lastInsertRowid;
       await tx.batch([
         {
-          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount, account_holder)
-                VALUES (?, ?, ?, ?, ?)`,
+          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_amount, account_holder)
+                VALUES (?, ?, ?, ?)`,
           args: [
             saleId,
             toMoneyString(amounts.grossTotal),
-            toMoneyString(amounts.discountPercent),
             toMoneyString(amounts.discountAmount),
             accountHolder,
           ],
@@ -446,7 +465,7 @@ export async function upsertLiveSaleRow(
         ...(serviceIds.length > 1
           ? serviceIds.map((serviceId, sortOrder) => ({
               sql: "INSERT INTO app_sale_service (sale_id, service_id, service_charge, sort_order) VALUES (?, ?, ?, ?)",
-              args: [saleId, serviceId, serviceChargeMap.get(serviceId) ?? "0.00", sortOrder],
+              args: [saleId, serviceId, lineCharge(input.row, serviceId, serviceChargeMap), sortOrder],
             }))
           : []),
       ]);
@@ -463,6 +482,10 @@ export async function upsertLiveSaleRow(
       input.saleDate
     );
 
+    const sheetRev =
+      input.sheetKey && saleId !== liveId
+        ? await linkSheetRow(tx, "sales", input.sheetKey, saleId)
+        : (input.sheetRev ?? null);
     const nextMemoId = await getNextMemoId(tx);
     return {
       memoId,
@@ -470,6 +493,7 @@ export async function upsertLiveSaleRow(
       amountPaid: toMoneyString(amounts.amountPaid),
       dueAmount: toMoneyString(amounts.dueAmount),
       nextMemoId,
+      sheetRev,
     };
   });
 }
@@ -499,13 +523,18 @@ export async function createSaleMemo(
   }
 
   return runTransaction(db, async (tx) => {
-    const amounts = input.rows.map(computeSaleRowAmounts);
-    const dueMetaList = input.rows.map(resolveDueMeta);
-    const accountHolderList = input.rows.map(resolveAccountHolder);
-    const resolvedStaffList = input.rows.map((row) =>
+    const claimed = await claimSheetRows(tx, "sales", input.rows);
+    const rows = input.rows.map((row) =>
+      row.sheetKey ? { ...row, existingSaleId: claimed.get(row.sheetKey) } : row
+    );
+    const carNames = rememberCarNames(rows.map((row) => row.carName));
+    const amounts = rows.map(computeSaleRowAmounts);
+    const dueMetaList = rows.map(resolveDueMeta);
+    const accountHolderList = rows.map(resolveAccountHolder);
+    const resolvedStaffList = rows.map((row) =>
       normalizePositiveIds(row.staffId, row.staffIds, "Select at least one staff member for each row.")
     );
-    const resolvedServiceList = input.rows.map((row) =>
+    const resolvedServiceList = rows.map((row) =>
       normalizePositiveIds(row.serviceId, row.serviceIds, "Select at least one service for each row.")
     );
     const serviceChargeMap = await fetchServiceChargeMap(tx, resolvedServiceList);
@@ -513,7 +542,7 @@ export async function createSaleMemo(
     // Check which rows already have live main_sale records (zero double-counting on finalize)
     const candidateSaleIds = Array.from(
       new Set(
-        input.rows
+        rows
           .map((r) => r.existingSaleId)
           .filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
       )
@@ -532,7 +561,7 @@ export async function createSaleMemo(
 
     // Assign 1 specific sequential memo_id to each sale row (preserving live-locked memo_ids)
     let nextMemo = await getNextMemoId(tx);
-    const rowMemoIds: number[] = input.rows.map((row) => {
+    const rowMemoIds: number[] = rows.map((row) => {
       const existingMemo =
         row.existingSaleId && existingSaleMap.has(row.existingSaleId)
           ? existingSaleMap.get(row.existingSaleId)
@@ -549,7 +578,7 @@ export async function createSaleMemo(
     // Fast pure-insert path when no live rows exist
     if (existingSaleMap.size === 0) {
       const sales = await tx.batch(
-        input.rows.map((row, i) => ({
+        rows.map((row, i) => ({
           sql: `INSERT INTO main_sale
                   (memo_id, sale_date, customer_name, car_name, color, car_reg, service_id, qty, stuff_id, sale_total, payment_status)
                 VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
@@ -573,17 +602,17 @@ export async function createSaleMemo(
         serviceIds: resolvedServiceList[i]!,
         dueMeta: dueMetaList[i]!,
         accountHolder: accountHolderList[i]!,
+        row: rows[i]!,
         ...amounts[i]!,
       }));
 
       await tx.batch(
         lines.map((line) => ({
-          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount, account_holder)
-                VALUES (?, ?, ?, ?, ?)`,
+          sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_amount, account_holder)
+                VALUES (?, ?, ?, ?)`,
           args: [
             line.saleId,
             toMoneyString(line.grossTotal),
-            toMoneyString(line.discountPercent),
             toMoneyString(line.discountAmount),
             line.accountHolder,
           ],
@@ -605,7 +634,7 @@ export async function createSaleMemo(
             ? line.serviceIds.map((serviceId, sortOrder) => ({
                 sql: `INSERT INTO app_sale_service (sale_id, service_id, service_charge, sort_order)
                       VALUES (?, ?, ?, ?)`,
-                args: [line.saleId, serviceId, serviceChargeMap.get(serviceId) ?? "0.00", sortOrder],
+                args: [line.saleId, serviceId, lineCharge(line.row, serviceId, serviceChargeMap), sortOrder],
               }))
             : []
         ),
@@ -647,14 +676,10 @@ export async function createSaleMemo(
           )
         )
       );
-      if (closeIds.length > 0) {
-        await tx.batch(
-          closeIds.map((id) => ({
-            sql: "DELETE FROM app_open_counter WHERE memo_id = ?",
-            args: [id],
-          }))
-        );
-      }
+      await tx.batch([
+        ...closeIds.map((id) => ({ sql: "DELETE FROM app_open_counter WHERE memo_id = ?", args: [id] })),
+        ...carNames,
+      ]);
 
       return {
         memoId: firstMemoId,
@@ -671,8 +696,8 @@ export async function createSaleMemo(
     const saleIds: number[] = [];
     const dueIds: number[] = [];
 
-    for (let i = 0; i < input.rows.length; i++) {
-      const row = input.rows[i]!;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
       const rowMemoId = rowMemoIds[i]!;
       const amt = amounts[i]!;
       const staffIds = resolvedStaffList[i]!;
@@ -704,17 +729,16 @@ export async function createSaleMemo(
             ],
           },
           {
-            sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount, account_holder)
-                  VALUES (?, ?, ?, ?, ?)
+            sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_amount, account_holder)
+                  VALUES (?, ?, ?, ?)
                   ON CONFLICT(sale_id) DO UPDATE SET
                     gross_total = excluded.gross_total,
-                    discount_percent = excluded.discount_percent,
+                    discount_percent = '0',
                     discount_amount = excluded.discount_amount,
                     account_holder = excluded.account_holder`,
             args: [
               saleId,
               toMoneyString(amt.grossTotal),
-              toMoneyString(amt.discountPercent),
               toMoneyString(amt.discountAmount),
               accountHolderList[i]!,
             ],
@@ -730,7 +754,7 @@ export async function createSaleMemo(
           ...(serviceIds.length > 1
             ? serviceIds.map((serviceId, sortOrder) => ({
                 sql: "INSERT INTO app_sale_service (sale_id, service_id, service_charge, sort_order) VALUES (?, ?, ?, ?)",
-                args: [saleId, serviceId, serviceChargeMap.get(serviceId) ?? "0.00", sortOrder],
+                args: [saleId, serviceId, lineCharge(row, serviceId, serviceChargeMap), sortOrder],
               }))
             : []),
         ]);
@@ -753,12 +777,11 @@ export async function createSaleMemo(
         saleId = inserted.lastInsertRowid;
         await tx.batch([
           {
-            sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount, account_holder)
-                  VALUES (?, ?, ?, ?, ?)`,
+            sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_amount, account_holder)
+                  VALUES (?, ?, ?, ?)`,
             args: [
               saleId,
               toMoneyString(amt.grossTotal),
-              toMoneyString(amt.discountPercent),
               toMoneyString(amt.discountAmount),
               accountHolderList[i]!,
             ],
@@ -772,7 +795,7 @@ export async function createSaleMemo(
           ...(serviceIds.length > 1
             ? serviceIds.map((serviceId, sortOrder) => ({
                 sql: "INSERT INTO app_sale_service (sale_id, service_id, service_charge, sort_order) VALUES (?, ?, ?, ?)",
-                args: [saleId, serviceId, serviceChargeMap.get(serviceId) ?? "0.00", sortOrder],
+                args: [saleId, serviceId, lineCharge(row, serviceId, serviceChargeMap), sortOrder],
               }))
             : []),
         ]);
@@ -790,14 +813,10 @@ export async function createSaleMemo(
         )
       )
     );
-    if (closeIds.length > 0) {
-      await tx.batch(
-        closeIds.map((id) => ({
-          sql: "DELETE FROM app_open_counter WHERE memo_id = ?",
-          args: [id],
-        }))
-      );
-    }
+    await tx.batch([
+      ...closeIds.map((id) => ({ sql: "DELETE FROM app_open_counter WHERE memo_id = ?", args: [id] })),
+      ...carNames,
+    ]);
 
     return {
       memoId: firstMemoId,
@@ -920,7 +939,7 @@ async function hydrateSaleRows(db: Db, rows: RawSaleRow[]): Promise<SaleListItem
       staffNames,
       amountPaid: toMoneyString(r.sale_total),
       grossTotal: r.gross_total ? toMoneyString(r.gross_total) : null,
-      discountPercent: r.discount_percent ? toMoneyString(r.discount_percent) : null,
+      discountAmount: r.discount_amount ? toMoneyString(r.discount_amount) : null,
       paymentStatus: (r.payment_status || "unpaid") as PaymentStatus,
       accountHolder: isAccountPayHolder(r.account_holder) ? r.account_holder : null,
       dueReference: dueInfo?.referenceName ?? null,
@@ -939,7 +958,7 @@ export async function listSalesToday(
        s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
        s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
        CAST(s.sale_total AS TEXT) AS sale_total,
-       m.gross_total, m.discount_percent, s.payment_status, m.account_holder
+       m.gross_total, m.discount_amount, s.payment_status, m.account_holder
      FROM main_sale s
      LEFT JOIN main_service sv ON sv.service_id = s.service_id
      LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
@@ -1014,7 +1033,7 @@ export async function listSalesRange(
        s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
        s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
        CAST(s.sale_total AS TEXT) AS sale_total,
-       m.gross_total, m.discount_percent, s.payment_status, m.account_holder
+       m.gross_total, m.discount_amount, s.payment_status, m.account_holder
      FROM main_sale s
      LEFT JOIN main_service sv ON sv.service_id = s.service_id
      LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
@@ -1061,7 +1080,7 @@ export async function listSalesAll(
        s.sale_id, s.memo_id, s.sale_date, s.customer_name, s.car_name, s.color, s.car_reg,
        s.service_id, sv.service_name, s.stuff_id, st.stuff_name,
        CAST(s.sale_total AS TEXT) AS sale_total,
-       m.gross_total, m.discount_percent, s.payment_status, m.account_holder
+       m.gross_total, m.discount_amount, s.payment_status, m.account_holder
      FROM main_sale s
      LEFT JOIN main_service sv ON sv.service_id = s.service_id
      LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
@@ -1242,7 +1261,7 @@ export interface RemovedSaleRecord {
   serviceNames: string;
   staffNames: string;
   grossTotal: string;
-  discountPercent: string;
+  discountAmount: string;
   amountPaid: string;
   paymentStatus: string;
   dueReference: string | null;
@@ -1263,7 +1282,7 @@ export interface LogRemovedSaleInput {
   serviceNames?: string;
   staffNames?: string;
   grossTotal?: string | number;
-  discountPercent?: string | number;
+  discountAmount?: string | number;
   amountPaid?: string | number;
   paymentStatus?: string;
   dueReference?: string | null;
@@ -1294,7 +1313,7 @@ async function insertRemovedSaleTx(tx: DbExecutor, input: LogRemovedSaleInput): 
     `INSERT INTO app_removed_sale (
        source, memo_id, sale_id, sale_date, removed_date, removed_time, removed_at,
        removed_by, reason, customer_mobile, car_name, color, car_reg,
-       service_names, staff_names, gross_total, discount_percent, amount_paid,
+       service_names, staff_names, gross_total, discount_amount, amount_paid,
        payment_status, due_reference, account_holder
      )
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1314,7 +1333,7 @@ async function insertRemovedSaleTx(tx: DbExecutor, input: LogRemovedSaleInput): 
     (input.serviceNames ?? "").trim().slice(0, 500),
     (input.staffNames ?? "").trim().slice(0, 300),
     toMoneyString(toDecimal(input.grossTotal ?? 0)),
-    toMoneyString(toDecimal(input.discountPercent ?? 0)),
+    toMoneyString(toDecimal(input.discountAmount ?? 0)),
     toMoneyString(toDecimal(input.amountPaid ?? 0)),
     (input.paymentStatus ?? "unpaid").trim().toLowerCase() || "unpaid",
     input.dueReference && isDueReference(input.dueReference) ? input.dueReference : null,
@@ -1354,6 +1373,19 @@ async function deleteSaleRowTx(tx: DbExecutor, saleId: number): Promise<void> {
   }
 }
 
+/** A counted row was set back to Unpaid or Due: its sale goes, the row stays on the open sheet. */
+export async function uncountSheetRow(
+  db: Db,
+  ref: { sheetKey: string; sheetRev: number }
+): Promise<{ nextMemoId: number; sheetRev: number }> {
+  return runTransaction(db, async (tx) => {
+    const liveId = await liveIdOfSheetRow(tx, "sales", ref);
+    if (liveId !== null) await deleteSaleRowTx(tx, liveId);
+    const sheetRev = await linkSheetRow(tx, "sales", ref.sheetKey, null);
+    return { nextMemoId: await getNextMemoId(tx), sheetRev };
+  });
+}
+
 /**
  * Atomically logs a removed counter row into app_removed_sale (without counting it
  * as a memo) and — if it was already counted live — deletes its main_sale row so
@@ -1361,19 +1393,173 @@ async function deleteSaleRowTx(tx: DbExecutor, saleId: number): Promise<void> {
  */
 export async function removeCounterRowAndLog(
   db: Db,
-  input: Omit<LogRemovedSaleInput, "source">
+  input: Omit<LogRemovedSaleInput, "source"> & SheetRef
 ): Promise<{ removedId: number; nextMemoId: number }> {
   return runTransaction(db, async (tx) => {
+    const claimed = await claimSheetRows(tx, "sales", [input]);
+    const saleId = input.sheetKey ? claimed.get(input.sheetKey) : input.saleId;
     const removedId = await insertRemovedSaleTx(tx, {
       ...input,
+      saleId,
       memoId: null,
       source: "counter",
     });
-    if (input.saleId && Number.isInteger(input.saleId) && input.saleId > 0) {
-      await deleteSaleRowTx(tx, input.saleId);
+    if (saleId && Number.isInteger(saleId) && saleId > 0) {
+      await deleteSaleRowTx(tx, saleId);
     }
     const nextMemoId = await getNextMemoId(tx);
     return { removedId, nextMemoId };
+  });
+}
+
+export interface SaleBillChanges {
+  /** Null keeps the date (the open counter sheet has one date for all its cars). */
+  saleDate: string | null;
+  customerMobile: string;
+  carName: string;
+  color: string;
+  carReg: string;
+  /** Null when no line was changed: the services and the total stay as they are. */
+  lines: Array<{ name: string; amount: string | number }> | null;
+  discountAmount: string | number;
+  amountPaid: string | number;
+  paymentStatus: PaymentStatus;
+  accountHolder: AccountPayHolder | null;
+  dueReference: DueReference | null;
+}
+
+/** Service ids for the invoice's lines; a name that isn't in Setup > Services yet is added there. */
+async function servicesForLines(
+  tx: DbExecutor,
+  lines: NonNullable<SaleBillChanges["lines"]>
+): Promise<Map<number, Decimal>> {
+  const known = await tx.all<{ service_id: number; service_name: string }>(
+    `SELECT s.service_id, s.service_name FROM main_service s
+     LEFT JOIN app_archived_entity a ON a.entity_type = 'service' AND a.entity_id = s.service_id
+     ORDER BY a.entity_id IS NOT NULL, s.service_id`
+  );
+  const byName = new Map<string, number>();
+  for (const s of known) {
+    const name = s.service_name.trim().toLowerCase();
+    if (!byName.has(name)) byName.set(name, s.service_id);
+  }
+  const charges = new Map<number, Decimal>();
+  for (const line of lines) {
+    const name = line.name.trim();
+    if (!name) throw new Error("Every line on the invoice needs a service name.");
+    let id = byName.get(name.toLowerCase());
+    if (id === undefined) {
+      const added = await tx.run(
+        "INSERT INTO main_service (service_name, service_charge) VALUES (?, ?)",
+        name,
+        toMoneyNumber(line.amount)
+      );
+      id = added.lastInsertRowid;
+      byName.set(name.toLowerCase(), id);
+    }
+    charges.set(id, (charges.get(id) ?? new Decimal(0)).plus(toDecimal(line.amount)));
+  }
+  return charges;
+}
+
+/** Saves what was changed on a sale's invoice to the sale itself, its due and, if it is still open, the counter sheet. */
+export async function updateSaleFromBill(db: Db, saleId: number, bill: SaleBillChanges): Promise<void> {
+  await runTransaction(db, async (tx) => {
+    const sale = await tx.get<{ sale_date: string; payment_status: string; gross: string | number }>(
+      `SELECT s.sale_date, s.payment_status,
+              COALESCE(m.gross_total, s.sale_total + COALESCE((SELECT SUM(due_total) FROM main_dues WHERE memo_id_id = s.sale_id), 0)) AS gross
+       FROM main_sale s LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id WHERE s.sale_id = ?`,
+      saleId
+    );
+    if (!sale) throw new Error("This sale was removed on another device.");
+    if (bill.lines?.length === 0) throw new Error("The invoice needs at least one line.");
+    if (bill.paymentStatus === "due" && sale.payment_status !== "due") {
+      throw new Error("A bill becomes Due on New Sale Memo, with its reference and signed bill photo.");
+    }
+    const sheetRow = await tx.get<{ row_key: string; data: string }>(
+      "SELECT row_key, data FROM app_sheet_row WHERE sheet = 'sales' AND live_id = ?",
+      saleId
+    );
+    const saleDate = bill.saleDate ?? sale.sale_date;
+    const isPaid = bill.paymentStatus !== "unpaid" && bill.paymentStatus !== "due";
+    if (sheetRow && (!isPaid || saleDate !== sale.sale_date)) {
+      throw new Error("This car is still on the open counter sheet. Change its date or payment status on New Sale Memo.");
+    }
+
+    const charges = bill.lines && (await servicesForLines(tx, bill.lines));
+    const serviceIds = charges ? [...charges.keys()] : [];
+    const amounts = computeSaleRowAmounts({
+      ...bill,
+      grossTotal: charges ? toMoneyString(addMoney(...charges.values())) : sale.gross,
+    });
+    if (amounts.amountPaid.gt(amounts.netPayable)) {
+      throw new Error("Amount paid can't be more than the bill's total after discount.");
+    }
+    const holder = bill.paymentStatus === "account" ? bill.accountHolder : null;
+    if (bill.paymentStatus === "account" && !holder) {
+      throw new Error("Select whose account received payment (Rafsun, Ikti, Karim, or Hamid).");
+    }
+    await tx.batch([
+      {
+        sql: `UPDATE main_sale SET sale_date = ?, customer_name = ?, car_name = ?, color = ?, car_reg = ?,
+                service_id = COALESCE(?, service_id), sale_total = ?, payment_status = ? WHERE sale_id = ?`,
+        args: [
+          saleDate,
+          bill.customerMobile.trim(),
+          bill.carName.trim(),
+          bill.color.trim(),
+          bill.carReg.trim(),
+          serviceIds[0] ?? null,
+          toMoneyNumber(amounts.amountPaid),
+          bill.paymentStatus,
+          saleId,
+        ],
+      },
+      {
+        sql: `INSERT INTO app_sale_meta (sale_id, gross_total, discount_amount, account_holder) VALUES (?, ?, ?, ?)
+              ON CONFLICT(sale_id) DO UPDATE SET gross_total = excluded.gross_total, discount_percent = '0',
+                discount_amount = excluded.discount_amount, account_holder = excluded.account_holder`,
+        args: [saleId, toMoneyString(amounts.grossTotal), toMoneyString(amounts.discountAmount), holder],
+      },
+      ...(charges ? [{ sql: "DELETE FROM app_sale_service WHERE sale_id = ?", args: [saleId] }] : []),
+      ...(charges && serviceIds.length > 1
+        ? serviceIds.map((id, sortOrder) => ({
+            sql: "INSERT INTO app_sale_service (sale_id, service_id, service_charge, sort_order) VALUES (?, ?, ?, ?)",
+            args: [saleId, id, toMoneyString(charges.get(id)!), sortOrder],
+          }))
+        : []),
+    ]);
+    const dueId = await syncSingleSaleDue(tx, saleId, saleDate, amounts.dueAmount);
+    if (dueId !== null && bill.dueReference) {
+      await tx.run("UPDATE app_due_meta SET reference_name = ? WHERE due_id = ?", bill.dueReference, dueId);
+    }
+    await tx.batch(rememberCarNames([bill.carName]));
+
+    if (sheetRow) {
+      const data = {
+        ...(JSON.parse(sheetRow.data) as Record<string, unknown>),
+        customerMobile: bill.customerMobile.trim(),
+        carName: bill.carName.trim(),
+        ...colorFields(bill.color),
+        carReg: bill.carReg.trim(),
+        ...(charges && {
+          serviceId: String(serviceIds[0]),
+          extraServiceIds: serviceIds.slice(1).map(String),
+          serviceRates: Object.fromEntries([...charges].map(([id, charge]) => [String(id), toMoneyString(charge)])),
+        }),
+        grossTotal: toMoneyString(amounts.grossTotal),
+        discountAmount: toMoneyString(amounts.discountAmount),
+        amountPaid: toMoneyString(amounts.amountPaid),
+        paymentStatus: bill.paymentStatus,
+        accountHolder: holder ?? "",
+      };
+      await tx.run(
+        "INSERT OR REPLACE INTO app_sheet_row (sheet, row_key, live_id, data) VALUES ('sales', ?, ?, ?)",
+        sheetRow.row_key,
+        saleId,
+        JSON.stringify(data)
+      );
+    }
   });
 }
 
@@ -1430,6 +1616,7 @@ export async function listRemovedSales(
     staff_names: string;
     gross_total: string;
     discount_percent: string;
+    discount_amount: string | null;
     amount_paid: string;
     payment_status: string;
     due_reference: string | null;
@@ -1438,7 +1625,7 @@ export async function listRemovedSales(
     `SELECT
        id, source, memo_id, sale_id, sale_date, removed_date, removed_time, removed_at,
        removed_by, reason, customer_mobile, car_name, color, car_reg,
-       service_names, staff_names, gross_total, discount_percent, amount_paid,
+       service_names, staff_names, gross_total, discount_percent, discount_amount, amount_paid,
        payment_status, due_reference, account_holder
      FROM app_removed_sale
      ${whereClause}
@@ -1476,7 +1663,8 @@ export async function listRemovedSales(
       serviceNames: r.service_names,
       staffNames: r.staff_names,
       grossTotal: toMoneyString(toDecimal(r.gross_total)),
-      discountPercent: toMoneyString(toDecimal(r.discount_percent)),
+      // Removed before discounts were in taka: only the percentage was kept
+      discountAmount: toMoneyString(r.discount_amount ?? percentOf(r.gross_total, r.discount_percent)),
       amountPaid: toMoneyString(toDecimal(r.amount_paid)),
       paymentStatus: r.payment_status,
       dueReference: r.due_reference,
@@ -1514,7 +1702,7 @@ export async function deleteSale(
         sale_total: string;
         payment_status: string;
         gross_total: string | null;
-        discount_percent: string | null;
+        discount_amount: string | null;
         account_holder: string | null;
         reference_name: string | null;
       }>(
@@ -1531,7 +1719,7 @@ export async function deleteSale(
            CAST(s.sale_total AS TEXT) AS sale_total,
            s.payment_status,
            m.gross_total,
-           m.discount_percent,
+           m.discount_amount,
            m.account_holder,
            dm.reference_name
          FROM main_sale s
@@ -1588,7 +1776,7 @@ export async function deleteSale(
           serviceNames,
           staffNames,
           grossTotal: sale.gross_total ?? sale.sale_total,
-          discountPercent: sale.discount_percent ?? "0",
+          discountAmount: sale.discount_amount ?? "0",
           amountPaid: sale.sale_total,
           paymentStatus: sale.payment_status,
           dueReference: sale.reference_name,
@@ -1598,5 +1786,6 @@ export async function deleteSale(
     }
 
     await deleteSaleRowTx(tx, saleId);
+    await deleteLiveSheetRow(tx, "sales", saleId);
   });
 }

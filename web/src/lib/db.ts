@@ -38,7 +38,7 @@ const globalForDb = globalThis as unknown as {
   __kacInitPromise?: Promise<Db>;
 };
 
-const APP_SCHEMA_VERSION = "v10-account-pay";
+const APP_SCHEMA_VERSION = "v11-shared-sheet";
 
 const PERF_INDEXES_SQL = `
   CREATE INDEX IF NOT EXISTS idx_kac_sale_date ON main_sale(sale_date, payment_status, sale_total);
@@ -93,6 +93,7 @@ const APP_SCHEMA_SQL = `
     paid_date TEXT NOT NULL,
     note TEXT,
     payment_method TEXT NOT NULL DEFAULT 'cash',
+    account_holder TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -148,6 +149,16 @@ const APP_SCHEMA_SQL = `
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  -- The open sale and expense sheets, shared by every device. rev is new on every change and never reused.
+  CREATE TABLE IF NOT EXISTS app_sheet_row (
+    rev INTEGER PRIMARY KEY AUTOINCREMENT,
+    sheet TEXT NOT NULL CHECK (sheet IN ('sales', 'expenses')),
+    row_key TEXT NOT NULL,
+    live_id INTEGER,
+    data TEXT NOT NULL,
+    UNIQUE (sheet, row_key)
+  );
+
   CREATE TABLE IF NOT EXISTS app_removed_sale (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source TEXT NOT NULL DEFAULT 'counter' CHECK (source IN ('counter', 'ledger')),
@@ -167,6 +178,7 @@ const APP_SCHEMA_SQL = `
     staff_names TEXT NOT NULL DEFAULT '',
     gross_total TEXT NOT NULL DEFAULT '0.00',
     discount_percent TEXT NOT NULL DEFAULT '0.00',
+    discount_amount TEXT,
     amount_paid TEXT NOT NULL DEFAULT '0.00',
     payment_status TEXT NOT NULL DEFAULT 'unpaid',
     due_reference TEXT,
@@ -464,6 +476,16 @@ export async function ensureAppSchema(db: Db): Promise<void> {
   }
   try {
     await db.exec("ALTER TABLE app_removed_sale ADD COLUMN account_holder TEXT;");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db.exec("ALTER TABLE app_due_payment ADD COLUMN account_holder TEXT;");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db.exec("ALTER TABLE app_removed_sale ADD COLUMN discount_amount TEXT;");
   } catch {
     // Column already exists
   }

@@ -1,7 +1,9 @@
 import Decimal from "decimal.js";
 import {
   DUE_REFERENCES,
+  isAccountPayHolder,
   isDueReference,
+  type AccountPayHolder,
   type DueCollectionChannel,
   type DueReference,
 } from "@/lib/constants";
@@ -13,6 +15,7 @@ export interface DuePaymentLog {
   amount: string;
   paidDate: string;
   paymentMethod: DueCollectionChannel;
+  accountHolder: AccountPayHolder | null;
   note: string;
 }
 
@@ -29,8 +32,10 @@ export interface DueRecord {
   serviceName: string;
   staffName: string;
   grossTotal: string | null;
-  discountPercent: string | null;
+  discountAmount: string | null;
   referenceName: DueReference | null;
+  hasBillImage: boolean;
+  /** Left out of the fully paid list, which would be too large with every photo in it. */
   billImage: string | null;
   dueTotal: string;
   dueReceived: string;
@@ -53,8 +58,14 @@ export interface TodayDueCollectionItem {
   customerMobile: string;
   referenceName: DueReference | null;
   paymentMethod: DueCollectionChannel;
+  accountHolder: AccountPayHolder | null;
   amount: string;
   paidDate: string;
+  /** 1 for the first payment on this due, 2 for the second, and so on. */
+  installmentNo: number;
+  dueTotal: string;
+  /** What was still owed right after this payment. */
+  remainingAfter: string;
 }
 
 export interface TodayDueCollectionsSummary {
@@ -63,17 +74,24 @@ export interface TodayDueCollectionsSummary {
   byChannel: Record<DueCollectionChannel, string>;
 }
 
+const PRIOR_COLLECTION_NOTE = "Legacy prior collection";
+
 function normalizeChannel(raw: string | null | undefined): DueCollectionChannel {
   const lower = (raw ?? "cash").toLowerCase();
-  if (lower === "bkash" || lower === "nagad" || lower === "card") return lower;
+  if (lower === "bkash" || lower === "nagad" || lower === "card" || lower === "account") return lower;
   return "cash";
 }
+
+/** The fully paid list shows this many, newest first; searching finds the older ones. */
+export const PAID_DUES_SHOWN = 300;
 
 export async function listDues(
   db: Db,
   options?: {
     query?: string;
     pendingOnly?: boolean;
+    /** Dues that were paid in full, instead of the open ones. */
+    fullyPaid?: boolean;
     reference?: DueReference | "legacy" | "all";
   }
 ): Promise<{
@@ -85,9 +103,12 @@ export async function listDues(
 }> {
   const query = options?.query?.trim() ?? "";
   const refFilter = options?.reference ?? "all";
-  const pendingClause = options?.pendingOnly
-    ? "CAST(d.due_total AS REAL) > 0 AND CAST(d.due_received AS REAL) < CAST(d.due_total AS REAL)"
-    : "CAST(d.due_total AS REAL) > CAST(d.due_received AS REAL)";
+  const fullyPaid = Boolean(options?.fullyPaid);
+  const pendingClause = fullyPaid
+    ? "CAST(d.due_received AS REAL) > 0 AND CAST(d.due_received AS REAL) >= CAST(d.due_total AS REAL)"
+    : options?.pendingOnly
+      ? "CAST(d.due_total AS REAL) > 0 AND CAST(d.due_received AS REAL) < CAST(d.due_total AS REAL)"
+      : "CAST(d.due_total AS REAL) > CAST(d.due_received AS REAL)";
 
   const [rowsRaw, paymentRowsRaw, svcLinksRaw, staffLinksRaw] = await db.batchRead([
     {
@@ -104,9 +125,10 @@ export async function listDues(
               COALESCE(sv.service_name, '—') AS service_name,
               COALESCE(st.stuff_name, '—') AS stuff_name,
               m.gross_total,
-              m.discount_percent,
+              m.discount_amount,
               dm.reference_name,
-              dm.bill_image,
+              dm.bill_image IS NOT NULL AND dm.bill_image <> '' AS has_bill_image,
+              ${fullyPaid ? "NULL" : "dm.bill_image"} AS bill_image,
               CAST(d.due_total AS TEXT) AS due_total,
               CAST(d.due_received AS TEXT) AS due_received
             FROM main_dues d
@@ -124,12 +146,16 @@ export async function listDues(
                 OR COALESCE(dm.reference_name, '') LIKE '%' || ? || '%'
                 OR CAST(s.memo_id AS TEXT) LIKE '%' || ? || '%'
               )
-            ORDER BY s.memo_id DESC, d.due_id DESC`,
+            ORDER BY ${
+              fullyPaid
+                ? `d.due_received_date DESC, d.due_id DESC LIMIT ${PAID_DUES_SHOWN}`
+                : "s.memo_id DESC, d.due_id DESC"
+            }`,
       args: [query, query, query, query, query, query],
     },
     {
       sql: `SELECT id, due_id, amount, paid_date, COALESCE(payment_method, 'cash') AS payment_method,
-                   COALESCE(note, '') AS note
+                   account_holder, COALESCE(note, '') AS note
             FROM app_due_payment
             ORDER BY paid_date DESC, id DESC`,
       args: [],
@@ -138,7 +164,7 @@ export async function listDues(
       sql: `SELECT asv.sale_id, COALESCE(sv.service_name, '—') AS service_name
             FROM app_sale_service asv
             LEFT JOIN main_service sv ON sv.service_id = asv.service_id
-            WHERE asv.sale_id IN (SELECT memo_id_id FROM main_dues WHERE CAST(due_total AS REAL) > CAST(due_received AS REAL))
+            WHERE asv.sale_id IN (SELECT d.memo_id_id FROM main_dues d WHERE ${pendingClause})
             ORDER BY asv.sale_id ASC, asv.sort_order ASC, asv.service_id ASC`,
       args: [],
     },
@@ -146,7 +172,7 @@ export async function listDues(
       sql: `SELECT ass.sale_id, COALESCE(st.stuff_name, '—') AS stuff_name
             FROM app_sale_staff ass
             LEFT JOIN main_stuff st ON st.stuff_id = ass.stuff_id
-            WHERE ass.sale_id IN (SELECT memo_id_id FROM main_dues WHERE CAST(due_total AS REAL) > CAST(due_received AS REAL))
+            WHERE ass.sale_id IN (SELECT d.memo_id_id FROM main_dues d WHERE ${pendingClause})
             ORDER BY ass.sale_id ASC, ass.sort_order ASC, ass.stuff_id ASC`,
       args: [],
     },
@@ -165,8 +191,9 @@ export async function listDues(
     service_name: string;
     stuff_name: string;
     gross_total: string | null;
-    discount_percent: string | null;
+    discount_amount: string | null;
     reference_name: string | null;
+    has_bill_image: number;
     bill_image: string | null;
     due_total: string;
     due_received: string;
@@ -178,6 +205,7 @@ export async function listDues(
     amount: string;
     paid_date: string;
     payment_method: string;
+    account_holder: string | null;
     note: string;
   }>;
 
@@ -203,6 +231,7 @@ export async function listDues(
       amount: toMoneyString(p.amount),
       paidDate: p.paid_date,
       paymentMethod: normalizeChannel(p.payment_method),
+      accountHolder: isAccountPayHolder(p.account_holder) ? p.account_holder : null,
       note: p.note,
     });
     paymentsByDue.set(p.due_id, arr);
@@ -243,13 +272,14 @@ export async function listDues(
       serviceName: multiSvc && multiSvc.length > 0 ? multiSvc.join(", ") : r.service_name,
       staffName: multiStaff && multiStaff.length > 0 ? multiStaff.join(", ") : r.stuff_name,
       grossTotal: r.gross_total ? toMoneyString(r.gross_total) : null,
-      discountPercent: r.discount_percent ? toMoneyString(r.discount_percent) : null,
+      discountAmount: r.discount_amount ? toMoneyString(r.discount_amount) : null,
       referenceName: refName,
+      hasBillImage: Boolean(r.has_bill_image),
       billImage: r.bill_image || null,
       dueTotal: toMoneyString(r.due_total),
       dueReceived: toMoneyString(r.due_received),
       remaining: toMoneyString(remaining),
-      payments: paymentsByDue.get(r.due_id) ?? [],
+      payments: paymentsByDue.get(r.due_id) ?? priorPayment(r),
     };
   });
 
@@ -284,6 +314,30 @@ export async function listDues(
   };
 }
 
+/** Money received before single payments were recorded: only its total and last date are known. */
+function priorPayment(due: {
+  due_date: string;
+  due_received_date: string | null;
+  due_received: string;
+}): DuePaymentLog[] {
+  if (toDecimal(due.due_received).lte(0)) return [];
+  return [
+    {
+      id: 0,
+      amount: toMoneyString(due.due_received),
+      paidDate: due.due_received_date?.trim() || due.due_date,
+      paymentMethod: "cash",
+      accountHolder: null,
+      note: PRIOR_COLLECTION_NOTE,
+    },
+  ];
+}
+
+export async function getDueBillImage(db: Db, dueId: number): Promise<string | null> {
+  const row = await db.get<{ bill_image: string }>("SELECT bill_image FROM app_due_meta WHERE due_id = ?", dueId);
+  return row?.bill_image || null;
+}
+
 /**
  * Returns all due bills collected into Cash/bKash/Nagad/Card on a given date
  * so New Sale Memo can display them alongside new counter sales for exact
@@ -302,8 +356,12 @@ export async function listDueCollectionsForDate(
     customer_name: string;
     reference_name: string | null;
     payment_method: string;
+    account_holder: string | null;
     amount: string;
     paid_date: string;
+    installment_no: number;
+    due_total: string;
+    paid_so_far: number;
   }>(
     `SELECT
        p.id,
@@ -314,8 +372,12 @@ export async function listDueCollectionsForDate(
        COALESCE(s.customer_name, '') AS customer_name,
        dm.reference_name,
        COALESCE(p.payment_method, 'cash') AS payment_method,
+       p.account_holder,
        CAST(p.amount AS TEXT) AS amount,
-       p.paid_date
+       p.paid_date,
+       (SELECT COUNT(*) FROM app_due_payment q WHERE q.due_id = p.due_id AND q.id <= p.id) AS installment_no,
+       CAST(d.due_total AS TEXT) AS due_total,
+       (SELECT SUM(CAST(q.amount AS REAL)) FROM app_due_payment q WHERE q.due_id = p.due_id AND q.id <= p.id) AS paid_so_far
      FROM app_due_payment p
      JOIN main_dues d ON d.due_id = p.due_id
      JOIN main_sale s ON s.sale_id = d.memo_id_id
@@ -330,6 +392,7 @@ export async function listDueCollectionsForDate(
     bkash: new Decimal(0),
     nagad: new Decimal(0),
     card: new Decimal(0),
+    account: new Decimal(0),
   };
   let total = new Decimal(0);
 
@@ -347,8 +410,12 @@ export async function listDueCollectionsForDate(
       customerMobile: r.customer_name,
       referenceName: isDueReference(r.reference_name) ? r.reference_name : null,
       paymentMethod: channel,
+      accountHolder: isAccountPayHolder(r.account_holder) ? r.account_holder : null,
       amount: toMoneyString(amt),
       paidDate: r.paid_date,
+      installmentNo: Number(r.installment_no),
+      dueTotal: toMoneyString(r.due_total),
+      remainingAfter: toMoneyString(Decimal.max(0, subMoney(r.due_total, r.paid_so_far))),
     };
   });
 
@@ -360,12 +427,13 @@ export async function listDueCollectionsForDate(
       bkash: toMoneyString(byChannelDec.bkash),
       nagad: toMoneyString(byChannelDec.nagad),
       card: toMoneyString(byChannelDec.card),
+      account: toMoneyString(byChannelDec.account),
     },
   };
 }
 
 /**
- * Records a partial or full due collection into Cash / bKash / Nagad / Card.
+ * Records a partial or full due collection into Cash / bKash / Nagad / Card / Accounts Pay.
  * Fixes Approved Issues #4 & #13:
  *  - Validates amount > 0 and amount <= remaining (using exact Decimal math).
  *  - Inserts a dedicated dated payment row in app_due_payment so statements and
@@ -379,6 +447,8 @@ export async function collectDuePayment(
     amount: string | number;
     today: string;
     paymentMethod?: DueCollectionChannel;
+    /** Whose account received it; required for Accounts Pay. */
+    accountHolder?: AccountPayHolder | null;
     note?: string;
   }
 ): Promise<{ ok: true; newReceived: string; newRemaining: string } | { ok: false; error: string }> {
@@ -387,6 +457,10 @@ export async function collectDuePayment(
     return { ok: false, error: "Payment amount must be greater than ৳ 0.00." };
   }
   const paymentMethod = normalizeChannel(input.paymentMethod);
+  const accountHolder = paymentMethod === "account" ? input.accountHolder : null;
+  if (paymentMethod === "account" && !isAccountPayHolder(accountHolder)) {
+    return { ok: false, error: "Select whose account received payment (Rafsun, Ikti, Karim, or Hamid)." };
+  }
 
   return runTransaction(db, async (tx) => {
     const row = await tx.get<{
@@ -435,7 +509,7 @@ export async function collectDuePayment(
           input.dueId,
           toMoneyString(prevReceived),
           row.due_received_date && row.due_received_date.trim() ? row.due_received_date : row.due_date,
-          "Legacy prior collection"
+          PRIOR_COLLECTION_NOTE
         );
       }
     }
@@ -444,11 +518,12 @@ export async function collectDuePayment(
     const newRemaining = total.minus(newReceived).toDecimalPlaces(2);
 
     await tx.run(
-      "INSERT INTO app_due_payment (due_id, amount, paid_date, payment_method, note) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO app_due_payment (due_id, amount, paid_date, payment_method, account_holder, note) VALUES (?, ?, ?, ?, ?, ?)",
       input.dueId,
       toMoneyString(receiveAmt),
       input.today,
       paymentMethod,
+      accountHolder ?? null,
       input.note?.trim() ?? ""
     );
 

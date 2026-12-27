@@ -18,7 +18,17 @@ export function LoginForm({
   const [showResetHelp, setShowResetHelp] = useState(!hasOwner);
 
   return (
-    <form action={formAction} className="space-y-4">
+    <form
+      action={formAction}
+      onSubmit={(e) => {
+        const field = e.currentTarget.elements.namedItem("touchOnly");
+        if (field instanceof HTMLInputElement) {
+          field.value = window.matchMedia("(pointer: coarse) and (hover: none)").matches ? "1" : "";
+        }
+      }}
+      className="space-y-4"
+    >
+      <input type="hidden" name="touchOnly" defaultValue="" />
       {nextPath ? <input type="hidden" name="next" value={nextPath} /> : null}
 
       {state.error ? (

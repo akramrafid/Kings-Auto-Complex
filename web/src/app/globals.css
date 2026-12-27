@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* The invoice as it is on paper: while printing, and while its picture is taken for the download */
+@custom-variant paper {
+  &:is([data-paper], [data-paper] *) {
+    @slot;
+  }
+  @media print {
+    @slot;
+  }
+}
+
 /*
  * Kings Auto Complex — Precision Automotive Atelier Specification Folio
  * Light workspace primary for 1366x768 shop counter shifts;
@@ -588,6 +598,7 @@ a {
   }
 
   .kac-tab[aria-selected="true"],
+  .kac-tab[aria-pressed="true"],
   .kac-tab[aria-current="page"] {
     background-color: var(--bg-surface);
     color: var(--fg-primary);
@@ -595,6 +606,7 @@ a {
   }
 
   [data-theme="dark"] .kac-tab[aria-selected="true"],
+  [data-theme="dark"] .kac-tab[aria-pressed="true"],
   [data-theme="dark"] .kac-tab[aria-current="page"] {
     box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 2px 6px rgba(0, 0, 0, 0.4);
   }
@@ -2275,6 +2287,55 @@ a {
   background: rgba(240, 190, 40, 0.14);
 }
 
+.kac-bill-paper[data-paper] {
+  flex: none;
+  box-sizing: border-box;
+  width: 210mm;
+  max-width: none;
+  margin: 0;
+  padding: 12mm 14mm;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.kac-bill-paper[data-paper="download"] {
+  min-height: 297mm;
+}
+
+.kac-bill-paper[data-paper][data-bill-format="thermal"] {
+  width: 80mm;
+  min-height: 0;
+  padding: 4mm;
+}
+
+[data-paper] .kac-bill-edit {
+  border-color: transparent;
+  background: transparent;
+  padding: 0;
+  margin-left: 0;
+}
+
+[data-paper] .kac-bill-edit:placeholder-shown {
+  visibility: hidden; /* a hint on screen, not an entry on paper */
+}
+
+[data-paper] .kac-inv-headrow th,
+[data-paper] .kac-inv-totalpill {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+[data-paper] .kac-inv-headrow th:nth-last-child(2) {
+  border-top-right-radius: 10px;
+  border-bottom-right-radius: 10px;
+}
+
+[data-paper] .kac-inv-totalpill {
+  background: #f0be28;
+  box-shadow: none;
+}
+
 /* A4 Portrait Dealership Print Rules */
 @page {
   size: A4 portrait;
@@ -2304,50 +2365,17 @@ a {
     padding: 0 !important;
   }
 
-  body[data-kac-printing-bill="true"] .kac-bill-paper {
-    display: flex !important;
-    flex-direction: column !important;
-    max-width: 100% !important;
+  body[data-kac-printing-bill="true"] .kac-bill-print-portal:not(:has([data-bill-format="thermal"])) {
+    max-height: 270mm !important;
+    overflow: hidden !important;
+  }
+
+  .kac-bill-paper[data-bill-format="a4"] {
     width: 100% !important;
-    min-height: 295mm !important;
-    margin: 0 !important;
-    padding: 12mm 14mm !important;
-    border: none !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
-    box-sizing: border-box !important;
-  }
-
-  body[data-kac-printing-bill="true"] .kac-bill-paper[data-bill-format="thermal"] {
-    width: 76mm !important;
-    min-height: auto !important;
-    padding: 4mm !important;
+    max-width: 210mm !important;
+    min-height: calc(265mm / var(--bill-fit, 1)) !important;
     margin: 0 auto !important;
-  }
-
-  body[data-kac-printing-bill="true"] .kac-bill-edit {
-    border: none !important;
-    background: transparent !important;
-    padding: 0 !important;
-    margin-left: 0 !important;
-  }
-
-  body[data-kac-printing-bill="true"] .kac-inv-headrow th {
-    background-color: #fbf6e8 !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
-
-  body[data-kac-printing-bill="true"] .kac-inv-headrow th:nth-last-child(2) {
-    border-top-right-radius: 10px !important;
-    border-bottom-right-radius: 10px !important;
-  }
-
-  body[data-kac-printing-bill="true"] .kac-inv-totalpill {
-    background: #f0be28 !important;
-    box-shadow: none !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
+    zoom: var(--bill-fit, 1);
   }
 
   html,

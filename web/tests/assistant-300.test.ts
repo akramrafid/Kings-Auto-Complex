@@ -45,7 +45,7 @@ beforeAll(async () => {
         carReg: "Chatto-Metro-Ga 12-9999",
         serviceId: 7,
         grossTotal: 1500,
-        discountPercent: 0,
+        discountAmount: 0,
         amountPaid: 1000,
         paymentStatus: "nagad",
       },

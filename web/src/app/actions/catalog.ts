@@ -216,7 +216,7 @@ export async function deleteItemAction(itemId: number): Promise<{ ok: true }> {
 // Cars
 const carSchema = z.object({
   carName: z.string().trim().min(1, "Enter car name.").max(100),
-  carColor: z.string().trim().min(1, "Enter car color.").max(100),
+  carColor: z.string().trim().max(100).default(""),
 });
 
 export async function createCarAction(

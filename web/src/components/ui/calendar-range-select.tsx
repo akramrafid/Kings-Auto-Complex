@@ -399,7 +399,6 @@ export function DateRangePicker({
   const popoverRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [pickingEnd, setPickingEnd] = useState(false);
-  const [anchorStart, setAnchorStart] = useState<Date | undefined>(undefined);
 
   const parsedStart = useMemo(() => parseIsoDateLocal(start), [start]);
   const parsedEnd = useMemo(() => parseIsoDateLocal(end), [end]);
@@ -443,52 +442,39 @@ export function DateRangePicker({
   const close = useCallback(() => {
     setOpen(false);
     setPickingEnd(false);
-    setAnchorStart(undefined);
   }, []);
 
   const coords = useFloatingPopover(open, anchorRef, popoverRef, close, 320, 424);
 
-  const openCalendar = (focusDate?: Date) => {
-    setPickingEnd(false);
-    setAnchorStart(undefined);
-    setMonth(focusDate ?? parsedStart ?? parsedEnd ?? getDhakaTodayLocal());
+  const openCalendar = (field: "start" | "end") => {
+    setPickingEnd(field === "end");
+    setMonth((field === "end" ? parsedEnd : undefined) ?? parsedStart ?? parsedEnd ?? getDhakaTodayLocal());
     setOpen(true);
   };
 
   const selectedRange: DateRange | undefined = useMemo(() => {
-    if (pickingEnd && anchorStart) {
-      return { from: anchorStart, to: undefined };
-    }
     if (!parsedStart && !parsedEnd) return undefined;
     if (parsedStart && parsedEnd && parsedStart > parsedEnd) {
       return { from: parsedEnd, to: parsedStart };
     }
-    return { from: parsedStart ?? parsedEnd, to: parsedEnd ?? parsedStart };
-  }, [anchorStart, parsedEnd, parsedStart, pickingEnd]);
+    return { from: parsedStart ?? parsedEnd, to: parsedEnd };
+  }, [parsedEnd, parsedStart]);
 
   const handleRangeSelect = (_nextRange: DateRange | undefined, triggerDate?: Date) => {
     if (!triggerDate) return;
-    if (!pickingEnd) {
-      const iso = formatDateToIsoLocal(triggerDate);
-      setAnchorStart(triggerDate);
-      setPickingEnd(true);
-      commitBoth(iso, iso);
+    const iso = formatDateToIsoLocal(triggerDate);
+    if (pickingEnd && parsedStart && triggerDate >= parsedStart) {
+      setPickingEnd(false);
+      commitBoth(start, iso);
       return;
     }
-
-    const first = anchorStart ?? triggerDate;
-    const [from, to] = triggerDate < first ? [triggerDate, first] : [first, triggerDate];
-    setPickingEnd(false);
-    setAnchorStart(undefined);
-    commitBoth(formatDateToIsoLocal(from), formatDateToIsoLocal(to));
+    // A new start keeps the end date, unless that would now fall before it
+    setPickingEnd(true);
+    commitBoth(iso, !pickingEnd && parsedEnd && parsedEnd >= triggerDate ? end : "");
   };
 
   const dayCount =
-    pickingEnd && anchorStart
-      ? 1
-      : parsedStart && parsedEnd && parsedStart <= parsedEnd
-        ? countInclusiveDays(parsedStart, parsedEnd)
-        : 0;
+    parsedStart && parsedEnd && parsedStart <= parsedEnd ? countInclusiveDays(parsedStart, parsedEnd) : 0;
 
   return (
     <div
@@ -527,7 +513,7 @@ export function DateRangePicker({
             required={required}
             placeholder="YYYY-MM-DD"
             onClick={() => {
-              if (!open) openCalendar(parsedStart);
+              if (!open || pickingEnd) openCalendar("start");
             }}
             onChange={(e) => {
               const next = e.target.value;
@@ -539,7 +525,7 @@ export function DateRangePicker({
           />
           <button
             type="button"
-            onClick={() => (open ? close() : openCalendar(parsedStart))}
+            onClick={() => (open && !pickingEnd ? close() : openCalendar("start"))}
             aria-label="Pick range start"
             aria-expanded={open}
             aria-haspopup="dialog"
@@ -577,7 +563,7 @@ export function DateRangePicker({
             required={required}
             placeholder="YYYY-MM-DD"
             onClick={() => {
-              if (!open) openCalendar(parsedEnd ?? parsedStart);
+              if (!open || !pickingEnd) openCalendar("end");
             }}
             onChange={(e) => {
               const next = e.target.value;
@@ -602,7 +588,7 @@ export function DateRangePicker({
           ) : null}
           <button
             type="button"
-            onClick={() => (open ? close() : openCalendar(parsedEnd ?? parsedStart))}
+            onClick={() => (open && pickingEnd ? close() : openCalendar("end"))}
             aria-label="Pick range end"
             aria-expanded={open}
             aria-haspopup="dialog"
@@ -629,14 +615,12 @@ export function DateRangePicker({
               <div className="kac-cal-header">
                 <div className="min-w-0">
                   <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--gold-text)" }}>
-                    {pickingEnd ? "Click an end date" : "Selected Range"}
+                    {pickingEnd ? "Click an end date" : "Click a start date"}
                   </div>
                   <div className="text-xs font-bold truncate mt-0.5 num" style={{ color: "var(--fg-primary)" }}>
-                    {pickingEnd && anchorStart
-                      ? `${formatReadableShort(anchorStart)} → …`
-                      : parsedStart || parsedEnd
-                        ? `${formatReadableShort(parsedStart)} → ${formatReadableShort(parsedEnd)}`
-                        : "Pick start & end date"}
+                    {parsedStart || parsedEnd
+                      ? `${formatReadableShort(parsedStart)} → ${formatReadableShort(parsedEnd)}`
+                      : "Pick start & end date"}
                   </div>
                 </div>
                 {dayCount > 0 ? (
@@ -662,7 +646,6 @@ export function DateRangePicker({
                     const today = getDhakaTodayLocal();
                     const iso = formatDateToIsoLocal(today);
                     setPickingEnd(false);
-                    setAnchorStart(undefined);
                     setMonth(today);
                     commitBoth(iso, iso);
                   }}
@@ -675,8 +658,6 @@ export function DateRangePicker({
                     <button
                       type="button"
                       onClick={() => {
-                        setPickingEnd(false);
-                        setAnchorStart(undefined);
                         commitBoth("", "");
                         close();
                       }}
@@ -688,11 +669,12 @@ export function DateRangePicker({
                   {onApply ? (
                     <button
                       type="button"
+                      disabled={!start || !end}
                       onClick={() => {
                         close();
-                        if (start && end) onApply(start, end);
+                        onApply(start, end);
                       }}
-                      className="kac-cal-footbtn kac-cal-footbtn-primary"
+                      className="kac-cal-footbtn kac-cal-footbtn-primary disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {applyLabel}
                     </button>

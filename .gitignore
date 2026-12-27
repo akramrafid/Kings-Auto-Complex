@@ -38,3 +38,6 @@ next-env.d.ts
 
 # Design-review screenshots: may show real shop data
 .impeccable/review/
+
+# Screenshots pasted into the project folder show real shop figures
+/image*.png

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, Search } from "@/components/ui/icons";
+import { Check, ChevronDown, Pencil, Plus, Search } from "@/components/ui/icons";
 
 export interface PremiumSelectOption {
   value: string;
@@ -31,6 +31,9 @@ export function PremiumSelect({
   compact = false,
   triggerClassName = "",
   minMenuWidth = 220,
+  onEditOption,
+  onAddOption,
+  addLabel = "Add new",
 }: {
   id: string;
   name?: string;
@@ -47,6 +50,11 @@ export function PremiumSelect({
   compact?: boolean;
   triggerClassName?: string;
   minMenuWidth?: number;
+  /** Shows a pencil on every option. */
+  onEditOption?: (value: string) => void;
+  /** Shows an add button under the list; gets what was typed in the search box. */
+  onAddOption?: (query: string) => void;
+  addLabel?: string;
 }) {
   const listboxId = useId();
   const isControlled = value !== undefined;
@@ -94,7 +102,7 @@ export function PremiumSelect({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const estimatedHeight = Math.min(options.length * 36 + (showSearch ? 52 : 12), 310);
+    const estimatedHeight = Math.min(options.length * 36 + (showSearch ? 52 : 12), 310) + (onAddOption ? 44 : 0);
     const spaceBelow = window.innerHeight - rect.bottom;
     const openAbove = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
     const width = Math.min(Math.max(rect.width, minMenuWidth), window.innerWidth - 16);
@@ -106,7 +114,7 @@ export function PremiumSelect({
       width,
       openAbove,
     });
-  }, [minMenuWidth, options.length, showSearch]);
+  }, [minMenuWidth, onAddOption, options.length, showSearch]);
 
   const openMenu = useCallback(() => {
     if (disabled) return;
@@ -488,12 +496,44 @@ export function PremiumSelect({
                               style={{ color: "var(--gold-text)" }}
                             />
                           ) : null}
+                          {onEditOption ? (
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              aria-label={`Edit ${opt.label}`}
+                              title="Edit name and price"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                closeMenu();
+                                onEditOption(opt.value);
+                              }}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md cursor-pointer hover:bg-[var(--gold-soft)]"
+                              style={{ color: "var(--fg-secondary)" }}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
                         </span>
                       </div>
                     );
                   })
                 )}
               </div>
+              {onAddOption ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const typed = query.trim();
+                    closeMenu();
+                    onAddOption(typed);
+                  }}
+                  className="flex w-full items-center gap-2 border-t px-4 py-2.5 text-left text-[13px] font-semibold cursor-pointer hover:bg-[var(--bg-subtle)]"
+                  style={{ borderColor: "var(--border-subtle)", color: "var(--gold-text)" }}
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{query.trim() ? `${addLabel} "${query.trim()}"` : addLabel}</span>
+                </button>
+              ) : null}
             </div>,
             document.body
           )

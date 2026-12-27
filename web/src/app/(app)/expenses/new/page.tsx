@@ -5,6 +5,7 @@ import { requireWritePageSession } from "@/lib/auth";
 import { todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { listRecentExpenseIds } from "@/server/expenses";
+import { loadSheet } from "@/server/sheets";
 import { PageHeader } from "@/components/ui/page-header";
 import { NewExpenseClient } from "./expense-form-client";
 
@@ -14,7 +15,10 @@ export default async function NewExpensePage() {
   await requireWritePageSession("/expenses");
   const today = todayInDhaka();
   const db = await getDb();
-  const recentExpenseIds = await listRecentExpenseIds(db);
+  const [recentExpenseIds, initialSheet] = await Promise.all([
+    listRecentExpenseIds(db),
+    loadSheet(db, "expenses"),
+  ]);
 
   return (
     <div>
@@ -28,7 +32,7 @@ export default async function NewExpensePage() {
           </Link>
         }
       />
-      <NewExpenseClient today={today} recentExpenseIds={recentExpenseIds} />
+      <NewExpenseClient today={today} recentExpenseIds={recentExpenseIds} initialSheet={initialSheet} />
     </div>
   );
 }

@@ -16,6 +16,8 @@ const createExpensesSchema = z.object({
         costName: z.string().trim().max(100).default(""),
         costAmount: z.coerce.number().positive("Expense amount must be greater than 0."),
         existingCostId: z.coerce.number().int().positive().nullable().optional(),
+        sheetKey: z.string().max(60).nullable().optional(),
+        sheetRev: z.number().int().positive().nullable().optional(),
       })
     )
     .min(1, "Add at least one expense row."),

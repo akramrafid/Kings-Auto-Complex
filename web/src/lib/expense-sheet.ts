@@ -2,6 +2,8 @@ export const EXPENSE_SHEET_STORAGE_KEY = "kac_expense_sheet_draft_v1";
 
 export interface PersistedExpenseRow {
   uid: number;
+  key: string;
+  rev: number | null;
   costId: number | null;
   costName: string;
   costAmount: string;

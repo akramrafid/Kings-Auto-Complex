@@ -2,17 +2,19 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireActionSession } from "@/lib/auth";
+import { getSession, requireActionSession } from "@/lib/auth";
+import { ACCOUNT_PAY_HOLDERS } from "@/lib/constants";
 import { todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
-import { collectDuePayment, updateDueBillImage } from "@/server/dues";
+import { collectDuePayment, getDueBillImage, updateDueBillImage } from "@/server/dues";
 
 const BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 const collectSchema = z.object({
   dueId: z.coerce.number().int().positive(),
   amount: z.coerce.number().positive("Enter a payment amount greater than 0."),
-  paymentMethod: z.enum(["cash", "bkash", "nagad", "card"]).default("cash"),
+  paymentMethod: z.enum(["cash", "bkash", "nagad", "card", "account"]).default("cash"),
+  accountHolder: z.enum(ACCOUNT_PAY_HOLDERS).nullable().optional(),
   note: z.string().trim().max(120).optional(),
 });
 
@@ -40,6 +42,7 @@ export async function collectDueAction(
     amount: parsed.data.amount,
     today: todayInDhaka(),
     paymentMethod: parsed.data.paymentMethod,
+    accountHolder: parsed.data.accountHolder,
     note: parsed.data.note,
   });
 
@@ -51,6 +54,12 @@ export async function collectDueAction(
     revalidatePath("/reports/month-to-month");
   }
   return result;
+}
+
+/** Allowed in view-only mode, because it only reads. */
+export async function getDueBillImageAction(dueId: number): Promise<string | null> {
+  if (!(await getSession()) || !Number.isInteger(dueId)) return null;
+  return getDueBillImage(await getDb(), dueId);
 }
 
 export async function updateDueBillImageAction(

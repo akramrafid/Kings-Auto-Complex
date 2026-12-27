@@ -33,8 +33,8 @@ export default defineConfig({
     : { command: `${prepare} && ${start}`, url, env: { DATABASE_PATH, TURSO_DATABASE_URL: "" } },
   projects: [
     { name: "login", testMatch: "login.spec.ts" },
-    // Each file in order, because its tests add to the same totals
-    { name: "journeys", testMatch: "journeys-*.spec.ts", dependencies: ["login"], use: { storageState: LOGIN_STATE } },
+    // One after another, because the tests add to the same totals and type on the same open sheet
+    { name: "journeys", testMatch: "journeys-*.spec.ts", workers: 1, dependencies: ["login"], use: { storageState: LOGIN_STATE } },
     // Last, so the pages have job cards, items and cars to show
     { name: "pages", testMatch: "pages.spec.ts", dependencies: ["journeys"], fullyParallel: true, use: { storageState: LOGIN_STATE } },
   ],

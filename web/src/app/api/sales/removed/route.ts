@@ -12,6 +12,8 @@ const removeCounterSchema = z.object({
   saleDate: z.string().refine(isValidIsoDate, "Select a valid sale date."),
   memoId: z.coerce.number().int().positive().nullable().optional(),
   saleId: z.coerce.number().int().positive().nullable().optional(),
+  sheetKey: z.string().max(60).nullable().optional(),
+  sheetRev: z.number().int().positive().nullable().optional(),
   reason: z
     .string()
     .trim()
@@ -24,7 +26,7 @@ const removeCounterSchema = z.object({
   serviceNames: z.string().trim().max(500).default(""),
   staffNames: z.string().trim().max(300).default(""),
   grossTotal: z.coerce.number().min(0).default(0),
-  discountPercent: z.coerce.number().min(0).max(100).default(0),
+  discountAmount: z.coerce.number().min(0).default(0),
   amountPaid: z.coerce.number().min(0).default(0),
   paymentStatus: z.enum(["unpaid", "due", "cash", "bkash", "nagad", "card", "account"]).default("unpaid"),
   dueReference: z.enum(DUE_REFERENCES).nullable().optional(),

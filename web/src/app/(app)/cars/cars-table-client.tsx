@@ -55,7 +55,7 @@ export function CarsTableClient({ items }: { items: CarRecord[] }) {
                     #{car.carId}
                   </td>
                   <td className="font-medium">{car.carName}</td>
-                  <td className="capitalize">{car.carColor}</td>
+                  <td className="capitalize">{car.carColor || "—"}</td>
                   {!readOnly ? (
                     <td className="text-right">
                       <div className="inline-flex items-center gap-1.5">

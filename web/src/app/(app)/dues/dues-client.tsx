@@ -16,14 +16,17 @@ import {
   X,
 } from "@/components/ui/icons";
 import {
+  ACCOUNT_PAY_HOLDERS,
   DUE_COLLECTION_CHANNELS,
+  isAccountPayHolder,
   isDueReference,
+  type AccountPayHolder,
   type DueCollectionChannel,
   type DueReference,
 } from "@/lib/constants";
 import { compressBillImage } from "@/lib/image-compress";
 import type { DueRecord, ReferenceDueSummary } from "@/server/dues";
-import { collectDueAction, updateDueBillImageAction } from "@/app/actions/dues";
+import { collectDueAction, getDueBillImageAction, updateDueBillImageAction } from "@/app/actions/dues";
 import { formatDateDisplay } from "@/lib/dates";
 import { addMoney, formatTaka, toDecimal, toMoneyString } from "@/lib/money";
 import { PremiumSelect, type PremiumSelectOption } from "@/components/ui/premium-select";
@@ -35,11 +38,11 @@ type ReferenceFilter = DueReference | "legacy" | "all";
 
 function buildDuesHref(opts: {
   q?: string;
-  pendingOnly?: boolean;
+  fullyPaid?: boolean;
   ref?: ReferenceFilter;
 }): string {
   const sp = new URLSearchParams();
-  if (opts.pendingOnly) sp.set("filter", "pending");
+  if (opts.fullyPaid) sp.set("filter", "paid");
   if (opts.ref && opts.ref !== "all") sp.set("ref", opts.ref);
   if (opts.q?.trim()) sp.set("q", opts.q.trim());
   const qs = sp.toString();
@@ -96,6 +99,21 @@ const CHANNEL_OPTIONS: PremiumSelectOption[] = DUE_COLLECTION_CHANNELS.map((ch) 
           className="h-3.5 w-3.5 object-contain"
         />
       </span>
+    ) : ch.value === "account" ? (
+      <span
+        className="kac-badge-jewel"
+        style={{ background: "#ffffff", border: "1px solid rgba(33, 133, 213, 0.34)" }}
+        aria-hidden="true"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/images/account-pay-icon.png"
+          alt=""
+          width={15}
+          height={15}
+          className="h-3.5 w-3.5 object-contain rounded-full"
+        />
+      </span>
     ) : (
       <span
         className="kac-badge-jewel"
@@ -106,6 +124,17 @@ const CHANNEL_OPTIONS: PremiumSelectOption[] = DUE_COLLECTION_CHANNELS.map((ch) 
       </span>
     ),
 }));
+
+const HOLDER_OPTIONS: PremiumSelectOption[] = ACCOUNT_PAY_HOLDERS.map((name) => ({ value: name, label: name }));
+
+/** Oldest payment first, each with what was still owed after it. */
+function withBalances(due: DueRecord) {
+  const paid = [...due.payments].sort((a, b) => a.id - b.id);
+  return paid.map((p, i) => ({
+    ...p,
+    balance: toDecimal(due.dueTotal).minus(addMoney(...paid.slice(0, i + 1).map((q) => q.amount))),
+  }));
+}
 
 const EXPOSURE_COLORS: Record<string, string> = {
   Rafsun: "#f0be28",
@@ -121,14 +150,16 @@ export function DuesTableClient({
   legacySummary,
   initialReference = "all",
   query = "",
-  pendingOnly = false,
+  fullyPaid = false,
+  olderHidden = false,
 }: {
   items: DueRecord[];
   referenceSummaries: ReferenceDueSummary[];
   legacySummary: { count: number; totalOutstanding: string };
   initialReference?: ReferenceFilter;
   query?: string;
-  pendingOnly?: boolean;
+  fullyPaid?: boolean;
+  olderHidden?: boolean;
 }) {
   const router = useRouter();
   const readOnly = useReadOnly();
@@ -136,7 +167,8 @@ export function DuesTableClient({
   const [activeReference, setActiveReference] = useState<ReferenceFilter>(initialReference);
   const [amounts, setAmounts] = useState<Record<number, string>>({});
   const [channels, setChannels] = useState<Record<number, DueCollectionChannel>>({});
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [holders, setHolders] = useState<Record<number, AccountPayHolder>>({});
+  const canCollect = !readOnly && !fullyPaid;
   const [pendingId, setPendingId] = useState<number | null>(null);
   const [billModal, setBillModal] = useState<{
     dueId: number;
@@ -229,7 +261,7 @@ export function DuesTableClient({
 
   const selectReference = (nextRef: ReferenceFilter) => {
     setActiveReference(nextRef);
-    const nextHref = buildDuesHref({ q: query, pendingOnly, ref: nextRef });
+    const nextHref = buildDuesHref({ q: query, fullyPaid, ref: nextRef });
     if (typeof window !== "undefined") {
       window.history.replaceState(window.history.state, "", nextHref);
     }
@@ -251,8 +283,8 @@ export function DuesTableClient({
   }, [items, activeReference]);
 
   const visibleTotalOutstanding = useMemo(
-    () => toMoneyString(addMoney(...visibleItems.map((d) => d.remaining))),
-    [visibleItems]
+    () => toMoneyString(addMoney(...visibleItems.map((d) => (fullyPaid ? d.dueReceived : d.remaining)))),
+    [visibleItems, fullyPaid]
   );
 
   const visibleTotalDec = useMemo(
@@ -264,6 +296,29 @@ export function DuesTableClient({
     () => referenceSummaries.reduce((s, r) => s + r.count, 0) + legacySummary.count,
     [referenceSummaries, legacySummary.count]
   );
+
+  const listedCount = fullyPaid ? items.length : totalAllCount;
+  const listedLegacyCount = fullyPaid
+    ? items.filter((d) => d.referenceName === null).length
+    : legacySummary.count;
+
+  const openBill = async (due: DueRecord) => {
+    const image =
+      billOverrides[due.dueId] ?? due.billImage ?? (await getDueBillImageAction(due.dueId).catch(() => null));
+    if (!image) {
+      toast("Could not load this bill photo. Check the connection and try again.", "error");
+      return;
+    }
+    setBillLoadError(false);
+    setBillLooksDark(false);
+    setBillModal({
+      dueId: due.dueId,
+      image,
+      memoId: due.memoId,
+      carName: due.carName,
+      referenceName: due.referenceName,
+    });
+  };
 
   const exposureSegments = useMemo(() => {
     const segments = [
@@ -303,6 +358,12 @@ export function DuesTableClient({
     const paymentMethod = channels[due.dueId] ?? "cash";
     const channelLabel =
       DUE_COLLECTION_CHANNELS.find((c) => c.value === paymentMethod)?.label ?? "Cash";
+    const accountHolder = paymentMethod === "account" ? (holders[due.dueId] ?? null) : null;
+    if (paymentMethod === "account" && !accountHolder) {
+      toast("Select whose account received payment (Rafsun, Ikti, Karim, or Hamid).", "error");
+      document.getElementById(`due-holder-${due.dueId}`)?.focus();
+      return;
+    }
 
     setPendingId(due.dueId);
     save(async () => {
@@ -311,6 +372,7 @@ export function DuesTableClient({
         dueId: due.dueId,
         amount: Number(parsed.toFixed(2)),
         paymentMethod,
+        accountHolder,
       });
       if (!res.ok) {
         toast(res.error, "error");
@@ -318,9 +380,11 @@ export function DuesTableClient({
       }
       setAmounts((prev) => ({ ...prev, [due.dueId]: "" }));
       toast(
-        `Added ${formatTaka(parsed)} to ${channelLabel} (Memo #${due.memoId} — shown on New Sale Memo). Remaining: ${formatTaka(
-          res.newRemaining
-        )}.`,
+        `Added ${formatTaka(parsed)} to ${channelLabel} (Memo #${due.memoId} — shown on New Sale Memo). ${
+          toDecimal(res.newRemaining).gt(0)
+            ? `${formatTaka(res.newRemaining)} stays due.`
+            : "This due is now fully paid. Its installments stay under Fully Paid."
+        }`,
         "success"
       );
       router.refresh();
@@ -354,12 +418,12 @@ export function DuesTableClient({
             aria-label="Due balance scope"
           >
             <Link
-              href={buildDuesHref({ q: query, pendingOnly: false, ref: activeReference })}
+              href={buildDuesHref({ q: query, fullyPaid: false, ref: activeReference })}
               prefetch={false}
-              aria-current={!pendingOnly ? "page" : undefined}
+              aria-current={!fullyPaid ? "page" : undefined}
               className="rounded-[7px] px-3 py-1.5 text-xs font-semibold transition-colors"
               style={
-                !pendingOnly
+                !fullyPaid
                   ? {
                       backgroundColor: "#F0BE28",
                       color: "#111214",
@@ -371,12 +435,12 @@ export function DuesTableClient({
               Outstanding
             </Link>
             <Link
-              href={buildDuesHref({ q: query, pendingOnly: true, ref: activeReference })}
+              href={buildDuesHref({ q: query, fullyPaid: true, ref: activeReference })}
               prefetch={false}
-              aria-current={pendingOnly ? "page" : undefined}
+              aria-current={fullyPaid ? "page" : undefined}
               className="rounded-[7px] px-3 py-1.5 text-xs font-semibold transition-colors"
               style={
-                pendingOnly
+                fullyPaid
                   ? {
                       backgroundColor: "#F0BE28",
                       color: "#111214",
@@ -385,7 +449,7 @@ export function DuesTableClient({
                   : { color: "#D5D3CB" }
               }
             >
-              Pending Only
+              Fully Paid
             </Link>
           </div>
         </div>
@@ -403,7 +467,7 @@ export function DuesTableClient({
             return (
               <a
                 key={refSummary.reference}
-                href={buildDuesHref({ q: query, pendingOnly, ref: nextRef })}
+                href={buildDuesHref({ q: query, fullyPaid, ref: nextRef })}
                 onClick={(e) => handleRefLinkClick(e, nextRef)}
                 aria-current={isActive ? "page" : undefined}
                 className="group relative px-4 py-3.5 flex flex-col justify-between gap-2.5 transition-colors hover:bg-white/[0.05] focus-visible:outline-offset-[-2px]"
@@ -485,7 +549,9 @@ export function DuesTableClient({
             <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.11em] text-[#F5CA4C]">
               <HandCoins className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
-                {activeReference === "all"
+                {fullyPaid
+                  ? "Collected in Full"
+                  : activeReference === "all"
                   ? "Total Receivable"
                   : activeReference === "legacy"
                     ? "Legacy Receivable"
@@ -495,7 +561,7 @@ export function DuesTableClient({
             <div className="text-right">
               <div
                 className="num text-2xl sm:text-[26px] font-bold tracking-tight leading-none"
-                style={{ color: visibleTotalDec.gt(0) ? "#FCA5A5" : "#6EE7B7" }}
+                style={{ color: visibleTotalDec.gt(0) && !fullyPaid ? "#FCA5A5" : "#6EE7B7" }}
               >
                 {formatTaka(visibleTotalOutstanding)}
               </div>
@@ -560,21 +626,21 @@ export function DuesTableClient({
           <div className="flex flex-wrap items-center gap-2">
             <nav aria-label="Filter dues by reference" className="kac-tablist">
               <a
-                href={buildDuesHref({ q: query, pendingOnly, ref: "all" })}
+                href={buildDuesHref({ q: query, fullyPaid, ref: "all" })}
                 onClick={(e) => handleRefLinkClick(e, "all")}
                 aria-current={activeReference === "all" ? "page" : undefined}
                 className="kac-tab py-1.5 px-3 text-xs"
               >
-                All ({totalAllCount})
+                All ({listedCount})
               </a>
-              {legacySummary.count > 0 ? (
+              {listedLegacyCount > 0 ? (
                 <a
-                  href={buildDuesHref({ q: query, pendingOnly, ref: "legacy" })}
+                  href={buildDuesHref({ q: query, fullyPaid, ref: "legacy" })}
                   onClick={(e) => handleRefLinkClick(e, "legacy")}
                   aria-current={activeReference === "legacy" ? "page" : undefined}
                   className="kac-tab py-1.5 px-3 text-xs"
                 >
-                  Legacy / Unassigned ({legacySummary.count})
+                  Legacy / Unassigned ({listedLegacyCount})
                 </a>
               ) : null}
             </nav>
@@ -606,7 +672,7 @@ export function DuesTableClient({
             action="/dues"
             className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-auto"
           >
-            {pendingOnly ? <input type="hidden" name="filter" value="pending" /> : null}
+            {fullyPaid ? <input type="hidden" name="filter" value="paid" /> : null}
             {activeReference !== "all" ? (
               <input type="hidden" name="ref" value={activeReference} />
             ) : null}
@@ -633,7 +699,7 @@ export function DuesTableClient({
             </button>
             {query ? (
               <Link
-                href={buildDuesHref({ pendingOnly, ref: "all" })}
+                href={buildDuesHref({ fullyPaid, ref: "all" })}
                 prefetch={false}
                 className="kac-btn kac-btn-ghost kac-btn-sm h-9 px-2.5"
               >
@@ -655,25 +721,29 @@ export function DuesTableClient({
                 <th>Vehicle · Service</th>
                 <th className="text-right">Total</th>
                 <th className="text-right">Paid</th>
-                <th className="text-right">Remaining</th>
-                {!readOnly ? <th className="w-[19.5rem]">Add to Cash / Collect</th> : null}
+                <th className="text-right">{fullyPaid ? "Finished" : "Remaining"}</th>
+                {canCollect ? <th className="w-[20.4rem]">Receive Installment or Full</th> : null}
               </tr>
             </thead>
             <tbody>
               {visibleItems.length === 0 ? (
                 <tr>
-                  <td colSpan={readOnly ? 8 : 9} className="py-14 px-6 text-center">
+                  <td colSpan={canCollect ? 9 : 8} className="py-14 px-6 text-center">
                     <div className="inline-flex flex-col items-center gap-2 max-w-sm">
                       <span className="kac-icon-plate kac-icon-plate-lg" aria-hidden="true">
                         <HandCoins className="h-4.5 w-4.5" />
                       </span>
                       <div className="text-sm font-semibold">
-                        {activeReference !== "all" && activeReference !== "legacy"
+                        {fullyPaid
+                          ? "No fully paid dues match this view"
+                          : activeReference !== "all" && activeReference !== "legacy"
                           ? `No open dues under ${activeReference}`
                           : "No outstanding dues match this view"}
                       </div>
                       <p className="text-xs leading-relaxed" style={{ color: "var(--fg-muted)" }}>
-                        {activeReference !== "all"
+                        {fullyPaid
+                          ? "Once a due is paid in full it moves here, with every installment and its date."
+                          : activeReference !== "all"
                           ? "All bills for this filter are settled, or switch back to All to inspect every credit bill."
                           : "When a row is marked Due on New Sale Memo with an authorized Reference and bill photo, it appears here."}
                       </p>
@@ -694,7 +764,7 @@ export function DuesTableClient({
                   const isBusy = pendingId === due.dueId;
                   const val = amounts[due.dueId] ?? "";
                   const ch = channels[due.dueId] ?? "cash";
-                  const showHistory = expandedId === due.dueId;
+                  const installments = withBalances(due);
                   const mobile = formatMobileCell(due.customerMobile);
                   const carTitle = due.carName?.trim() || "Walk-in vehicle";
 
@@ -788,20 +858,10 @@ export function DuesTableClient({
                                 · {due.staffName}
                               </span>
                             ) : null}
-                            {billOverrides[due.dueId] || due.billImage ? (
+                            {billOverrides[due.dueId] || due.hasBillImage ? (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setBillLoadError(false);
-                                  setBillLooksDark(false);
-                                  setBillModal({
-                                    dueId: due.dueId,
-                                    image: billOverrides[due.dueId] ?? due.billImage!,
-                                    memoId: due.memoId,
-                                    carName: due.carName,
-                                    referenceName: due.referenceName,
-                                  });
-                                }}
+                                onClick={() => void openBill(due)}
                                 className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-80"
                                 style={{
                                   backgroundColor: "var(--gold-soft)",
@@ -832,31 +892,34 @@ export function DuesTableClient({
                         >
                           <div className="font-semibold">{formatTaka(due.dueReceived)}</div>
                           {due.payments.length > 0 ? (
-                            <button
-                              type="button"
-                              onClick={() => setExpandedId(showHistory ? null : due.dueId)}
-                              className="inline-flex items-center gap-1 underline text-[11px] mt-0.5 cursor-pointer"
-                              style={{ color: "var(--fg-muted)" }}
-                            >
-                              <History className="h-3 w-3" />
-                              {due.payments.length} log{due.payments.length === 1 ? "" : "s"}
-                            </button>
+                            <div className="text-[11px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
+                              {due.payments.length} installment{due.payments.length === 1 ? "" : "s"}
+                            </div>
                           ) : null}
                         </td>
 
                         <td className="text-right num align-middle whitespace-nowrap">
-                          <span
-                            className="inline-flex items-center rounded-md px-2 py-1 text-sm font-bold"
-                            style={{
-                              backgroundColor: "var(--status-unpaid-bg)",
-                              color: "var(--status-unpaid-fg)",
-                            }}
-                          >
-                            {formatTaka(due.remaining)}
-                          </span>
+                          {fullyPaid ? (
+                            <>
+                              <StatusBadge status="paid" label="Fully paid" />
+                              <div className="mt-1 text-[11px]" style={{ color: "var(--fg-muted)" }}>
+                                {formatDateDisplay(installments.at(-1)?.paidDate)}
+                              </div>
+                            </>
+                          ) : (
+                            <span
+                              className="inline-flex items-center rounded-md px-2 py-1 text-sm font-bold"
+                              style={{
+                                backgroundColor: "var(--status-unpaid-bg)",
+                                color: "var(--status-unpaid-fg)",
+                              }}
+                            >
+                              {formatTaka(due.remaining)}
+                            </span>
+                          )}
                         </td>
 
-                        {!readOnly ? (
+                        {canCollect ? (
                           <td className="align-middle">
                             <form
                               className="flex items-center gap-1.5 flex-nowrap"
@@ -882,8 +945,9 @@ export function DuesTableClient({
                                       [due.dueId]: e.target.value,
                                     }))
                                   }
-                                  placeholder={due.remaining}
-                                  className="kac-input kac-input-compact num w-[4.85rem] px-2 text-right rounded-r-none border-r-0"
+                                  placeholder="Any ৳"
+                                  title={`Any amount up to ${formatTaka(due.remaining)}. The rest stays due.`}
+                                  className="kac-input kac-input-compact num w-[4.3rem] px-2 text-right rounded-r-none border-r-0"
                                 />
                                 <button
                                   type="button"
@@ -900,7 +964,7 @@ export function DuesTableClient({
                                 </button>
                               </div>
 
-                              <div className="w-[6.35rem] shrink-0">
+                              <div className="w-[8.1rem] shrink-0 space-y-1">
                                 <label htmlFor={`due-ch-${due.dueId}`} className="sr-only">
                                   Payment channel for due #{due.dueId}
                                 </label>
@@ -909,7 +973,7 @@ export function DuesTableClient({
                                   value={ch}
                                   options={CHANNEL_OPTIONS}
                                   compact
-                                  minMenuWidth={145}
+                                  minMenuWidth={160}
                                   onChange={(nextCh) =>
                                     setChannels((prev) => ({
                                       ...prev,
@@ -917,6 +981,26 @@ export function DuesTableClient({
                                     }))
                                   }
                                 />
+                                {ch === "account" ? (
+                                  <>
+                                    <label htmlFor={`due-holder-${due.dueId}`} className="sr-only">
+                                      Whose account received due #{due.dueId}
+                                    </label>
+                                    <PremiumSelect
+                                      id={`due-holder-${due.dueId}`}
+                                      value={holders[due.dueId] ?? ""}
+                                      options={HOLDER_OPTIONS}
+                                      placeholder="Whose account?"
+                                      compact
+                                      minMenuWidth={160}
+                                      onChange={(name) => {
+                                        if (isAccountPayHolder(name)) {
+                                          setHolders((prev) => ({ ...prev, [due.dueId]: name }));
+                                        }
+                                      }}
+                                    />
+                                  </>
+                                ) : null}
                               </div>
 
                               <button
@@ -932,22 +1016,24 @@ export function DuesTableClient({
                           </td>
                         ) : null}
                       </tr>
-                      {showHistory && due.payments.length > 0 ? (
+                      {installments.length > 0 ? (
                         <tr>
                           <td
-                            colSpan={readOnly ? 8 : 9}
+                            colSpan={canCollect ? 9 : 8}
                             className="px-6 py-3"
                             style={{ backgroundColor: "var(--bg-subtle)" }}
                           >
                             <div
-                              className="text-[11px] font-bold uppercase tracking-wider mb-1.5"
+                              className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider mb-1.5"
                               style={{ color: "var(--fg-muted)" }}
                             >
-                              Collection History
+                              <History className="h-3 w-3" aria-hidden="true" />
+                              Installments on this {formatTaka(due.dueTotal)} due
                             </div>
-                            <ul className="space-y-1.5 text-xs">
-                              {due.payments.map((p) => (
+                            <ol className="space-y-1.5 text-xs">
+                              {installments.map((p, i) => (
                                 <li key={p.id} className="flex flex-wrap items-center gap-3 num">
+                                  <span className="font-semibold">Installment {i + 1}</span>
                                   <span style={{ color: "var(--fg-muted)" }}>
                                     {formatDateDisplay(p.paidDate)}
                                   </span>
@@ -957,13 +1043,17 @@ export function DuesTableClient({
                                   >
                                     +{formatTaka(p.amount)}
                                   </span>
-                                  <StatusBadge status={p.paymentMethod} />
+                                  <StatusBadge
+                                    status={p.paymentMethod}
+                                    label={p.accountHolder ? `Accounts Pay · ${p.accountHolder}` : undefined}
+                                  />
+                                  <span>{formatTaka(p.balance)} left</span>
                                   {p.note ? (
                                     <span style={{ color: "var(--fg-secondary)" }}>{p.note}</span>
                                   ) : null}
                                 </li>
                               ))}
-                            </ul>
+                            </ol>
                           </td>
                         </tr>
                       ) : null}
@@ -974,6 +1064,14 @@ export function DuesTableClient({
             </tbody>
           </table>
         </div>
+        {olderHidden ? (
+          <p
+            className="px-5 py-2.5 border-t text-xs"
+            style={{ borderColor: "var(--border-subtle)", color: "var(--fg-muted)" }}
+          >
+            Showing the {items.length} most recently finished dues. Search by car, mobile or memo # for older ones.
+          </p>
+        ) : null}
       </section>
 
       {billModal ? (

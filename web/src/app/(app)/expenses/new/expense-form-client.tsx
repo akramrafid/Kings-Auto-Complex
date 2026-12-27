@@ -6,6 +6,7 @@ import {
   writeExpenseSheetDraft,
 } from "@/lib/expense-sheet";
 import { useSave, useUnsavedWarning } from "@/lib/form-guards";
+import { newRowKey, SharedSheet, type SheetChange, type SheetSnapshot } from "@/lib/shared-sheet";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
 import { Plus, Trash2, Check } from "@/components/ui/icons";
@@ -15,18 +16,23 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DatePickerField } from "@/components/ui/calendar-range-select";
 import { useToast } from "@/components/ui/toast";
 
+type LiveResult = { ok: true; costId: number; sheetRev: number } | { ok: false; error: string };
+
 type SyncState = "idle" | "syncing" | "synced" | "error";
 
 interface ExpenseRow {
   uid: number;
+  /** The row's name on every device. */
+  key: string;
   costId: number | null;
   syncState: SyncState;
   costName: string;
   costAmount: string;
 }
 
-const makeBlankRow = (uid: number): ExpenseRow => ({
+const makeBlankRow = (uid: number, key: string = newRowKey()): ExpenseRow => ({
   uid,
+  key,
   costId: null,
   syncState: "idle",
   costName: "",
@@ -36,18 +42,38 @@ const makeBlankRow = (uid: number): ExpenseRow => ({
 const isCompletelyBlank = (r: ExpenseRow) =>
   r.costId === null && r.costName.trim() === "" && r.costAmount.trim() === "";
 
+/** What devices share of a row. */
+const sharedData = (r: ExpenseRow) => ({ costName: r.costName, costAmount: r.costAmount });
+
+const toExpenseRow = (uid: number, stored: SheetSnapshot["rows"][number]): ExpenseRow => ({
+  uid,
+  key: stored.key,
+  costId: stored.liveId,
+  syncState: stored.liveId === null ? "idle" : "synced",
+  costName: typeof stored.data.costName === "string" ? stored.data.costName : "",
+  costAmount: typeof stored.data.costAmount === "string" ? stored.data.costAmount : "",
+});
+
+const byKey = (a: { key: string }, b: { key: string }) => (a.key < b.key ? -1 : 1);
+
 const rowSignature = (date: string, r: ExpenseRow) =>
   `${date}|${r.costName.trim()}|${toDecimal(r.costAmount).toFixed(2)}`;
+
+/** How long after a failed save a row is sent again. */
+const RETRY_MS = 10_000;
 
 export function NewExpenseClient({
   today,
   recentExpenseIds = [],
+  initialSheet,
 }: {
   today: string;
   recentExpenseIds?: number[];
+  initialSheet: SheetSnapshot;
 }) {
   const { toast } = useToast();
   const uidRef = useRef(2);
+  const [sheet] = useState(() => new SharedSheet("expenses", initialSheet));
   const [costDate, setCostDate] = useState(today);
   const [rows, setRows] = useState<ExpenseRow[]>(() => [makeBlankRow(1)]);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -56,10 +82,8 @@ export function NewExpenseClient({
   // Refs for race-free live syncing on Add Row & end-of-day Confirm & Save
   const rowsRef = useRef<ExpenseRow[]>(rows);
   const costDateRef = useRef(costDate);
-  const liveCostIdsRef = useRef<Map<number, number>>(new Map());
   const lastSyncedSigRef = useRef<Map<number, string>>(new Map());
   const dirtyUidsRef = useRef<Set<number>>(new Set());
-  const pendingDeletesRef = useRef<number[]>([]);
   const drainingPromiseRef = useRef<Promise<void> | null>(null);
   const debounceTimersRef = useRef<Map<number, number>>(new Map());
   const finalizingRef = useRef(false);
@@ -85,132 +109,85 @@ export function NewExpenseClient({
     return next;
   }, []);
 
-  const deleteLiveExpenseById = useCallback(async (costId: number): Promise<boolean> => {
-    try {
-      const resp = await fetch("/api/expenses/live", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ costId }),
-      });
-      if (!resp.ok) return false;
-      const data = (await resp.json()) as { ok?: boolean };
-      return Boolean(data.ok);
-    } catch {
-      return false;
-    }
-  }, []);
+  /** Gives the sheet what is on screen, before a request that depends on it. */
+  const shareRows = useCallback(() => {
+    sheet.update(
+      rowsRef.current.map((r) => ({
+        key: r.key,
+        liveId: r.costId,
+        hasContent: !isCompletelyBlank(r),
+        data: sharedData(r),
+      })),
+      costDateRef.current
+    );
+  }, [sheet]);
+
+  const requestLive = useCallback(
+    async (row: ExpenseRow): Promise<LiveResult> => {
+      shareRows();
+      try {
+        const res = await sheet.act(async () => {
+          const resp = await fetch("/api/expenses/live", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sheetKey: row.key,
+              sheetRev: sheet.rev(row.key),
+              costDate: costDateRef.current,
+              costName: row.costName.trim(),
+              costAmount: Number(toDecimal(row.costAmount).toFixed(2)),
+            }),
+          });
+          const result = (await resp.json()) as LiveResult;
+          if (result.ok) sheet.setRev(row.key, result.sheetRev);
+          return result;
+        });
+        return res ?? { ok: false, error: "Could not save this row. Check the connection." };
+      } catch {
+        return { ok: false, error: "Could not reach server to save expense live." };
+      }
+    },
+    [sheet, shareRows]
+  );
 
   const drainSyncQueue = useCallback(() => {
-    if (drainingPromiseRef.current) return drainingPromiseRef.current;
+    if (drainingPromiseRef.current || finalizingRef.current) return;
 
-    let finished = false;
-    const task = (async () => {
-      try {
-        while (
-          !finalizingRef.current &&
-          (pendingDeletesRef.current.length > 0 || dirtyUidsRef.current.size > 0)
-        ) {
-          if (pendingDeletesRef.current.length > 0) {
-            const deleteId = pendingDeletesRef.current.shift()!;
-            await deleteLiveExpenseById(deleteId);
-            continue;
-          }
+    const patchRow = (uid: number, patch: Partial<ExpenseRow>) =>
+      commitRows((prev) => prev.map((r) => (r.uid === uid ? { ...r, ...patch } : r)));
 
-          const nextUid = dirtyUidsRef.current.values().next().value as number | undefined;
-          if (nextUid === undefined) break;
-          dirtyUidsRef.current.delete(nextUid);
-
-          const latest = rowsRef.current.find((r) => r.uid === nextUid);
-          if (!latest) continue;
-
-          const activeDate = costDateRef.current;
-          const amountDec = toDecimal(latest.costAmount);
-          const existingCostId = liveCostIdsRef.current.get(nextUid) ?? latest.costId ?? null;
-
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(activeDate) || amountDec.lte(0)) {
-            continue;
-          }
-
-          const sig = rowSignature(activeDate, latest);
-          if (existingCostId !== null && lastSyncedSigRef.current.get(nextUid) === sig) {
-            if (latest.syncState !== "synced") {
-              commitRows((prev) =>
-                prev.map((r) =>
-                  r.uid === nextUid ? { ...r, costId: existingCostId, syncState: "synced" as const } : r
-                )
-              );
-            }
-            continue;
-          }
-
-          commitRows((prev) =>
-            prev.map((r) =>
-              r.uid === nextUid ? { ...r, syncState: "syncing" as const } : r
-            )
-          );
-
-          let res: { ok: true; costId: number } | { ok: false; error: string };
-          try {
-            const resp = await fetch("/api/expenses/live", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                costId: existingCostId,
-                costDate: activeDate,
-                costName: latest.costName.trim(),
-                costAmount: Number(amountDec.toFixed(2)),
-              }),
-            });
-            res = (await resp.json()) as typeof res;
-          } catch {
-            res = { ok: false, error: "Could not reach server to save expense live." };
-          }
-
-          if (!res.ok) {
-            commitRows((prev) =>
-              prev.map((r) =>
-                r.uid === nextUid ? { ...r, syncState: "error" as const } : r
-              )
-            );
-            toast(res.error, "error");
-            continue;
-          }
-
-          // If row was deleted while in-flight, clean up immediately
-          const after = rowsRef.current.find((r) => r.uid === nextUid);
-          if (!after) {
-            await deleteLiveExpenseById(res.costId);
-            liveCostIdsRef.current.delete(nextUid);
-            continue;
-          }
-
-          liveCostIdsRef.current.set(nextUid, res.costId);
-          lastSyncedSigRef.current.set(nextUid, sig);
-          commitRows((prev) =>
-            prev.map((r) =>
-              r.uid === nextUid
-                ? { ...r, costId: res.costId, syncState: "synced" as const }
-                : r
-            )
-          );
-        }
-      } finally {
-        finished = true;
-        drainingPromiseRef.current = null;
-        if (
-          !finalizingRef.current &&
-          (pendingDeletesRef.current.length > 0 || dirtyUidsRef.current.size > 0)
-        ) {
-          drainSyncQueue();
-        }
+    const syncRow = async (uid: number) => {
+      const latest = rowsRef.current.find((r) => r.uid === uid);
+      if (!latest || !/^\d{4}-\d{2}-\d{2}$/.test(costDateRef.current) || toDecimal(latest.costAmount).lte(0)) return;
+      const signature = rowSignature(costDateRef.current, latest);
+      if (latest.costId !== null && lastSyncedSigRef.current.get(uid) === signature) {
+        patchRow(uid, { syncState: "synced" });
+        return;
       }
-    })();
+      patchRow(uid, { syncState: "syncing" });
+      const res = await requestLive(latest);
+      if (!res.ok) {
+        patchRow(uid, { syncState: "error" });
+        if (latest.syncState !== "error") toast(res.error, "error"); // said once, then retried quietly
+        void sheet.poll();
+        return;
+      }
+      lastSyncedSigRef.current.set(uid, signature);
+      patchRow(uid, { costId: res.costId, syncState: "synced" });
+    };
 
-    if (!finished) {
-      drainingPromiseRef.current = task;
-    }
-    return task;
-  }, [commitRows, deleteLiveExpenseById, toast]);
+    const run = async () => {
+      // Coalesced: each row is read when its turn comes, so only its latest state is sent
+      while (!finalizingRef.current) {
+        const uid = dirtyUidsRef.current.values().next().value;
+        if (uid === undefined) break;
+        dirtyUidsRef.current.delete(uid);
+        await syncRow(uid);
+      }
+      drainingPromiseRef.current = null;
+    };
+    drainingPromiseRef.current = Promise.resolve().then(run);
+  }, [commitRows, requestLive, sheet, toast]);
 
   const queueRowSync = useCallback(
     (uid: number, immediate: boolean) => {
@@ -234,98 +211,152 @@ export function NewExpenseClient({
     [drainSyncQueue]
   );
 
-  // Restore open daily expense sheet across visits (client-only after hydration)
   useEffect(() => {
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      try {
-        const draft = readExpenseSheetDraft();
-        if (draft && draft.rows.length > 0) {
-          const recentSet = new Set(recentExpenseIds);
-          const restored: ExpenseRow[] = [];
-          const liveMap = new Map<number, number>();
-          let maxUid = 1;
+    const failed = rows.filter((r) => r.syncState === "error");
+    if (failed.length === 0) return;
+    const timer = window.setTimeout(() => failed.forEach((r) => queueRowSync(r.uid, true)), RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [rows, queueRowSync]);
 
-          for (const item of draft.rows) {
-            const uid = Number(item.uid) || ++maxUid;
-            if (uid > maxUid) maxUid = uid;
-            const liveId =
-              typeof item.costId === "number" && item.costId > 0 ? item.costId : null;
-            if (liveId !== null && !recentSet.has(liveId)) {
-              continue;
-            }
-            if (liveId !== null) {
-              liveMap.set(uid, liveId);
-            }
-            const restoredRow: ExpenseRow = {
-              uid,
-              costId: liveId,
-              syncState: liveId !== null ? "synced" : "idle",
-              costName: typeof item.costName === "string" ? item.costName : "",
-              costAmount: typeof item.costAmount === "string" ? item.costAmount : "",
-            };
-            if (liveId !== null) {
-              lastSyncedSigRef.current.set(uid, rowSignature(draft.costDate || today, restoredRow));
-            }
-            restored.push(restoredRow);
-          }
-
-          const hasContent =
-            restored.length > 1 ||
-            restored.some(
-              (r) =>
-                r.costId !== null || Boolean(r.costName.trim()) || Boolean(r.costAmount.trim())
-            );
-
-          if (restored.length > 0 && hasContent) {
-            uidRef.current = maxUid + 1;
-            liveCostIdsRef.current = liveMap;
-            const restoredDate = draft.costDate || today;
-            costDateRef.current = restoredDate;
-            rowsRef.current = restored;
-            setCostDate(restoredDate);
-            setRows(restored);
-          } else {
-            clearExpenseSheetDraft();
-          }
-        }
-      } finally {
-        hydratedRef.current = true;
-      }
-    });
-
-    const timers = debounceTimersRef.current;
-    return () => {
-      cancelled = true;
-      for (const t of timers.values()) window.clearTimeout(t);
-      timers.clear();
-    };
-  }, [recentExpenseIds, today]);
-
-  // Persist open daily sheet locally so navigating to Dashboard & back keeps all rows
-  useEffect(() => {
+  const persistDraft = useCallback(() => {
     if (!hydratedRef.current || finalizingRef.current) return;
-    const hasContent =
-      rows.length > 1 ||
-      rows.some(
-        (r) => r.costId !== null || Boolean(r.costName.trim()) || Boolean(r.costAmount.trim())
-      );
-    if (!hasContent) {
+    if (rowsRef.current.length <= 1 && rowsRef.current.every(isCompletelyBlank)) {
       clearExpenseSheetDraft();
       return;
     }
     writeExpenseSheetDraft({
       version: 1,
-      costDate,
-      rows: rows.map((r) => ({
+      costDate: costDateRef.current,
+      rows: rowsRef.current.map((r) => ({
         uid: r.uid,
+        key: r.key,
+        rev: sheet.rev(r.key),
         costId: r.costId,
-        costName: r.costName,
-        costAmount: r.costAmount,
+        ...sharedData(r),
       })),
     });
-  }, [costDate, rows]);
+  }, [sheet]);
+
+  const showSheet = useCallback((nextRows: ExpenseRow[], date: string | null) => {
+    rowsRef.current = nextRows;
+    setRows(nextRows);
+    if (date) {
+      costDateRef.current = date;
+      setCostDate(date);
+    }
+  }, []);
+
+  /** Opens the sheet as the other devices have it, with what this browser kept and never sent. */
+  const restoreSheet = useCallback(() => {
+    const draft = readExpenseSheetDraft();
+    const recent = new Set(recentExpenseIds);
+    const counted = new Set(initialSheet.rows.map((r) => r.liveId));
+    const kept = (draft?.rows ?? [])
+      // Rows from before sheets were shared: not those deleted since, or already brought in by another device
+      .filter((item) => item.key || !item.costId || (recent.has(item.costId) && !counted.has(item.costId)))
+      .map((item) => {
+        const row = toExpenseRow(0, {
+          key: item.key || newRowKey(),
+          rev: 0,
+          liveId: item.costId || null,
+          memoId: null,
+          data: { costName: item.costName, costAmount: item.costAmount },
+        });
+        return { key: row.key, rev: item.rev ?? null, json: JSON.stringify(sharedData(row)), row };
+      });
+    const mine = new Map(sheet.adopt(kept, initialSheet).map((item) => [item.key, item.row]));
+    const merged = [
+      ...initialSheet.rows.map((stored) => {
+        const local = mine.get(stored.key);
+        return local ? { ...local, costId: stored.liveId } : toExpenseRow(0, stored);
+      }),
+      ...[...mine.values()].filter((row) => !initialSheet.keys.includes(row.key)),
+    ]
+      .sort(byKey)
+      // An unused row stays only at the end, where it was just added
+      .filter((row, i, all) => i === all.length - 1 || initialSheet.keys.includes(row.key) || !isCompletelyBlank(row));
+    if (merged.length === 0) {
+      clearExpenseSheetDraft();
+      return;
+    }
+    uidRef.current = merged.length + 1;
+    showSheet(
+      merged.map((row, i) => ({ ...row, uid: i + 1, syncState: row.costId === null ? "idle" : "synced" })),
+      initialSheet.date ?? draft?.costDate ?? null
+    );
+  }, [initialSheet, recentExpenseIds, sheet, showSheet]);
+
+  const clearRowTimer = useCallback((uid: number) => {
+    window.clearTimeout(debounceTimersRef.current.get(uid));
+    debounceTimersRef.current.delete(uid);
+  }, []);
+
+  /** Another device changed the sheet. */
+  const takeRemote = useCallback(
+    ({ rows: changed, gone, date, lostEdits }: SheetChange) => {
+      const incoming = new Map(changed.map((r) => [r.key, r]));
+      const removed = new Set(gone);
+      for (const r of rowsRef.current) {
+        if (!incoming.has(r.key) && !removed.has(r.key)) continue;
+        clearRowTimer(r.uid);
+        dirtyUidsRef.current.delete(r.uid);
+        lastSyncedSigRef.current.delete(r.uid);
+      }
+      const here = rowsRef.current.filter((r) => !removed.has(r.key));
+      const known = new Set(here.map((r) => r.key));
+      const added = changed.filter((r) => !known.has(r.key)).map((r) => toExpenseRow(uidRef.current++, r));
+      const stay = here
+        .filter((r) => added.length === 0 || here.length > 1 || !isCompletelyBlank(r)) // not the one blank row
+        .map((r) => {
+          const stored = incoming.get(r.key);
+          return stored ? toExpenseRow(r.uid, stored) : r;
+        });
+      const next = [...stay, ...added].sort(byKey);
+      showSheet(next.length > 0 ? next : [makeBlankRow(uidRef.current++)], date);
+      shareRows();
+      if (lostEdits) {
+        toast("A row you were editing was changed or closed on another device. Showing the latest version.", "error");
+      }
+    },
+    [clearRowTimer, shareRows, showSheet, toast]
+  );
+
+  // The latest handlers, so a refreshed page doesn't restart the sheet
+  const handlersRef = useRef({ takeRemote, persistDraft, restoreSheet });
+  useEffect(() => {
+    handlersRef.current = { takeRemote, persistDraft, restoreSheet };
+  }, [takeRemote, persistDraft, restoreSheet]);
+
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    // A microtask later, so the first render matches the server's
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (!hydratedRef.current) {
+        hydratedRef.current = true;
+        handlersRef.current.restoreSheet();
+      }
+      stop = sheet.start({
+        onRemote: (change) => handlersRef.current.takeRemote(change),
+        onSaved: () => handlersRef.current.persistDraft(),
+      });
+    });
+    const timers = debounceTimersRef.current;
+    return () => {
+      cancelled = true;
+      stop?.();
+      for (const t of timers.values()) window.clearTimeout(t);
+      timers.clear();
+    };
+  }, [sheet]);
+
+  // Keep the sheet on the server and in this browser, so no row is lost by leaving the page
+  useEffect(() => {
+    if (!hydratedRef.current || finalizingRef.current) return;
+    shareRows();
+    persistDraft();
+  }, [costDate, rows, shareRows, persistDraft]);
 
   const activeRowsForSave = useMemo(() => {
     const nonBlank = rows.filter((r) => !isCompletelyBlank(r));
@@ -368,26 +399,15 @@ export function NewExpenseClient({
   };
 
   const removeRow = (uid: number) => {
-    const timer = debounceTimersRef.current.get(uid);
-    if (timer !== undefined) {
-      window.clearTimeout(timer);
-      debounceTimersRef.current.delete(uid);
-    }
+    clearRowTimer(uid);
     dirtyUidsRef.current.delete(uid);
-
+    lastSyncedSigRef.current.delete(uid);
     const target = rowsRef.current.find((r) => r.uid === uid);
-    const liveId = liveCostIdsRef.current.get(uid) ?? target?.costId ?? null;
-    if (liveId !== null) {
-      liveCostIdsRef.current.delete(uid);
-      lastSyncedSigRef.current.delete(uid);
-      pendingDeletesRef.current.push(liveId);
-      drainSyncQueue();
-    }
+    if (target) sheet.remove(target.key); // with its expense, if it was counted
 
     if (rowsRef.current.length <= 1) {
       const fresh = makeBlankRow(uidRef.current++);
       commitRows(() => [fresh]);
-      clearExpenseSheetDraft();
       return;
     }
 
@@ -398,12 +418,11 @@ export function NewExpenseClient({
     uid: number,
     patch: Partial<Pick<ExpenseRow, "costName" | "costAmount">>
   ) => {
-    const isLive = liveCostIdsRef.current.has(uid);
     const nextRows = commitRows((prev) =>
       prev.map((r) => {
         if (r.uid !== uid) return r;
         const merged = { ...r, ...patch };
-        if ((isLive || merged.costId !== null) && toDecimal(merged.costAmount).gt(0)) {
+        if (merged.costId !== null && toDecimal(merged.costAmount).gt(0)) {
           return { ...merged, syncState: "syncing" as const };
         }
         return merged;
@@ -412,10 +431,8 @@ export function NewExpenseClient({
 
     // If this row is already live-counted, keep its DB entry updated automatically
     const updated = nextRows.find((r) => r.uid === uid);
-    if (updated && (isLive || updated.costId !== null)) {
-      if (toDecimal(updated.costAmount).gt(0)) {
-        queueRowSync(uid, false);
-      }
+    if (updated && updated.costId !== null && toDecimal(updated.costAmount).gt(0)) {
+      queueRowSync(uid, false);
     }
   };
 
@@ -449,35 +466,40 @@ export function NewExpenseClient({
       if (drainingPromiseRef.current) {
         await drainingPromiseRef.current;
       }
-      while (pendingDeletesRef.current.length > 0) {
-        const deleteId = pendingDeletesRef.current.shift()!;
-        await deleteLiveExpenseById(deleteId);
-      }
-
       const latestDate = costDateRef.current;
-      const toFinalize = rowsRef.current.filter((r) => !isCompletelyBlank(r));
-      let res: Awaited<ReturnType<typeof createExpensesAction>>;
-      try {
-        res = await createExpensesAction({
+      const shown = JSON.stringify([latestDate, rowsRef.current.map(sharedData)]);
+      const payload = () => ({
           costDate: latestDate,
-          rows: toFinalize.map((r) => ({
+          rows: rowsRef.current.filter((r) => !isCompletelyBlank(r)).map((r) => ({
             costName: r.costName,
             costAmount: Number(toDecimal(r.costAmount).toFixed(2)),
-            existingCostId: liveCostIdsRef.current.get(r.uid) ?? r.costId ?? null,
+            sheetKey: sheet.rev(r.key) === null ? null : r.key,
+            sheetRev: sheet.rev(r.key),
           })),
         });
+
+      shareRows();
+      let res: Awaited<ReturnType<typeof createExpensesAction>> | null;
+      try {
+        res = await sheet.act(async () =>
+          JSON.stringify([costDateRef.current, rowsRef.current.map(sharedData)]) === shown
+            ? createExpensesAction(payload())
+            : { ok: false, error: "The sheet was just changed on another device. Check the rows, then save again." }
+        );
       } catch (err) {
         finalizingRef.current = false;
         throw err;
       }
-      if (!res.ok) {
+      if (!res?.ok) {
         finalizingRef.current = false;
+        if (!res) throw new Error("The sheet could not be sent.");
         toast(res.error, "error");
+        void sheet.poll();
         return;
       }
 
+      sheet.close();
       clearExpenseSheetDraft();
-      liveCostIdsRef.current.clear();
       lastSyncedSigRef.current.clear();
       toast(`Saved ${res.count} expense entry(s) totaling ${formatTaka(grandTotal)}.`, "success");
       return latestDate === today
@@ -506,7 +528,7 @@ export function NewExpenseClient({
               if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
                 for (const r of rowsRef.current) {
                   if (
-                    (liveCostIdsRef.current.has(r.uid) || r.costId !== null) &&
+                    r.costId !== null &&
                     toDecimal(r.costAmount).gt(0)
                   ) {
                     queueRowSync(r.uid, false);

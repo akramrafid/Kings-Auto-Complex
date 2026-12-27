@@ -9,7 +9,7 @@ import {
   parseIsoParts,
   toIsoDate,
 } from "@/lib/dates";
-import { toDecimal, toMoneyString } from "@/lib/money";
+import { addMoney, toDecimal, toMoneyString } from "@/lib/money";
 import { getReportRangePrefs } from "@/server/prefs";
 
 export interface DailyStatementRow {
@@ -173,6 +173,58 @@ export async function getPaymentBreakdownInRange(
   );
 
   return buildPaymentStatusTotals(rows);
+}
+
+export type ReceivedPeriod = "daily" | "monthly" | "yearly";
+
+export interface PaymentsReceived extends PaymentStatusTotals {
+  /** Paid towards a bill marked Due when it was made; the app doesn't ask how. */
+  methodNotRecorded: string;
+  totalReceived: string;
+}
+
+/** Money taken in today, this month and this year by payment method: sales and collected dues together. */
+export async function getPaymentsReceived(
+  db: Db,
+  today: string
+): Promise<Record<ReceivedPeriod, PaymentsReceived>> {
+  const { year, month } = parseIsoParts(today);
+  const ranges = [
+    [today, today],
+    [toIsoDate(year, month, 1), endOfMonth(year, month)],
+    [toIsoDate(year, 1, 1), toIsoDate(year, 12, 31)],
+  ];
+  const periods = await db.batchRead(
+    ranges.map((range) => ({
+      sql: `SELECT payment_status, account_holder, SUM(amount) AS total FROM (
+              SELECT s.payment_status, m.account_holder, s.sale_total AS amount
+              FROM main_sale s LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
+              WHERE s.sale_date BETWEEN ? AND ?
+              UNION ALL
+              SELECT COALESCE(payment_method, 'cash'), account_holder, CAST(amount AS REAL)
+              FROM app_due_payment WHERE paid_date BETWEEN ? AND ?
+              UNION ALL
+              SELECT 'cash', NULL, d.due_received
+              FROM main_dues d
+              WHERE d.due_received_date BETWEEN ? AND ? AND d.due_received > 0
+                AND NOT EXISTS (SELECT 1 FROM app_due_payment p WHERE p.due_id = d.due_id)
+            ) GROUP BY payment_status, account_holder`,
+      args: [...range, ...range, ...range],
+    }))
+  );
+  const [daily, monthly, yearly] = periods.map((raw): PaymentsReceived => {
+    const rows = raw as Array<{ payment_status: string; account_holder: string | null; total: number | string }>;
+    const byStatus = buildPaymentStatusTotals(rows);
+    const methodNotRecorded = addMoney(...rows.filter((r) => r.payment_status === "due").map((r) => r.total));
+    return {
+      ...byStatus,
+      methodNotRecorded: toMoneyString(methodNotRecorded),
+      totalReceived: toMoneyString(
+        addMoney(byStatus.cash, byStatus.bkash, byStatus.nagad, byStatus.card, byStatus.account, methodNotRecorded)
+      ),
+    };
+  });
+  return { daily: daily!, monthly: monthly!, yearly: yearly! };
 }
 
 export async function getTodayPaymentBreakdown(db: Db, today: string): Promise<PaymentStatusTotals> {

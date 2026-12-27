@@ -58,6 +58,7 @@ export const DUE_COLLECTION_CHANNELS = [
   { value: "bkash", label: "bKash" },
   { value: "nagad", label: "Nagad" },
   { value: "card", label: "Card" },
+  { value: "account", label: "Accounts Pay" },
 ] as const;
 
 export type DueCollectionChannel = (typeof DUE_COLLECTION_CHANNELS)[number]["value"];

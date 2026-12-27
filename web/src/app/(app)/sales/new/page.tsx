@@ -4,9 +4,10 @@ import { ListOrdered } from "@/components/ui/icons";
 import { requireWritePageSession } from "@/lib/auth";
 import { todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
-import { listServices, listStaff } from "@/server/catalog";
+import { listCarNames, listServices, listStaff } from "@/server/catalog";
 import { listDueCollectionsForDate } from "@/server/dues";
 import { getNextMemoId, listRecentSaleIds } from "@/server/sales";
+import { loadSheet } from "@/server/sheets";
 import { PageHeader } from "@/components/ui/page-header";
 import { SaleMemoClient } from "./sale-memo-client";
 
@@ -16,12 +17,14 @@ export default async function NewSaleMemoPage() {
   await requireWritePageSession("/sales");
   const db = await getDb();
   const today = todayInDhaka();
-  const [nextMemoId, recentSaleIds, todayDueCollections, staff, services] = await Promise.all([
+  const [nextMemoId, recentSaleIds, todayDueCollections, staff, services, carNames, initialSheet] = await Promise.all([
     getNextMemoId(db),
     listRecentSaleIds(db),
     listDueCollectionsForDate(db, today),
     listStaff(db, { includeArchived: false }),
     listServices(db, { includeArchived: false }),
+    listCarNames(db),
+    loadSheet(db, "sales"),
   ]);
 
   return (
@@ -42,6 +45,8 @@ export default async function NewSaleMemoPage() {
         nextMemoId={nextMemoId}
         recentSaleIds={recentSaleIds}
         todayDueCollections={todayDueCollections}
+        initialSheet={initialSheet}
+        carNames={carNames}
         staff={staff.map((s) => ({ staffId: s.staffId, staffName: s.staffName }))}
         services={services.map((sv) => ({
           serviceId: sv.serviceId,

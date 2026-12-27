@@ -30,47 +30,44 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
     for (let i = 0; i < times; i++) await keyboard.press("Tab");
   };
 
-  await expect(page.getByLabel("Row 1 Staff")).toBeFocused();
-  await tab();
-  await keyboard.type("01712345678");
-  await tab();
+  await expect(page.getByLabel("Row 1 Car Name")).toBeFocused();
   await keyboard.type("Toyota Axio");
   await tab();
   await keyboard.type("white");
   await tab();
   await keyboard.type("Metro-Ga 11-0001");
+  await tab(2); // staff, left as it is
+  await keyboard.type("01712345678");
   await tab();
   await keyboard.type("Full Wash (Sedan)"); // ৳500
   await tab(2);
-  await keyboard.type("10"); // % discount
+  await keyboard.type("50"); // ৳ discount
   await tab(2);
   await keyboard.type("Cash");
   await keyboard.press("Alt+a");
-  await expect(page.getByLabel("Row 2 Staff")).toBeFocused();
+  await expect(page.getByLabel("Row 2 Car Name")).toBeFocused();
   await expect(page.getByLabel("Row 2 Car Name")).toHaveValue("");
-  await tab();
-  await keyboard.type("01712345678");
-  await tab();
   await keyboard.type("Honda Vezel");
   await tab();
   await keyboard.type("black");
   await tab();
   await keyboard.type("Metro-Ga 11-0001");
+  await tab(2); // staff, left as it is
+  await keyboard.type("01712345678");
   await tab();
   await keyboard.type("Half Wash (Sedan)"); // ৳350
   await tab(4);
   await keyboard.type("bKash");
   await keyboard.press("Alt+a");
-  await expect(page.getByLabel("Row 3 Staff")).toBeFocused();
+  await expect(page.getByLabel("Row 3 Car Name")).toBeFocused();
   await expect(page.getByLabel("Row 3 Car Name")).toHaveValue("");
-  await tab();
-  await keyboard.type("01712345678");
-  await tab();
   await keyboard.type("Nissan X-Trail");
   await tab();
   await keyboard.type("silver");
   await tab();
   await keyboard.type("Metro-Ga 11-0001");
+  await tab(2); // staff, left as it is
+  await keyboard.type("01712345678");
   await tab();
   await keyboard.type("Full Wash (SUV)"); // ৳700, left unpaid
   await expect(page.getByLabel("Row 1 Customer Mobile")).toHaveValue("01712345678");
@@ -90,7 +87,7 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
   // Print a specific sale directly from Sales Ledger — Invoice no. and Memo no. MUST match exactly
   await axioRow.getByRole("button", { name: new RegExp(`^Print invoice for memo ${baseMemoNum} `) }).click();
   const invDialog = page.getByRole("dialog", { name: /Editable Customer Bill/i });
-  await expect(invDialog.getByLabel("Bill number")).toHaveValue(memo1);
+  await expect(invDialog.getByLabel("Bill number")).toHaveText(memo1);
   await expect(invDialog.getByLabel("Memo number")).toHaveText(memo1);
   await expect(invDialog.getByLabel("Vehicle")).toHaveValue("Toyota Axio");
   await expect(invDialog.getByLabel("Item 1 description")).toHaveValue("Full Wash (Sedan)");
@@ -109,6 +106,7 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
   await due.getByRole("spinbutton").fill("200");
   await due.getByRole("button", { name: "Receive" }).click();
   await expect(due).toContainText("৳ 500.00");
+  await expect(main(page)).toContainText("Installment 1");
   await due.getByRole("button", { name: "Full" }).click();
   await due.getByRole("button", { name: "Receive" }).click();
   await expect(due).toHaveCount(0);

@@ -6,12 +6,16 @@ import { ACCOUNT_PAY_HOLDERS } from "@/lib/constants";
 import { isValidIsoDate } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { userMessage } from "@/lib/errors";
-import { deleteSale, getNextMemoId, upsertLiveSaleRow } from "@/server/sales";
+import { uncountSheetRow, upsertLiveSaleRow } from "@/server/sales";
 
-const liveRowSchema = z.object({
+const sheetRowSchema = z.object({
+  sheetKey: z.string({ error: "Reload this page, then save again." }).min(1).max(60),
+  sheetRev: z.number({ error: "Reload this page, then save again." }).int().positive(),
+});
+
+const liveRowSchema = sheetRowSchema.extend({
   saleDate: z.string().refine(isValidIsoDate, "Select a valid sale date."),
   memoId: z.coerce.number().int().positive().nullable().optional(),
-  saleId: z.coerce.number().int().positive().nullable().optional(),
   row: z.object({
     staffId: z.coerce.number().int().positive("Select a staff member."),
     staffIds: z.array(z.coerce.number().int().positive()).min(1).max(30).optional(),
@@ -24,8 +28,9 @@ const liveRowSchema = z.object({
     carReg: z.string().trim().max(20).default(""),
     serviceId: z.coerce.number().int().positive("Select a service."),
     serviceIds: z.array(z.coerce.number().int().positive()).min(1).max(30).optional(),
+    serviceRates: z.record(z.string().regex(/^\d+$/), z.coerce.number().min(0)).optional(),
     grossTotal: z.coerce.number().min(0),
-    discountPercent: z.coerce.number().min(0).max(100).default(0),
+    discountAmount: z.coerce.number({ error: "Reload this page, then save again: discounts are now in taka." }).min(0, "Discount cannot be negative."),
     amountPaid: z.coerce.number().min(0),
     paymentStatus: z.enum(["cash", "bkash", "nagad", "card", "account"]),
     accountHolder: z.enum(ACCOUNT_PAY_HOLDERS).nullable().optional(),
@@ -38,10 +43,6 @@ const liveRowSchema = z.object({
       });
     }
   }),
-});
-
-const deleteSchema = z.object({
-  saleId: z.coerce.number().int().positive(),
 });
 
 const NO_STORE = { headers: { "Cache-Control": "private, no-store" } } as const;
@@ -128,17 +129,15 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid request payload." }, { status: 400, ...NO_STORE });
   }
 
-  const parsed = deleteSchema.safeParse(body);
+  const parsed = sheetRowSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ ok: false, error: "Invalid sale ID." }, { status: 400, ...NO_STORE });
+    return NextResponse.json({ ok: false, error: "Reload this page, then save again." }, { status: 400, ...NO_STORE });
   }
 
   try {
-    const db = await getDb();
-    await deleteSale(db, parsed.data.saleId);
-    const nextMemoId = await getNextMemoId(db);
+    const res = await uncountSheetRow(await getDb(), parsed.data);
     revalidateLedgerViews();
-    return NextResponse.json({ ok: true, nextMemoId }, NO_STORE);
+    return NextResponse.json({ ok: true, ...res }, NO_STORE);
   } catch (err) {
     return NextResponse.json({ ok: false, error: userMessage(err) }, { status: 500, ...NO_STORE });
   }

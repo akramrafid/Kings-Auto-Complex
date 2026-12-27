@@ -1,6 +1,7 @@
 import { PAGE_SIZE } from "@/lib/constants";
 import { runTransaction, type Db } from "@/lib/db";
 import { toMoneyNumber, toMoneyString } from "@/lib/money";
+import { claimSheetRows, deleteLiveSheetRow, linkSheetRow, liveIdOfSheetRow, type SheetRef } from "@/server/sheets";
 
 export interface ExpenseRecord {
   costId: number;
@@ -53,25 +54,23 @@ export async function listRecentExpenseIds(db: Db, limit = 300): Promise<number[
  */
 export async function upsertLiveExpenseRow(
   db: Db,
-  input: {
+  input: SheetRef & {
     costId?: number | null;
     costDate: string;
     costName: string;
     costAmount: string | number;
   }
-): Promise<{ costId: number }> {
+): Promise<{ costId: number; sheetRev: number | null }> {
   const amount = toMoneyNumber(input.costAmount);
   if (!(amount > 0)) {
     throw new Error("Expense amount must be greater than 0.");
   }
 
   return runTransaction(db, async (tx) => {
+    const costId = input.sheetKey ? await liveIdOfSheetRow(tx, "expenses", input) : input.costId;
     const existing =
-      input.costId && Number.isInteger(input.costId) && input.costId > 0
-        ? await tx.get<{ cost_id: number }>(
-            "SELECT cost_id FROM main_cost WHERE cost_id = ?",
-            input.costId
-          )
+      costId && Number.isInteger(costId) && costId > 0
+        ? await tx.get<{ cost_id: number }>("SELECT cost_id FROM main_cost WHERE cost_id = ?", costId)
         : undefined;
 
     if (existing) {
@@ -82,7 +81,7 @@ export async function upsertLiveExpenseRow(
         amount,
         existing.cost_id
       );
-      return { costId: existing.cost_id };
+      return { costId: existing.cost_id, sheetRev: input.sheetRev ?? null };
     }
 
     const inserted = await tx.run(
@@ -91,7 +90,10 @@ export async function upsertLiveExpenseRow(
       input.costName.trim() || null,
       amount
     );
-    return { costId: inserted.lastInsertRowid };
+    const sheetRev = input.sheetKey
+      ? await linkSheetRow(tx, "expenses", input.sheetKey, inserted.lastInsertRowid)
+      : null;
+    return { costId: inserted.lastInsertRowid, sheetRev };
   });
 }
 
@@ -99,11 +101,13 @@ export async function createExpenses(
   db: Db,
   input: {
     costDate: string;
-    rows: Array<{
-      costName: string;
-      costAmount: string | number;
-      existingCostId?: number | null;
-    }>;
+    rows: Array<
+      SheetRef & {
+        costName: string;
+        costAmount: string | number;
+        existingCostId?: number | null;
+      }
+    >;
   }
 ): Promise<number[]> {
   if (input.rows.length === 0) {
@@ -111,9 +115,13 @@ export async function createExpenses(
   }
 
   return runTransaction(db, async (tx) => {
+    const claimed = await claimSheetRows(tx, "expenses", input.rows);
+    const rows = input.rows.map((row) =>
+      row.sheetKey ? { ...row, existingCostId: claimed.get(row.sheetKey) } : row
+    );
     const candidateIds = Array.from(
       new Set(
-        input.rows
+        rows
           .map((r) => r.existingCostId)
           .filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
       )
@@ -131,7 +139,7 @@ export async function createExpenses(
     // Fast pure-insert path when no live rows exist
     if (existingSet.size === 0) {
       const saved = await tx.batch(
-        input.rows.map((row) => ({
+        rows.map((row) => ({
           sql: "INSERT INTO main_cost (cost_date, cost_name, cost_amount) VALUES (?, ?, ?)",
           args: [input.costDate, row.costName.trim() || null, toMoneyNumber(row.costAmount)],
         }))
@@ -140,7 +148,7 @@ export async function createExpenses(
     }
 
     const ids: number[] = [];
-    for (const row of input.rows) {
+    for (const row of rows) {
       const existingId =
         row.existingCostId && existingSet.has(row.existingCostId) ? row.existingCostId : null;
       if (existingId !== null) {
@@ -300,5 +308,8 @@ export async function updateExpense(
 }
 
 export async function deleteExpense(db: Db, costId: number): Promise<void> {
-  await db.run("DELETE FROM main_cost WHERE cost_id = ?", costId);
+  await runTransaction(db, async (tx) => {
+    await tx.run("DELETE FROM main_cost WHERE cost_id = ?", costId);
+    await deleteLiveSheetRow(tx, "expenses", costId);
+  });
 }

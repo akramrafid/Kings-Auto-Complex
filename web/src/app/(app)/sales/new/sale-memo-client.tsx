@@ -3,14 +3,18 @@
 import {
   COUNTER_SHEET_STORAGE_KEY,
   clearCounterSheetDraft,
+  colorFields,
   isValidDueBillImage,
   writeCounterSheetDraft,
+  type CounterSheetDraft,
+  type CounterSheetDraftRow,
 } from "@/lib/counter-sheet";
 import { useSave, useUnsavedWarning } from "@/lib/form-guards";
 import { compressBillImage } from "@/lib/image-compress";
 import { normalizeMobile } from "@/lib/mobile";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import Decimal from "decimal.js";
 import {
   Plus,
@@ -41,20 +45,20 @@ import {
   type PaymentStatus,
 } from "@/lib/constants";
 import { formatTaka, percentOf, toDecimal } from "@/lib/money";
+import { newRowKey, SharedSheet, type SheetChange, type SheetSnapshot, type TodayFigures } from "@/lib/shared-sheet";
 import type { TodayDueCollectionsSummary } from "@/server/dues";
+import { createServiceAction } from "@/app/actions/catalog";
 import { createSaleMemoAction } from "@/app/actions/sales";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DatePickerField } from "@/components/ui/calendar-range-select";
 import { PaymentStatusSelect } from "@/components/ui/payment-status-select";
 import { PremiumSelect, type PremiumSelectOption } from "@/components/ui/premium-select";
 import { RemoveReasonDialog } from "@/components/ui/remove-reason-dialog";
-import {
-  SaleBillPrintModal,
-  type BillPrintMode,
-  type BillSourceRow,
-} from "@/components/ui/sale-bill-print-modal";
+import { SaleBillPrintModal } from "@/components/ui/sale-bill-print-modal";
+import type { BillChanges, BillPrintMode, BillSourceRow } from "@/lib/sale-bill";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useToast } from "@/components/ui/toast";
+import { ServiceDialog, type ServiceOption } from "./service-dialog";
 
 function isPaidStatus(
   status: PaymentStatus
@@ -125,23 +129,21 @@ function StaffAvatar({ name }: { name: string }) {
   );
 }
 
-const DRAFT_STORAGE_KEY = COUNTER_SHEET_STORAGE_KEY;
-
 interface StaffOption {
   staffId: number;
   staffName: string;
 }
 
-interface ServiceOption {
-  serviceId: number;
-  serviceName: string;
-  serviceCharge: string;
-}
+type LiveResult =
+  | { ok: true; memoId?: number; saleId?: number; nextMemoId: number; sheetRev: number }
+  | { ok: false; error: string };
 
 type RowSyncState = "idle" | "syncing" | "synced" | "error";
 
 interface MemoRowState {
   uid: number;
+  /** The row's name on every device. */
+  key: string;
   saleId: number | null;
   memoId: number | null;
   syncState: RowSyncState;
@@ -156,21 +158,101 @@ interface MemoRowState {
   serviceId: string;
   extraServiceIds: string[];
   grossTotal: string;
-  discountPercent: string;
+  discountAmount: string;
   amountPaid: string;
   paymentStatus: PaymentStatus;
   accountHolder: AccountPayHolder | "";
   dueReference: DueReference | "";
   dueBillImage: string;
+  /** Prices agreed for this car only, by service id. */
+  serviceRates: Record<string, string>;
   returningHint: { carName: string; color: string; carReg: string; lastVisitDate: string } | null;
 }
 
-interface PersistedDraft {
-  version: 1;
-  saleDate: string;
-  activeMemoId: number | null;
-  rows: Array<Omit<MemoRowState, "returningHint" | "syncState">>;
+/** What devices share of a row, always in this order: rows are compared as JSON. */
+function sharedData(r: MemoRowState) {
+  return {
+    staffId: r.staffId,
+    extraStaffIds: r.extraStaffIds,
+    customerMobile: r.customerMobile,
+    carName: r.carName,
+    color: r.color,
+    customColor: r.customColor,
+    isCustomColor: r.isCustomColor,
+    carReg: r.carReg,
+    serviceId: r.serviceId,
+    extraServiceIds: r.extraServiceIds,
+    grossTotal: r.grossTotal,
+    discountAmount: r.discountAmount,
+    amountPaid: r.amountPaid,
+    paymentStatus: r.paymentStatus,
+    accountHolder: r.accountHolder,
+    dueReference: r.dueReference,
+    dueBillImage: r.dueBillImage,
+    serviceRates: r.serviceRates,
+  };
 }
+
+/** `blank` with what was stored for the row, by this browser or on the server. */
+/** How long after a failed save a row is sent again. */
+const RETRY_MS = 10_000;
+
+function withStored(
+  blank: MemoRowState,
+  stored: Partial<CounterSheetDraftRow> & { discountPercent?: string }
+): MemoRowState {
+  const text = (value: unknown, fallback: string) => (typeof value === "string" ? value : fallback);
+  const grossTotal = text(stored.grossTotal, blank.grossTotal);
+  // Sheets kept from before discounts were in taka
+  const oldDiscount = percentOf(grossTotal, stored.discountPercent ?? 0).toFixed(2);
+  return {
+    ...blank,
+    staffId: text(stored.staffId, blank.staffId),
+    extraStaffIds: Array.isArray(stored.extraStaffIds) ? stored.extraStaffIds : [],
+    customerMobile: text(stored.customerMobile, blank.customerMobile),
+    carName: text(stored.carName, ""),
+    color: text(stored.color, ""),
+    customColor: text(stored.customColor, ""),
+    isCustomColor: Boolean(stored.isCustomColor),
+    carReg: text(stored.carReg, ""),
+    serviceId: text(stored.serviceId, ""),
+    extraServiceIds: Array.isArray(stored.extraServiceIds) ? stored.extraServiceIds : [],
+    grossTotal,
+    discountAmount: text(stored.discountAmount, oldDiscount),
+    amountPaid: text(stored.amountPaid, blank.amountPaid),
+    paymentStatus: (stored.paymentStatus as PaymentStatus | undefined) ?? "unpaid",
+    accountHolder: isAccountPayHolder(stored.accountHolder) ? stored.accountHolder : "",
+    dueReference: isDueReference(stored.dueReference) ? stored.dueReference : "",
+    dueBillImage: text(stored.dueBillImage, ""),
+    serviceRates: stored.serviceRates ?? {},
+  };
+}
+
+function readDraft(): CounterSheetDraft | null {
+  try {
+    const draft = JSON.parse(window.localStorage.getItem(COUNTER_SHEET_STORAGE_KEY) ?? "null") as CounterSheetDraft | null;
+    return draft?.version === 1 && Array.isArray(draft.rows) ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
+const rowHasEnteredData = (r: MemoRowState) =>
+  r.saleId !== null ||
+  Boolean(r.carName.trim()) ||
+  Boolean(r.serviceId) ||
+  r.extraServiceIds.length > 0 ||
+  (Boolean(r.customerMobile.trim()) && r.customerMobile.trim() !== "01") ||
+  toDecimal(r.grossTotal).gt(0);
+
+const byKey = (a: { key: string }, b: { key: string }) => (a.key < b.key ? -1 : 1);
+
+const serviceCharge = (r: MemoRowState, id: string, list: ServiceOption[]) =>
+  toDecimal(r.serviceRates[id] ?? list.find((s) => String(s.serviceId) === id)?.serviceCharge);
+
+/** Drops the agreed prices of services the row no longer has. */
+const ratesFor = (rates: Record<string, string>, ids: string[]) =>
+  Object.fromEntries(Object.entries(rates).filter(([id]) => ids.includes(id)));
 
 function buildValidatedRowPayload(r: MemoRowState) {
   const staffIds = Array.from(
@@ -196,8 +278,8 @@ function buildValidatedRowPayload(r: MemoRowState) {
 
   const rawGross = toDecimal(r.grossTotal);
   if (rawGross.lt(0) || r.grossTotal.trim() === "") return null;
-  const rawDisc = toDecimal(r.discountPercent);
-  if (rawDisc.lt(0) || rawDisc.gt(100)) return null;
+  const rawDisc = toDecimal(r.discountAmount);
+  if (rawDisc.lt(0) || rawDisc.gt(rawGross)) return null;
   const calc = computeRow(r);
   const rawPaid = toDecimal(r.amountPaid);
   if (rawPaid.lt(0) || rawPaid.gt(calc.netPayable)) return null;
@@ -212,8 +294,9 @@ function buildValidatedRowPayload(r: MemoRowState) {
     carReg: r.carReg.trim(),
     serviceId: serviceIds[0]!,
     serviceIds,
+    serviceRates: r.serviceRates,
     grossTotal: Number(rawGross.toFixed(2)),
-    discountPercent: Number(rawDisc.toFixed(2)),
+    discountAmount: Number(rawDisc.toFixed(2)),
     amountPaid: Number(rawPaid.toFixed(2)),
     paymentStatus: r.paymentStatus,
     accountHolder: r.paymentStatus === "account" && isAccountPayHolder(r.accountHolder) ? r.accountHolder : null,
@@ -222,12 +305,11 @@ function buildValidatedRowPayload(r: MemoRowState) {
 
 function computeRow(row: MemoRowState) {
   const gross = Decimal.max(0, toDecimal(row.grossTotal));
-  const discPct = Decimal.min(100, Decimal.max(0, toDecimal(row.discountPercent)));
-  const discAmt = percentOf(gross, discPct);
+  const discAmt = Decimal.min(gross, Decimal.max(0, toDecimal(row.discountAmount).toDecimalPlaces(2)));
   const netPayable = Decimal.max(0, gross.minus(discAmt).toDecimalPlaces(2));
   const paid = Decimal.max(0, toDecimal(row.amountPaid).toDecimalPlaces(2));
   const due = Decimal.max(0, netPayable.minus(paid).toDecimalPlaces(2));
-  return { gross, discPct, discAmt, netPayable, paid, due };
+  return { gross, discAmt, netPayable, paid, due };
 }
 
 export function SaleMemoClient({
@@ -235,18 +317,46 @@ export function SaleMemoClient({
   nextMemoId,
   recentSaleIds = [],
   todayDueCollections,
+  initialSheet,
+  carNames,
   staff,
-  services,
+  services: savedServices,
 }: {
   initialDate: string;
   nextMemoId: number;
   recentSaleIds?: number[];
   todayDueCollections?: TodayDueCollectionsSummary;
+  initialSheet: SheetSnapshot;
+  carNames: string[];
   staff: StaffOption[];
   services: ServiceOption[];
 }) {
   const { toast } = useToast();
+  const router = useRouter();
   const nextUidRef = useRef(2);
+  const [sheet] = useState(() => new SharedSheet("sales", initialSheet));
+  const [today, setToday] = useState<TodayFigures | undefined>(initialSheet.today);
+  const duesReceivedRef = useRef(initialSheet.today?.duesReceived);
+  // Services added or changed from this page, until the page's own list has them
+  const [serviceEdits, setServiceEdits] = useState<{ base: ServiceOption[]; edits: ServiceOption[] }>({
+    base: savedServices,
+    edits: [],
+  });
+  const services = useMemo(() => {
+    const edits = serviceEdits.base === savedServices ? serviceEdits.edits : [];
+    const changed = new Map(edits.map((s) => [s.serviceId, s]));
+    const known = new Set(savedServices.map((s) => s.serviceId));
+    return [
+      ...savedServices.map((s) => changed.get(s.serviceId) ?? s),
+      ...edits.filter((s) => !known.has(s.serviceId)),
+    ];
+  }, [savedServices, serviceEdits]);
+  const [serviceDialog, setServiceDialog] = useState<{
+    uid: number;
+    service: ServiceOption | null;
+    name: string;
+    asExtra: boolean;
+  } | null>(null);
   const [saleDate, setSaleDate] = useState(initialDate);
   const [baseNextMemoId, setBaseNextMemoId] = useState(nextMemoId);
   const [dirty, setDirty] = useState(false);
@@ -260,8 +370,9 @@ export function SaleMemoClient({
   const [isPending, save] = useSave();
 
   const makeBlankRow = useCallback(
-    (uid: number): MemoRowState => ({
+    (uid: number, key: string = newRowKey()): MemoRowState => ({
       uid,
+      key,
       saleId: null,
       memoId: null,
       syncState: "idle",
@@ -276,12 +387,13 @@ export function SaleMemoClient({
       serviceId: "",
       extraServiceIds: [],
       grossTotal: "0",
-      discountPercent: "0",
+      discountAmount: "0",
       amountPaid: "0",
       paymentStatus: "unpaid",
       accountHolder: "",
       dueReference: "",
       dueBillImage: "",
+      serviceRates: {},
       returningHint: null,
     }),
     [staff]
@@ -292,11 +404,8 @@ export function SaleMemoClient({
   // Mutable refs for race-free coalescing live-counting via lightweight JSON API
   const rowsRef = useRef<MemoRowState[]>(rows);
   const saleDateRef = useRef(saleDate);
-  const liveSaleIdsRef = useRef<Map<number, number>>(new Map());
-  const liveMemoIdsRef = useRef<Map<number, number>>(new Map());
   const lastSyncedSignatureRef = useRef<Map<number, string>>(new Map());
   const dirtyUidsRef = useRef<Set<number>>(new Set());
-  const pendingDeletesRef = useRef<number[]>([]);
   const drainingPromiseRef = useRef<Promise<void> | null>(null);
   const finalizingRef = useRef(false);
   const debounceTimersRef = useRef<Map<number, number>>(new Map());
@@ -346,15 +455,14 @@ export function SaleMemoClient({
   const billSourceRows = useMemo<BillSourceRow[]>(
     () =>
       rows.map((row, idx) => {
-        const staffIds = Array.from(new Set([row.staffId, ...row.extraStaffIds].filter(Boolean)));
-        const staffNames = staffIds
-          .map((id) => staff.find((st) => String(st.staffId) === id)?.staffName)
-          .filter((name): name is string => Boolean(name));
         const svcIds = Array.from(new Set([row.serviceId, ...row.extraServiceIds].filter(Boolean)));
         const rowServices = svcIds
           .map((id) => services.find((s) => String(s.serviceId) === id))
           .filter((s): s is ServiceOption => Boolean(s))
-          .map((s) => ({ name: s.serviceName.trim(), rate: s.serviceCharge }));
+          .map((s) => ({
+            name: s.serviceName.trim(),
+            rate: row.serviceRates[s.serviceId] ?? s.serviceCharge,
+          }));
         const colorVal = (row.isCustomColor ? row.customColor : row.color).trim();
         return {
           uid: row.uid,
@@ -364,17 +472,16 @@ export function SaleMemoClient({
           color: colorVal,
           carReg: row.carReg.trim(),
           customerMobile: row.customerMobile.trim(),
-          staffNames,
           services: rowServices,
           grossTotal: row.grossTotal,
-          discountPercent: row.discountPercent,
+          discountAmount: row.discountAmount,
           amountPaid: row.amountPaid,
           paymentStatus: row.paymentStatus,
           accountHolder: row.paymentStatus === "account" ? row.accountHolder : "",
           dueReference: row.dueReference,
         };
       }),
-    [rows, services, staff, rowMemoNumbers, displayMemoId]
+    [rows, services, rowMemoNumbers, displayMemoId]
   );
 
   const staffOptions = useMemo<PremiumSelectOption[]>(
@@ -432,178 +539,95 @@ export function SaleMemoClient({
     }
   }, []);
 
-  const deleteLiveSaleById = useCallback(async (saleId: number): Promise<boolean> => {
-    try {
-      const resp = await fetch("/api/sales/live", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ saleId }),
-      });
-      if (!resp.ok) return false;
-      const data = (await resp.json()) as { ok?: boolean; nextMemoId?: number };
-      if (data.ok && typeof data.nextMemoId === "number" && data.nextMemoId > 0) {
-        setBaseNextMemoId(data.nextMemoId);
+  /** Gives the sheet what is on screen, before a request that depends on it. */
+  const shareRows = useCallback(() => {
+    sheet.update(
+      rowsRef.current.map((r) => ({
+        key: r.key,
+        liveId: r.saleId,
+        hasContent: rowHasEnteredData(r),
+        data: sharedData(r),
+      })),
+      saleDateRef.current
+    );
+  }, [sheet]);
+
+  /** Counts a paid row as a sale, or takes it out again. */
+  const requestLive = useCallback(
+    async (method: "POST" | "DELETE", row: MemoRowState): Promise<LiveResult> => {
+      shareRows();
+      try {
+        const res = await sheet.act(async () => {
+          const resp = await fetch("/api/sales/live", {
+            method,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sheetKey: row.key,
+              sheetRev: sheet.rev(row.key),
+              ...(method === "POST" ? { saleDate: saleDateRef.current, row: buildValidatedRowPayload(row) } : {}),
+            }),
+          });
+          const result = (await resp.json()) as LiveResult;
+          if (result.ok) sheet.setRev(row.key, result.sheetRev);
+          return result;
+        });
+        return res ?? { ok: false, error: "Could not save this row. Check the connection." };
+      } catch {
+        return { ok: false, error: "Could not reach server to count live sale." };
       }
-      return Boolean(data.ok);
-    } catch {
-      return false;
-    }
-  }, []);
+    },
+    [sheet, shareRows]
+  );
 
   const drainLiveSync = useCallback(() => {
     if (drainingPromiseRef.current || finalizingRef.current) return;
 
-    let finished = false;
-    const run = async () => {
-      try {
-        while (!finalizingRef.current) {
-          // 1. Flush any explicitly removed rows first
-          const deleteId = pendingDeletesRef.current.shift();
-          if (deleteId !== undefined) {
-            const ok = await deleteLiveSaleById(deleteId);
-            if (!ok) {
-              toast("Could not un-count removed row — check connection.", "error");
-            }
-            continue;
-          }
+    const patchRow = (uid: number, patch: Partial<MemoRowState>) =>
+      commitRows((prev) => prev.map((r) => (r.uid === uid ? { ...r, ...patch } : r)));
 
-          // 2. Pick next dirty row uid (coalesced — always reads freshest state)
-          const nextUid = dirtyUidsRef.current.values().next().value;
-          if (nextUid === undefined) break;
-          dirtyUidsRef.current.delete(nextUid);
+    const syncRow = async (uid: number) => {
+      const latest = rowsRef.current.find((r) => r.uid === uid);
+      if (!latest) return;
+      const isPaid = isPaidStatus(latest.paymentStatus);
+      if (!isPaid && latest.saleId === null) return;
+      const payload = buildValidatedRowPayload(latest);
+      if (isPaid && !payload) return;
+      const signature = JSON.stringify({ saleDate: saleDateRef.current, ...payload });
+      if (isPaid && latest.saleId !== null && lastSyncedSignatureRef.current.get(uid) === signature) return;
 
-          const latest = rowsRef.current.find((r) => r.uid === nextUid);
-          const existingSaleId = liveSaleIdsRef.current.get(nextUid) ?? latest?.saleId ?? null;
-          const existingMemoId = liveMemoIdsRef.current.get(nextUid) ?? latest?.memoId ?? null;
-
-          // Unpaid, Due, or removed row: un-count immediately if previously live-saved
-          if (!latest || !isPaidStatus(latest.paymentStatus)) {
-            if (existingSaleId !== null) {
-              liveSaleIdsRef.current.delete(nextUid);
-              liveMemoIdsRef.current.delete(nextUid);
-              lastSyncedSignatureRef.current.delete(nextUid);
-              const ok = await deleteLiveSaleById(existingSaleId);
-              if (!ok) {
-                liveSaleIdsRef.current.set(nextUid, existingSaleId);
-                if (existingMemoId !== null) liveMemoIdsRef.current.set(nextUid, existingMemoId);
-                toast("Could not un-count row — check connection.", "error");
-                continue;
-              }
-              if (latest) {
-                commitRows((prev) =>
-                  prev.map((r) =>
-                    r.uid === nextUid
-                      ? { ...r, saleId: null, memoId: null, syncState: "idle" as const }
-                      : r
-                  )
-                );
-              }
-            }
-            continue;
-          }
-
-          // Paid row: live-upsert via fast JSON endpoint (each row locks its own unique memoId)
-          const payload = buildValidatedRowPayload(latest);
-          if (!payload || !isPaidStatus(payload.paymentStatus)) {
-            continue;
-          }
-
-          const signature = JSON.stringify({ saleDate: saleDateRef.current, ...payload });
-          if (existingSaleId !== null && lastSyncedSignatureRef.current.get(nextUid) === signature) {
-            continue;
-          }
-
-          commitRows((prev) =>
-            prev.map((r) =>
-              r.uid === nextUid ? { ...r, syncState: "syncing" as const } : r
-            )
-          );
-
-          let res:
-            | {
-                ok: true;
-                memoId: number;
-                saleId: number;
-                amountPaid: string;
-                dueAmount: string;
-                nextMemoId?: number;
-              }
-            | { ok: false; error: string };
-          try {
-            const resp = await fetch("/api/sales/live", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                saleDate: saleDateRef.current,
-                memoId: existingMemoId,
-                saleId: existingSaleId,
-                row: { ...payload, paymentStatus: payload.paymentStatus },
-              }),
-            });
-            res = (await resp.json()) as typeof res;
-          } catch {
-            res = { ok: false, error: "Could not reach server to count live sale." };
-          }
-
-          if (!res.ok) {
-            commitRows((prev) =>
-              prev.map((r) =>
-                r.uid === nextUid ? { ...r, syncState: "error" as const } : r
-              )
-            );
-            toast(res.error, "error");
-            continue;
-          }
-
-          // If row was deleted or flipped to unpaid/due while in-flight, clean up immediately
-          const after = rowsRef.current.find((r) => r.uid === nextUid);
-          if (!after || !isPaidStatus(after.paymentStatus)) {
-            await deleteLiveSaleById(res.saleId);
-            liveSaleIdsRef.current.delete(nextUid);
-            liveMemoIdsRef.current.delete(nextUid);
-            if (after) {
-              commitRows((prev) =>
-                prev.map((r) =>
-                  r.uid === nextUid
-                    ? { ...r, saleId: null, memoId: null, syncState: "idle" as const }
-                    : r
-                )
-              );
-            }
-            continue;
-          }
-
-          liveSaleIdsRef.current.set(nextUid, res.saleId);
-          liveMemoIdsRef.current.set(nextUid, res.memoId);
-          lastSyncedSignatureRef.current.set(nextUid, signature);
-          if (typeof res.nextMemoId === "number" && res.nextMemoId > 0) {
-            setBaseNextMemoId(res.nextMemoId);
-          }
-          commitRows((prev) =>
-            prev.map((r) =>
-              r.uid === nextUid
-                ? { ...r, saleId: res.saleId, memoId: res.memoId, syncState: "synced" as const }
-                : r
-            )
-          );
-        }
-      } finally {
-        finished = true;
-        drainingPromiseRef.current = null;
-        if (
-          !finalizingRef.current &&
-          (dirtyUidsRef.current.size > 0 || pendingDeletesRef.current.length > 0)
-        ) {
-          drainLiveSync();
-        }
+      if (isPaid) patchRow(uid, { syncState: "syncing" });
+      const res = await requestLive(isPaid ? "POST" : "DELETE", latest);
+      if (!res.ok) {
+        patchRow(uid, { syncState: "error" });
+        if (latest.syncState !== "error") toast(res.error, "error"); // said once, then retried quietly
+        void sheet.poll();
+        return;
       }
+      setBaseNextMemoId(res.nextMemoId);
+      if (isPaid) {
+        lastSyncedSignatureRef.current.set(uid, signature);
+        patchRow(uid, { saleId: res.saleId ?? null, memoId: res.memoId ?? null, syncState: "synced" });
+      } else {
+        lastSyncedSignatureRef.current.delete(uid);
+        patchRow(uid, { saleId: null, memoId: null, syncState: "idle" });
+      }
+      // Switched between paid and unpaid while the request was on its way
+      const after = rowsRef.current.find((r) => r.uid === uid);
+      if (after && isPaidStatus(after.paymentStatus) !== isPaid) dirtyUidsRef.current.add(uid);
     };
 
-    const task = run();
-    if (!finished) {
-      drainingPromiseRef.current = task;
-    }
-  }, [commitRows, deleteLiveSaleById, toast]);
+    const run = async () => {
+      // Coalesced: each row is read when its turn comes, so only its latest state is sent
+      while (!finalizingRef.current) {
+        const uid = dirtyUidsRef.current.values().next().value;
+        if (uid === undefined) break;
+        dirtyUidsRef.current.delete(uid);
+        await syncRow(uid);
+      }
+      drainingPromiseRef.current = null;
+    };
+    drainingPromiseRef.current = Promise.resolve().then(run);
+  }, [commitRows, requestLive, sheet, toast]);
 
   const syncRowNow = useCallback(
     (uid: number) => {
@@ -614,13 +638,19 @@ export function SaleMemoClient({
     [drainLiveSync]
   );
 
+  useEffect(() => {
+    const failed = rows.filter((r) => r.syncState === "error");
+    if (failed.length === 0) return;
+    const timer = window.setTimeout(() => failed.forEach((r) => syncRowNow(r.uid)), RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [rows, syncRowNow]);
+
   const scheduleRowSync = useCallback(
     (row: MemoRowState, immediate: boolean) => {
       clearRowTimer(row.uid);
       if (!isPaidStatus(row.paymentStatus)) {
-        if (liveSaleIdsRef.current.has(row.uid) || row.saleId !== null) {
-          syncRowNow(row.uid);
-        }
+        // Even while it is being counted: the sync then takes it out again
+        syncRowNow(row.uid);
         return;
       }
       if (!buildValidatedRowPayload(row)) return;
@@ -634,180 +664,189 @@ export function SaleMemoClient({
     [clearRowTimer, syncRowNow]
   );
 
-  // Restore persisted daily counter sheet on mount (microtask avoids SSR hydration mismatch)
-  useEffect(() => {
-    let cancelled = false;
-    const recentSet = new Set(recentSaleIds);
-
-    Promise.resolve().then(() => {
-      if (cancelled) return;
-      try {
-        const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as PersistedDraft;
-          if (parsed?.version === 1 && Array.isArray(parsed.rows) && parsed.rows.length > 0) {
-            const restored: MemoRowState[] = [];
-            const liveMap = new Map<number, number>();
-            const liveMemoMap = new Map<number, number>();
-            let maxUid = 1;
-
-            for (const item of parsed.rows) {
-              const uid = Number(item.uid) || ++maxUid;
-              if (uid > maxUid) maxUid = uid;
-              const liveId =
-                typeof item.saleId === "number" && item.saleId > 0 ? item.saleId : null;
-              // Drop rows that were already counted live and later deleted from Sales Ledger
-              if (liveId !== null && !recentSet.has(liveId)) {
-                continue;
-              }
-              const rowMemoId =
-                liveId !== null && typeof item.memoId === "number" && item.memoId > 0
-                  ? item.memoId
-                  : liveId !== null && typeof parsed.activeMemoId === "number" && parsed.activeMemoId > 0
-                    ? parsed.activeMemoId
-                    : null;
-              if (liveId !== null) liveMap.set(uid, liveId);
-              if (rowMemoId !== null) liveMemoMap.set(uid, rowMemoId);
-              restored.push({
-                ...makeBlankRow(uid),
-                ...item,
-                uid,
-                saleId: liveId,
-                memoId: rowMemoId,
-                syncState: liveId !== null ? "synced" : "idle",
-                extraStaffIds: Array.isArray(item.extraStaffIds) ? item.extraStaffIds : [],
-                extraServiceIds: Array.isArray(item.extraServiceIds) ? item.extraServiceIds : [],
-                accountHolder: isAccountPayHolder(item.accountHolder) ? item.accountHolder : "",
-                dueReference: isDueReference(item.dueReference) ? item.dueReference : "",
-                dueBillImage: typeof item.dueBillImage === "string" ? item.dueBillImage : "",
-                returningHint: null,
-              });
-            }
-
-            const hasMeaningfulContent =
-              restored.length > 1 ||
-              restored.some(
-                (r) =>
-                  r.saleId !== null ||
-                  Boolean(r.carName.trim()) ||
-                  Boolean(r.serviceId) ||
-                  (r.customerMobile && r.customerMobile !== "01")
-              );
-
-            if (restored.length > 0 && hasMeaningfulContent) {
-              nextUidRef.current = maxUid + 1;
-              liveSaleIdsRef.current = liveMap;
-              liveMemoIdsRef.current = liveMemoMap;
-              saleDateRef.current = parsed.saleDate || initialDate;
-              rowsRef.current = restored;
-              setSaleDate(parsed.saleDate || initialDate);
-              setRows(restored);
-              setDirty(true);
-            } else {
-              clearCounterSheetDraft();
-            }
-          }
-        }
-      } catch {
-        // ignore corrupt localStorage draft
-      } finally {
-        hydratedRef.current = true;
-      }
+  const persistDraft = useCallback(() => {
+    if (!hydratedRef.current || finalizingRef.current) return;
+    const current = rowsRef.current;
+    if (current.length <= 1 && !current.some(rowHasEnteredData)) {
+      clearCounterSheetDraft();
+      return;
+    }
+    writeCounterSheetDraft({
+      version: 1,
+      saleDate: saleDateRef.current,
+      activeMemoId: current.find((r) => r.memoId !== null)?.memoId ?? null,
+      rows: current.map((r) => ({
+        uid: r.uid,
+        key: r.key,
+        rev: sheet.rev(r.key),
+        saleId: r.saleId,
+        memoId: r.memoId,
+        ...sharedData(r),
+      })),
     });
+  }, [sheet]);
 
+  const showSheet = useCallback((nextRows: MemoRowState[], date: string | null) => {
+    rowsRef.current = nextRows;
+    setRows(nextRows);
+    setDirty(nextRows.some(rowHasEnteredData));
+    if (date) {
+      saleDateRef.current = date;
+      setSaleDate(date);
+    }
+  }, []);
+
+  const toMemoRow = useCallback(
+    (uid: number, stored: SheetSnapshot["rows"][number]): MemoRowState => ({
+      ...withStored(makeBlankRow(uid, stored.key), stored.data as Partial<CounterSheetDraftRow>),
+      saleId: stored.liveId,
+      memoId: stored.memoId,
+      syncState: stored.liveId === null ? "idle" : "synced",
+    }),
+    [makeBlankRow]
+  );
+
+  /** Opens the sheet as the other devices have it, with what this browser kept and never sent. */
+  const restoreSheet = useCallback(() => {
+    const draft = readDraft();
+    const recent = new Set(recentSaleIds);
+    const counted = new Set(initialSheet.rows.map((r) => r.liveId));
+    const kept = (draft?.rows ?? [])
+      // Rows from before sheets were shared: not those deleted since, or already brought in by another device
+      .filter((item) => item.key || !item.saleId || (recent.has(item.saleId) && !counted.has(item.saleId)))
+      .map((item) => {
+        const blank = { ...makeBlankRow(0, item.key || newRowKey()), saleId: item.saleId || null, memoId: item.memoId || null };
+        const row = withStored(blank, item);
+        return { key: row.key, rev: item.rev ?? null, json: JSON.stringify(sharedData(row)), row };
+      });
+    const mine = new Map(sheet.adopt(kept, initialSheet).map((item) => [item.key, item.row]));
+    const merged = [
+      ...initialSheet.rows.map((stored) => {
+        const local = mine.get(stored.key);
+        return local ? { ...local, saleId: stored.liveId, memoId: stored.memoId } : toMemoRow(0, stored);
+      }),
+      ...[...mine.values()].filter((row) => !initialSheet.keys.includes(row.key)),
+    ]
+      .sort(byKey)
+      // An unused row stays only at the end, where it was just added
+      .filter((row, i, all) => i === all.length - 1 || initialSheet.keys.includes(row.key) || rowHasEnteredData(row));
+    if (merged.length === 0) {
+      clearCounterSheetDraft();
+      return;
+    }
+    nextUidRef.current = merged.length + 1;
+    showSheet(
+      merged.map((row, i) => ({ ...row, uid: i + 1, syncState: row.saleId === null ? "idle" : "synced" })),
+      initialSheet.date ?? draft?.saleDate ?? null
+    );
+  }, [initialSheet, makeBlankRow, recentSaleIds, sheet, showSheet, toMemoRow]);
+
+  /** Another device changed the sheet. */
+  const takeRemote = useCallback(
+    ({ rows: changed, gone, date, lostEdits }: SheetChange) => {
+      const incoming = new Map(changed.map((r) => [r.key, r]));
+      const removed = new Set(gone);
+      for (const r of rowsRef.current) {
+        if (!incoming.has(r.key) && !removed.has(r.key)) continue;
+        clearRowTimer(r.uid);
+        dirtyUidsRef.current.delete(r.uid);
+        lastSyncedSignatureRef.current.delete(r.uid);
+      }
+      const here = rowsRef.current.filter((r) => !removed.has(r.key));
+      const known = new Set(here.map((r) => r.key));
+      const added = changed.filter((r) => !known.has(r.key)).map((r) => toMemoRow(nextUidRef.current++, r));
+      const stay = here
+        .filter((r) => added.length === 0 || here.length > 1 || rowHasEnteredData(r)) // not the one blank row
+        .map((r) => {
+          const stored = incoming.get(r.key);
+          return stored ? toMemoRow(r.uid, stored) : r;
+        });
+      const next = [...stay, ...added].sort(byKey);
+      showSheet(next.length > 0 ? next : [makeBlankRow(nextUidRef.current++)], date);
+      shareRows();
+      if (lostEdits) {
+        toast("A row you were editing was changed or closed on another device. Showing the latest version.", "error");
+      }
+      if (added.concat(stay).some((r) => r.serviceId && !services.some((s) => String(s.serviceId) === r.serviceId))) {
+        router.refresh(); // a service added on the other device
+      }
+    },
+    [clearRowTimer, makeBlankRow, router, services, shareRows, showSheet, toMemoRow, toast]
+  );
+
+  const takeToday = useCallback(
+    (figures: TodayFigures) => {
+      setToday(figures);
+      setBaseNextMemoId(figures.nextMemoId);
+      if (duesReceivedRef.current !== figures.duesReceived) {
+        duesReceivedRef.current = figures.duesReceived;
+        router.refresh(); // the list of dues collected today
+      }
+    },
+    [router]
+  );
+
+  // The latest handlers, so a refreshed page doesn't restart the sheet
+  const handlersRef = useRef({ takeRemote, takeToday, persistDraft, restoreSheet });
+  useEffect(() => {
+    handlersRef.current = { takeRemote, takeToday, persistDraft, restoreSheet };
+  }, [takeRemote, takeToday, persistDraft, restoreSheet]);
+
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    // A microtask later, so the first render matches the server's
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (!hydratedRef.current) {
+        hydratedRef.current = true;
+        handlersRef.current.restoreSheet();
+      }
+      stop = sheet.start({
+        onRemote: (change) => handlersRef.current.takeRemote(change),
+        onToday: (figures) => handlersRef.current.takeToday(figures),
+        onSaved: () => handlersRef.current.persistDraft(),
+      });
+    });
     // Start typing at once. The autofocus attribute is ignored here, because the page streams in.
-    document.getElementById("staff-1")?.focus();
+    document.getElementById("car-1")?.focus();
 
     const timers = debounceTimersRef.current;
     return () => {
       cancelled = true;
+      stop?.();
       for (const t of timers.values()) window.clearTimeout(t);
       timers.clear();
     };
-  }, [initialDate, makeBlankRow, recentSaleIds]);
+  }, [sheet]);
 
-  // Persist open daily sheet locally so navigating to Dashboard / refreshing never loses rows
+  // Keep the sheet on the server and in this browser, so no row is lost by leaving the page
   useEffect(() => {
     if (!hydratedRef.current || finalizingRef.current) return;
-    try {
-      const hasContent =
-        rows.length > 1 ||
-        rows.some(
-          (r) =>
-            r.saleId !== null ||
-            Boolean(r.carName.trim()) ||
-            Boolean(r.serviceId) ||
-            (r.customerMobile && r.customerMobile !== "01")
-        );
-      if (!hasContent) {
-        clearCounterSheetDraft();
-        return;
-      }
-      const firstLiveMemo = rows.find((r) => r.memoId !== null)?.memoId ?? null;
-      const draft: PersistedDraft = {
-        version: 1,
-        saleDate,
-        activeMemoId: firstLiveMemo,
-        rows: rows.map((r) => ({
-          uid: r.uid,
-          saleId: r.saleId,
-          memoId: r.memoId,
-          staffId: r.staffId,
-          extraStaffIds: r.extraStaffIds,
-          customerMobile: r.customerMobile,
-          carName: r.carName,
-          color: r.color,
-          customColor: r.customColor,
-          isCustomColor: r.isCustomColor,
-          carReg: r.carReg,
-          serviceId: r.serviceId,
-          extraServiceIds: r.extraServiceIds,
-          grossTotal: r.grossTotal,
-          discountPercent: r.discountPercent,
-          amountPaid: r.amountPaid,
-          paymentStatus: r.paymentStatus,
-          accountHolder: r.accountHolder,
-          dueReference: r.dueReference,
-          dueBillImage: r.dueBillImage,
-        })),
-      };
-      writeCounterSheetDraft(draft);
-    } catch {
-      // ignore storage quota failure
-    }
-  }, [rows, saleDate]);
+    shareRows();
+    persistDraft();
+  }, [rows, saleDate, shareRows, persistDraft]);
 
   // Warn before unloading with unsaved changes (SALE-07)
   useUnsavedWarning(dirty);
 
-  const sumServiceCharges = useCallback(
-    (primaryId: string, extraIds: string[]) => {
-      const ids = Array.from(new Set([primaryId, ...extraIds].filter(Boolean)));
-      let sum = new Decimal(0);
-      for (const id of ids) {
-        const svc = services.find((s) => String(s.serviceId) === id);
-        if (svc) sum = sum.plus(toDecimal(svc.serviceCharge));
-      }
-      return sum;
-    },
-    [services]
-  );
-
   const applyServicesChange = useCallback(
-    (r: MemoRowState, nextPrimary: string, nextExtras: string[]): MemoRowState => {
+    (r: MemoRowState, nextPrimary: string, nextExtras: string[], list: ServiceOption[] = services): MemoRowState => {
+      const sumOf = (ids: string[]) =>
+        [...new Set(ids.filter(Boolean))].reduce((sum, id) => sum.plus(serviceCharge(r, id, list)), new Decimal(0));
       const dedupExtras = Array.from(
         new Set(nextExtras.filter((id) => id && id !== nextPrimary))
       );
       const prevHadExtras = r.extraServiceIds.length > 0;
       const nextHasExtras = dedupExtras.length > 0;
       const prevHadAny = Boolean(r.serviceId) || prevHadExtras;
-      const prevSum = sumServiceCharges(r.serviceId, r.extraServiceIds);
-      const nextSum = sumServiceCharges(nextPrimary, dedupExtras);
+      const nextSum = sumOf([nextPrimary, ...dedupExtras]);
 
       let nextGrossDec: Decimal;
       if (!prevHadAny || (!prevHadExtras && !nextHasExtras)) {
         nextGrossDec = nextPrimary ? nextSum : toDecimal(r.grossTotal);
       } else {
+        const prevSum = sumOf([r.serviceId, ...r.extraServiceIds]);
         nextGrossDec = Decimal.max(0, toDecimal(r.grossTotal).plus(nextSum.minus(prevSum)));
       }
       const nextGross = nextGrossDec.isInteger()
@@ -817,6 +856,7 @@ export function SaleMemoClient({
         ...r,
         serviceId: nextPrimary,
         extraServiceIds: dedupExtras,
+        serviceRates: ratesFor(r.serviceRates, [nextPrimary, ...dedupExtras]),
         grossTotal: nextGross,
       };
       const calc = computeRow(merged);
@@ -825,7 +865,7 @@ export function SaleMemoClient({
         amountPaid: isPaidStatus(merged.paymentStatus) ? calc.netPayable.toFixed(2) : "0.00",
       };
     },
-    [sumServiceCharges]
+    [services]
   );
 
   const addRow = useCallback(() => {
@@ -834,16 +874,8 @@ export function SaleMemoClient({
     rowsRef.current = [...rowsRef.current, blank];
     setRows((prev) => [...prev, blank]);
     setDirty(true);
-    window.setTimeout(() => document.getElementById(`staff-${uid}`)?.focus(), 10);
+    window.setTimeout(() => document.getElementById(`car-${uid}`)?.focus(), 10);
   }, [makeBlankRow]);
-
-  const rowHasEnteredData = (r: MemoRowState) =>
-    r.saleId !== null ||
-    Boolean(r.carName.trim()) ||
-    Boolean(r.serviceId) ||
-    r.extraServiceIds.length > 0 ||
-    (Boolean(r.customerMobile.trim()) && r.customerMobile.trim() !== "01") ||
-    toDecimal(r.grossTotal).gt(0);
 
   const requestRemoveRow = (uid: number) => {
     const target = rowsRef.current.find((r) => r.uid === uid);
@@ -868,7 +900,6 @@ export function SaleMemoClient({
         return;
       }
 
-      const existingSaleId = liveSaleIdsRef.current.get(uid) ?? target.saleId ?? null;
       const calc = computeRow(target);
       const serviceNames = Array.from(
         new Set([target.serviceId, ...target.extraServiceIds].filter(Boolean))
@@ -884,15 +915,18 @@ export function SaleMemoClient({
         .join(", ");
       const resolvedColor = (target.isCustomColor ? target.customColor : target.color).trim();
 
-      let res: { ok: boolean; error?: string; nextMemoId?: number };
-      try {
+      shareRows();
+      const removeOnServer = async () => {
+        const rev = sheet.rev(target.key);
         const resp = await fetch("/api/sales/removed", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             saleDate: saleDateRef.current,
             memoId: null,
-            saleId: existingSaleId,
+            saleId: target.saleId,
+            sheetKey: rev === null ? null : target.key,
+            sheetRev: rev,
             reason,
             customerMobile: target.customerMobile.trim(),
             carName: target.carName.trim(),
@@ -901,7 +935,7 @@ export function SaleMemoClient({
             serviceNames,
             staffNames,
             grossTotal: Number(calc.gross.toFixed(2)),
-            discountPercent: Number(calc.discPct.toFixed(2)),
+            discountAmount: Number(calc.discAmt.toFixed(2)),
             amountPaid: Number(calc.paid.toFixed(2)),
             paymentStatus: target.paymentStatus,
             dueReference:
@@ -914,18 +948,18 @@ export function SaleMemoClient({
                 : null,
           }),
         });
-        res = (await resp.json()) as { ok: boolean; error?: string; nextMemoId?: number };
-      } catch {
-        res = { ok: false, error: "Could not reach server to log removal. Check connection." };
-      }
+        const result = (await resp.json()) as { ok: boolean; error?: string; nextMemoId?: number };
+        if (result.ok) sheet.forget(target.key);
+        return result;
+      };
+      const res = await sheet.act(removeOnServer).catch(() => null);
 
-      if (!res.ok) {
-        toast(res.error ?? "Could not remove row.", "error");
+      if (!res?.ok) {
+        toast(res ? (res.error ?? "Could not remove row.") : "Could not reach server to log removal. Check connection.", "error");
+        void sheet.poll();
         return;
       }
 
-      liveSaleIdsRef.current.delete(uid);
-      liveMemoIdsRef.current.delete(uid);
       lastSyncedSignatureRef.current.delete(uid);
       if (typeof res.nextMemoId === "number" && res.nextMemoId > 0) {
         setBaseNextMemoId(res.nextMemoId);
@@ -1046,9 +1080,95 @@ export function SaleMemoClient({
     );
   };
 
+  const showService = (saved: ServiceOption) =>
+    setServiceEdits((prev) => ({
+      base: savedServices,
+      edits: [
+        ...(prev.base === savedServices ? prev.edits.filter((s) => s.serviceId !== saved.serviceId) : []),
+        saved,
+      ],
+    }));
+
+  /** A new service goes on the row it was added from; a new price applies to that row only. */
+  const handleServiceSaved = (saved: ServiceOption) => {
+    if (!serviceDialog) return;
+    const { uid, service: before, asExtra } = serviceDialog;
+    const id = String(saved.serviceId);
+    setServiceDialog(null);
+    showService(saved);
+    const list = [...services.filter((s) => s.serviceId !== saved.serviceId), saved];
+    updateRow(
+      uid,
+      (r) => {
+        if (!before) {
+          return asExtra && r.serviceId
+            ? applyServicesChange(r, r.serviceId, [...r.extraServiceIds, id], list)
+            : applyServicesChange(r, id, r.extraServiceIds, list);
+        }
+        const isOnRow = r.serviceId === id || r.extraServiceIds.includes(id);
+        if (!isOnRow || toDecimal(before.serviceCharge).eq(saved.serviceCharge)) return r;
+        const isOnly = r.extraServiceIds.length === 0;
+        const gross = isOnly
+          ? toDecimal(saved.serviceCharge)
+          : Decimal.max(0, toDecimal(r.grossTotal).minus(serviceCharge(r, id, [before])).plus(saved.serviceCharge));
+        const merged = {
+          ...r,
+          serviceRates: ratesFor(r.serviceRates, [r.serviceId, ...r.extraServiceIds].filter((other) => other !== id)),
+          grossTotal: gross.isInteger() ? gross.toFixed(0) : gross.toFixed(2),
+        };
+        return {
+          ...merged,
+          amountPaid: isPaidStatus(r.paymentStatus) ? computeRow(merged).netPayable.toFixed(2) : r.amountPaid,
+        };
+      },
+      { syncImmediate: true }
+    );
+  };
+
+  /** Puts what was changed on the invoice back on its row. Returns what is wrong, or null. */
+  const applyBill = async (uid: number, bill: BillChanges): Promise<string | null> => {
+    const rates = new Map<string, Decimal>();
+    for (const line of bill.lines ?? []) {
+      const name = line.name.trim();
+      let id = services.find((s) => s.serviceName.trim().toLowerCase() === name.toLowerCase())?.serviceId;
+      if (id === undefined) {
+        const added = await createServiceAction({ serviceName: name, serviceCharge: Number(line.amount) });
+        if (!added.ok) return added.error;
+        id = added.serviceId;
+        showService({ serviceId: id, serviceName: name, serviceCharge: line.amount });
+      }
+      rates.set(String(id), (rates.get(String(id)) ?? new Decimal(0)).plus(line.amount));
+    }
+    if (!rowsRef.current.some((r) => r.uid === uid)) return "This row was removed or closed on another device.";
+    const ids = [...rates.keys()];
+    updateRow(
+      uid,
+      (r) => ({
+        ...r,
+        customerMobile: bill.customerMobile,
+        carName: bill.carName,
+        ...colorFields(bill.color),
+        carReg: bill.carReg,
+        ...(bill.lines && {
+          serviceId: ids[0]!,
+          extraServiceIds: ids.slice(1),
+          serviceRates: Object.fromEntries([...rates].map(([id, rate]) => [id, rate.toFixed(2)])),
+          grossTotal: [...rates.values()].reduce((sum, rate) => sum.plus(rate), new Decimal(0)).toFixed(2),
+        }),
+        discountAmount: bill.discountAmount,
+        amountPaid: bill.amountPaid,
+        paymentStatus: bill.paymentStatus,
+        accountHolder: bill.accountHolder ?? r.accountHolder,
+        dueReference: bill.dueReference ?? r.dueReference,
+      }),
+      { syncImmediate: true }
+    );
+    return null;
+  };
+
   const handleGrossOrDiscountChange = (
     uid: number,
-    patch: Partial<Pick<MemoRowState, "grossTotal" | "discountPercent">>
+    patch: Partial<Pick<MemoRowState, "grossTotal" | "discountAmount">>
   ) => {
     updateRow(uid, (r) => {
       const merged = { ...r, ...patch };
@@ -1167,6 +1287,18 @@ export function SaleMemoClient({
     ? toDecimal(activeDueCollections.totalAmount)
     : new Decimal(0);
   const combinedRegisterTotal = totals.paid.plus(dueAddedTotal);
+  // Today = sales not on this sheet + this sheet (while it is dated today); profit matches the Dashboard.
+  const todaySalesTotal = toDecimal(today?.otherSales).plus(saleDate === initialDate ? totals.paid : 0);
+  const todaySalaries = toDecimal(today?.salaries);
+  const todayExpensesTotal = toDecimal(today?.expenses).plus(todaySalaries);
+  const todayNetProfit = todaySalesTotal.plus(toDecimal(today?.duesReceived)).minus(todayExpensesTotal);
+  const combinedAccountTotal = totals.byChannel.account.plus(activeDueCollections?.byChannel.account ?? 0);
+  const accountByHolder = ACCOUNT_PAY_HOLDERS.map((holder) => ({
+    holder,
+    amount: (activeDueCollections?.items ?? [])
+      .filter((item) => item.accountHolder === holder)
+      .reduce((sum, item) => sum.plus(item.amount), totals.accountByHolder[holder]),
+  })).filter(({ amount }) => amount.gt(0));
   const combinedCashTotal = totals.byChannel.cash.plus(
     activeDueCollections ? toDecimal(activeDueCollections.byChannel.cash) : 0
   );
@@ -1193,21 +1325,21 @@ export function SaleMemoClient({
     if (!saleDate) markBad("saleDate", "sale-date");
 
     for (const r of rows) {
+      if (!r.carName.trim()) markBad(`${r.uid}:carName`, `car-${r.uid}`);
+      const resolvedColor = r.isCustomColor ? r.customColor.trim() : r.color.trim();
+      if (!resolvedColor) markBad(`${r.uid}:color`, `color-${r.uid}`);
       if (!r.staffId) markBad(`${r.uid}:staffId`, `staff-${r.uid}`);
       if (r.customerMobile !== "01" && !/^01\d{9}$/.test(r.customerMobile)) {
         markBad(`${r.uid}:customerMobile`, `mobile-${r.uid}`);
       }
-      if (!r.carName.trim()) markBad(`${r.uid}:carName`, `car-${r.uid}`);
-      const resolvedColor = r.isCustomColor ? r.customColor.trim() : r.color.trim();
-      if (!resolvedColor) markBad(`${r.uid}:color`, `color-${r.uid}`);
       if (!r.serviceId) markBad(`${r.uid}:serviceId`, `svc-${r.uid}`);
       const rawGross = toDecimal(r.grossTotal);
       if (rawGross.lt(0) || r.grossTotal.trim() === "") {
         markBad(`${r.uid}:grossTotal`, `gross-${r.uid}`);
       }
-      const rawDisc = toDecimal(r.discountPercent);
-      if (rawDisc.lt(0) || rawDisc.gt(100)) {
-        markBad(`${r.uid}:discountPercent`, `disc-${r.uid}`);
+      const rawDisc = toDecimal(r.discountAmount);
+      if (rawDisc.lt(0) || rawDisc.gt(rawGross)) {
+        markBad(`${r.uid}:discountAmount`, `disc-${r.uid}`);
       }
       const calc = computeRow(r);
       const rawPaid = toDecimal(r.amountPaid);
@@ -1238,7 +1370,7 @@ export function SaleMemoClient({
           ? "Cannot close bills yet: every Due row requires an authorized Reference (Rafsun, Hamid, Ikti, or Karim) and an uploaded Due bill photo."
           : missingAccountHolder
             ? "Select whose account received payment (Rafsun, Ikti, Karim, or Hamid) on every Accounts Pay row."
-            : "Complete all highlighted required fields (mobile must be 11 digits starting with 01 or left as 01; paid cannot exceed net payable).",
+            : "Complete all highlighted required fields (mobile must be 11 digits starting with 01 or left as 01; discount cannot exceed the total; paid cannot exceed net payable).",
         "error"
       );
       return;
@@ -1290,23 +1422,11 @@ export function SaleMemoClient({
       if (drainingPromiseRef.current) {
         await drainingPromiseRef.current;
       }
-      // Flush any pending row deletions before finalizing the memo
-      while (pendingDeletesRef.current.length > 0) {
-        const deleteId = pendingDeletesRef.current.shift()!;
-        await deleteLiveSaleById(deleteId);
-      }
-
       const latestRows = rowsRef.current;
       const latestDate = saleDateRef.current;
-      const openMemoIds = Array.from(
-        new Set(
-          [
-            ...Array.from(liveMemoIdsRef.current.values()),
-            ...latestRows.map((r) => r.memoId),
-          ].filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
-        )
-      );
-      const payload = {
+      const shown = JSON.stringify([latestDate, latestRows.map(sharedData)]);
+      const openMemoIds = latestRows.map((r) => r.memoId).filter((id): id is number => id !== null);
+      const payload = () => ({
         saleDate: latestDate,
         openMemoIds,
         rows: latestRows.map((r) => {
@@ -1333,8 +1453,9 @@ export function SaleMemoClient({
             carReg: r.carReg.trim(),
             serviceId: serviceIds[0] ?? Number(r.serviceId),
             serviceIds,
+            serviceRates: r.serviceRates,
             grossTotal: Number(toDecimal(r.grossTotal).toFixed(2)),
-            discountPercent: Number(toDecimal(r.discountPercent).toFixed(2)),
+            discountAmount: Number(toDecimal(r.discountAmount).toFixed(2)),
             amountPaid: Number(toDecimal(r.amountPaid).toFixed(2)),
             paymentStatus: r.paymentStatus,
             accountHolder:
@@ -1344,21 +1465,34 @@ export function SaleMemoClient({
             dueReference:
               r.paymentStatus === "due" && isDueReference(r.dueReference) ? r.dueReference : null,
             dueBillImage: r.paymentStatus === "due" && r.dueBillImage ? r.dueBillImage : null,
-            existingSaleId: liveSaleIdsRef.current.get(r.uid) ?? r.saleId ?? null,
+            sheetKey: sheet.rev(r.key) === null ? null : r.key,
+            sheetRev: sheet.rev(r.key),
           };
         }),
-      };
+      });
 
-      const res = await createSaleMemoAction(payload);
-      if (!res.ok) {
+      shareRows();
+      let res: Awaited<ReturnType<typeof createSaleMemoAction>> | null;
+      try {
+        res = await sheet.act(async () =>
+          JSON.stringify([saleDateRef.current, rowsRef.current.map(sharedData)]) === shown
+            ? createSaleMemoAction(payload())
+            : { ok: false, error: "The sheet was just changed on another device. Check the rows, then save again." }
+        );
+      } catch (err) {
         finalizingRef.current = false;
+        throw err;
+      }
+      if (!res?.ok) {
+        finalizingRef.current = false;
+        if (!res) throw new Error("The sheet could not be sent.");
         toast(res.error, "error");
+        void sheet.poll();
         return;
       }
 
+      sheet.close();
       clearCounterSheetDraft();
-      liveSaleIdsRef.current.clear();
-      liveMemoIdsRef.current.clear();
       lastSyncedSignatureRef.current.clear();
       setDirty(false);
       const savedRange =
@@ -1406,9 +1540,7 @@ export function SaleMemoClient({
                 setDirty(true);
                 if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
                   for (const r of rowsRef.current) {
-                    if (liveSaleIdsRef.current.has(r.uid) || r.saleId !== null) {
-                      syncRowNow(r.uid);
-                    }
+                    if (r.saleId !== null) syncRowNow(r.uid);
                   }
                 }
               }}
@@ -1477,10 +1609,10 @@ export function SaleMemoClient({
             <thead>
               <tr>
                 <th className="w-20 text-center">SL / Memo</th>
-                <th className="w-44">Staff &amp; Mobile *</th>
                 <th className="w-60">Vehicle · Color · Reg</th>
+                <th className="w-44">Staff &amp; Mobile *</th>
                 <th className="w-60">Service *</th>
-                <th className="w-32 text-right">Total &amp; Disc %</th>
+                <th className="w-32 text-right">Total &amp; Disc ৳</th>
                 <th className="w-32 text-right">Paid &amp; Due</th>
                 <th className="w-40">Status &amp; Row</th>
               </tr>
@@ -1525,69 +1657,9 @@ export function SaleMemoClient({
                         </span>
                       </td>
 
-                      {/* Col 2: Staff + 11-digit BD Mobile */}
+                      {/* Col 2: Car Name + Color / Reg paired */}
                       <td className="align-top">
-                        <div className="space-y-1.5">
-                          <div>
-                            <label htmlFor={`staff-${row.uid}`} className="sr-only">
-                              Row {rowNum} Staff
-                            </label>
-                            <PremiumSelect
-                              id={`staff-${row.uid}`}
-                              value={row.staffId}
-                              options={staffOptions}
-                              placeholder="Select staff"
-                              invalid={invalidKeys.has(`${row.uid}:staffId`)}
-                              searchable
-                              searchPlaceholder="Search staff..."
-                              minMenuWidth={220}
-                              onChange={(nextPrimary) => {
-                                updateRow(
-                                  row.uid,
-                                  (r) => ({
-                                    ...r,
-                                    staffId: nextPrimary,
-                                    extraStaffIds: r.extraStaffIds.filter(
-                                      (id) => id !== nextPrimary
-                                    ),
-                                  }),
-                                  { syncImmediate: true }
-                                );
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor={`mobile-${row.uid}`} className="sr-only">
-                              Row {rowNum} Customer Mobile
-                            </label>
-                            <input
-                              id={`mobile-${row.uid}`}
-                              type="text"
-                              inputMode="numeric"
-                              value={row.customerMobile}
-                              aria-invalid={invalidKeys.has(`${row.uid}:customerMobile`) || undefined}
-                              onChange={(e) => handleMobileChange(row.uid, e.target.value)}
-                              onKeyDown={(e) => {
-                                const input = e.currentTarget;
-                                if (
-                                  (e.key === "Backspace" &&
-                                    (input.selectionStart ?? 0) <= 2 &&
-                                    (input.selectionEnd ?? 0) <= 2) ||
-                                  (e.key === "Delete" && (input.selectionStart ?? 0) < 2)
-                                ) {
-                                  e.preventDefault();
-                                }
-                              }}
-                              className="kac-input kac-input-compact font-mono"
-                              placeholder="01XXXXXXXXX"
-                            />
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Col 3: Car Name + Color / Reg paired */}
-                      <td className="align-top">
-                        <div className="space-y-1.5">
+                        <div className="max-lg:min-w-[12rem] space-y-1.5">
                           <div>
                             <label htmlFor={`car-${row.uid}`} className="sr-only">
                               Row {rowNum} Car Name
@@ -1595,6 +1667,8 @@ export function SaleMemoClient({
                             <input
                               id={`car-${row.uid}`}
                               type="text"
+                              list="known-cars"
+                              autoComplete="off"
                               value={row.carName}
                               aria-invalid={invalidKeys.has(`${row.uid}:carName`) || undefined}
                               onChange={(e) =>
@@ -1688,6 +1762,66 @@ export function SaleMemoClient({
                         </div>
                       </td>
 
+                      {/* Col 3: Staff + 11-digit BD Mobile */}
+                      <td className="align-top">
+                        <div className="space-y-1.5">
+                          <div>
+                            <label htmlFor={`staff-${row.uid}`} className="sr-only">
+                              Row {rowNum} Staff
+                            </label>
+                            <PremiumSelect
+                              id={`staff-${row.uid}`}
+                              value={row.staffId}
+                              options={staffOptions}
+                              placeholder="Select staff"
+                              invalid={invalidKeys.has(`${row.uid}:staffId`)}
+                              searchable
+                              searchPlaceholder="Search staff..."
+                              minMenuWidth={220}
+                              onChange={(nextPrimary) => {
+                                updateRow(
+                                  row.uid,
+                                  (r) => ({
+                                    ...r,
+                                    staffId: nextPrimary,
+                                    extraStaffIds: r.extraStaffIds.filter(
+                                      (id) => id !== nextPrimary
+                                    ),
+                                  }),
+                                  { syncImmediate: true }
+                                );
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor={`mobile-${row.uid}`} className="sr-only">
+                              Row {rowNum} Customer Mobile
+                            </label>
+                            <input
+                              id={`mobile-${row.uid}`}
+                              type="text"
+                              inputMode="numeric"
+                              value={row.customerMobile}
+                              aria-invalid={invalidKeys.has(`${row.uid}:customerMobile`) || undefined}
+                              onChange={(e) => handleMobileChange(row.uid, e.target.value)}
+                              onKeyDown={(e) => {
+                                const input = e.currentTarget;
+                                if (
+                                  (e.key === "Backspace" &&
+                                    (input.selectionStart ?? 0) <= 2 &&
+                                    (input.selectionEnd ?? 0) <= 2) ||
+                                  (e.key === "Delete" && (input.selectionStart ?? 0) < 2)
+                                ) {
+                                  e.preventDefault();
+                                }
+                              }}
+                              className="kac-input kac-input-compact font-mono"
+                              placeholder="01XXXXXXXXX"
+                            />
+                          </div>
+                        </div>
+                      </td>
+
                       {/* Col 4: Service */}
                       <td className="align-top">
                         <label htmlFor={`svc-${row.uid}`} className="sr-only">
@@ -1710,6 +1844,18 @@ export function SaleMemoClient({
                           searchPlaceholder="Search services..."
                           minMenuWidth={300}
                           onChange={(nextSvc) => handleServiceChange(row.uid, nextSvc)}
+                          onEditOption={(id) =>
+                            setServiceDialog({
+                              uid: row.uid,
+                              service: services.find((s) => String(s.serviceId) === id) ?? null,
+                              name: "",
+                              asExtra: false,
+                            })
+                          }
+                          onAddOption={(name) =>
+                            setServiceDialog({ uid: row.uid, service: null, name, asExtra: false })
+                          }
+                          addLabel="Add new service"
                         />
                         <div className="mt-1.5 text-[11px] num" style={{ color: "var(--fg-muted)" }}>
                           {row.extraServiceIds.length > 0 ? (
@@ -1724,7 +1870,7 @@ export function SaleMemoClient({
                         </div>
                       </td>
 
-                      {/* Col 5: Gross Total + Discount % */}
+                      {/* Col 5: Gross Total + Discount in taka */}
                       <td className="align-top">
                         <div className="space-y-1.5">
                           <div className="relative">
@@ -1751,19 +1897,18 @@ export function SaleMemoClient({
                               className="text-[11px] font-semibold shrink-0"
                               style={{ color: "var(--fg-muted)" }}
                             >
-                              Disc%
+                              Disc ৳
                             </label>
                             <input
                               id={`disc-${row.uid}`}
                               type="number"
                               min="0"
-                              max="100"
-                              step="0.5"
-                              value={row.discountPercent}
-                              aria-invalid={invalidKeys.has(`${row.uid}:discountPercent`) || undefined}
+                              step="0.01"
+                              value={row.discountAmount}
+                              aria-invalid={invalidKeys.has(`${row.uid}:discountAmount`) || undefined}
                               onChange={(e) =>
                                 handleGrossOrDiscountChange(row.uid, {
-                                  discountPercent: e.target.value,
+                                  discountAmount: e.target.value,
                                 })
                               }
                               className="kac-input kac-input-compact num text-right"
@@ -2028,7 +2173,7 @@ export function SaleMemoClient({
                                       }}
                                     >
                                       <span>
-                                        {label} ({formatTaka(svc.serviceCharge)})
+                                        {label} ({formatTaka(row.serviceRates[extraId] ?? svc.serviceCharge)})
                                       </span>
                                       <button
                                         type="button"
@@ -2083,6 +2228,10 @@ export function SaleMemoClient({
                                           if (!nextSvc) return;
                                           addExtraService(row.uid, nextSvc);
                                         }}
+                                        onAddOption={(name) =>
+                                          setServiceDialog({ uid: row.uid, service: null, name, asExtra: true })
+                                        }
+                                        addLabel="Add new service"
                                       />
                                     </>
                                   );
@@ -2329,16 +2478,11 @@ export function SaleMemoClient({
                               onClick={() => {
                                 const hint = row.returningHint;
                                 if (!hint) return;
-                                const isPreset = CAR_COLORS.some(
-                                  (c) => c.value === hint.color.toLowerCase()
-                                );
                                 updateRow(row.uid, (r) => ({
                                   ...r,
                                   carName: hint.carName,
                                   carReg: hint.carReg,
-                                  color: isPreset ? hint.color.toLowerCase() : "",
-                                  customColor: isPreset ? "" : hint.color,
-                                  isCustomColor: !isPreset && Boolean(hint.color),
+                                  ...colorFields(hint.color),
                                   returningHint: null,
                                 }));
                               }}
@@ -2417,7 +2561,7 @@ export function SaleMemoClient({
                     <strong className="text-white">{formatTaka(combinedCardTotal)}</strong>
                   </span>
                 ) : null}
-                {totals.byChannel.account.gt(0) ? (
+                {combinedAccountTotal.gt(0) ? (
                   <span className="inline-flex items-center gap-1.5 num">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -2429,18 +2573,12 @@ export function SaleMemoClient({
                       aria-hidden="true"
                     />
                     <span className="text-[#C9C7C0]">Accounts Pay:</span>
-                    <strong className="text-white">{formatTaka(totals.byChannel.account)}</strong>
-                    {(() => {
-                      const activeHolders = ACCOUNT_PAY_HOLDERS.filter((h) =>
-                        totals.accountByHolder[h].gt(0)
-                      );
-                      if (activeHolders.length === 0) return null;
-                      return (
-                        <span className="text-[11px] text-[#93c5fd]">
-                          ({activeHolders.map((h) => `${h}: ${formatTaka(totals.accountByHolder[h])}`).join(", ")})
-                        </span>
-                      );
-                    })()}
+                    <strong className="text-white">{formatTaka(combinedAccountTotal)}</strong>
+                    {accountByHolder.length > 0 ? (
+                      <span className="text-[11px] text-[#93c5fd]">
+                        ({accountByHolder.map((h) => `${h.holder}: ${formatTaka(h.amount)}`).join(", ")})
+                      </span>
+                    ) : null}
                   </span>
                 ) : null}
               </div>
@@ -2498,6 +2636,40 @@ export function SaleMemoClient({
                   : ""}
               </span>
             </div>
+
+            {today ? (
+              <div
+                className="flex flex-wrap items-center gap-6 sm:pl-5 sm:border-l border-[#2a2d34]"
+                title="Net Profit = Sales + Dues Collected − Expenses − Salaries (same as Dashboard)"
+              >
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--rail-muted)" }}>
+                    Today&apos;s Total Sales
+                  </div>
+                  <div className="num text-sm font-bold text-white">{formatTaka(todaySalesTotal)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--rail-muted)" }}>
+                    Today&apos;s Total Expenses
+                  </div>
+                  <div className="num text-sm font-bold text-[#D5D3CB]">{formatTaka(todayExpensesTotal)}</div>
+                  {todaySalaries.gt(0) ? (
+                    <div className="num text-[10.5px] text-[#A29F96]">incl. salaries {formatTaka(todaySalaries)}</div>
+                  ) : null}
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--gold-fill)" }}>
+                    Today&apos;s Net Profit
+                  </div>
+                  <div
+                    className="num text-sm font-bold"
+                    style={{ color: todayNetProfit.lt(0) ? "#FCA5A5" : "#F5CA4C" }}
+                  >
+                    {formatTaka(todayNetProfit)}
+                  </div>
+                </div>
+              </div>
+            ) : null}
 
             <div className="flex flex-wrap items-center gap-6 ml-auto">
               <div aria-live="polite" className="flex flex-wrap items-center gap-6">
@@ -2633,7 +2805,9 @@ export function SaleMemoClient({
                   <th>Vehicle &amp; Mobile</th>
                   <th>Reference</th>
                   <th>Added Via</th>
+                  <th>Installment</th>
                   <th className="text-right">Amount Added</th>
+                  <th className="text-right">Still Due</th>
                 </tr>
               </thead>
               <tbody>
@@ -2672,13 +2846,22 @@ export function SaleMemoClient({
                       )}
                     </td>
                     <td>
-                      <StatusBadge status={item.paymentMethod} />
+                      <StatusBadge
+                        status={item.paymentMethod}
+                        label={item.accountHolder ? `Accounts Pay · ${item.accountHolder}` : undefined}
+                      />
+                    </td>
+                    <td className="text-xs num whitespace-nowrap">
+                      No. {item.installmentNo} of {formatTaka(item.dueTotal)} due
                     </td>
                     <td
                       className="text-right num font-bold whitespace-nowrap"
                       style={{ color: "var(--success-fg)" }}
                     >
                       +{formatTaka(item.amount)}
+                    </td>
+                    <td className="text-right num text-xs whitespace-nowrap">
+                      {toDecimal(item.remainingAfter).gt(0) ? formatTaka(item.remainingAfter) : "Fully paid"}
                     </td>
                   </tr>
                 ))}
@@ -2758,15 +2941,30 @@ export function SaleMemoClient({
 
       {billPrint ? (
         <SaleBillPrintModal
-          open
           initialMode={billPrint.mode}
           initialRowUid={billPrint.rowUid}
           memoId={displayMemoId}
           saleDate={saleDate}
           rows={billSourceRows}
+          onSave={applyBill}
           onClose={closeBillPrint}
         />
       ) : null}
+
+      {serviceDialog ? (
+        <ServiceDialog
+          service={serviceDialog.service}
+          initialName={serviceDialog.name}
+          onSaved={handleServiceSaved}
+          onClose={() => setServiceDialog(null)}
+        />
+      ) : null}
+
+      <datalist id="known-cars">
+        {carNames.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
 
       <ConfirmDialog
         open={confirmOpen}

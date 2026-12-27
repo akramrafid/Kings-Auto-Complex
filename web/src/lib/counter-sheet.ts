@@ -1,4 +1,4 @@
-import { isDueReference } from "@/lib/constants";
+import { CAR_COLORS, isDueReference } from "@/lib/constants";
 
 export const DUE_BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -9,8 +9,19 @@ export function isValidDueBillImage(value: unknown): value is string {
 export const COUNTER_SHEET_STORAGE_KEY = "kac-daily-counter-sheet-v1";
 export const COUNTER_SHEET_EVENT = "kac-counter-sheet-change";
 
+/** A colour as the sheet holds it: one of the presets, or typed in. */
+export function colorFields(raw: string): { color: string; customColor: string; isCustomColor: boolean } {
+  const name = raw.trim();
+  const preset = CAR_COLORS.find((c) => c.value === name.toLowerCase());
+  return preset || !name
+    ? { color: preset?.value ?? "", customColor: "", isCustomColor: false }
+    : { color: "", customColor: name, isCustomColor: true };
+}
+
 export interface CounterSheetDraftRow {
   uid: number;
+  key: string;
+  rev: number | null;
   saleId: number | null;
   memoId?: number | null;
   staffId: string;
@@ -24,11 +35,14 @@ export interface CounterSheetDraftRow {
   serviceId: string;
   extraServiceIds: string[];
   grossTotal: string;
-  discountPercent: string;
+  discountAmount: string;
   amountPaid: string;
   paymentStatus: string;
   dueReference: string;
   dueBillImage: string;
+  accountHolder: string;
+  /** Prices agreed for this car only, by service id. */
+  serviceRates: Record<string, string>;
 }
 
 export interface CounterSheetDraft {

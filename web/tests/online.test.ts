@@ -13,7 +13,7 @@ import { createSaleMemo, deleteSale, getNextMemoId } from "@/server/sales";
 import { startStandIn, type StandIn } from "./turso-stand-in";
 
 const TODAY = "2026-12-17";
-const line = { staffId: 7, customerMobile: "01712345678", carName: "Noah", color: "white", carReg: "", serviceId: 7, grossTotal: 500, discountPercent: 10, amountPaid: 0, paymentStatus: "unpaid" as const };
+const line = { staffId: 7, customerMobile: "01712345678", carName: "Noah", color: "white", carReg: "", serviceId: 7, grossTotal: 500, discountAmount: 50, amountPaid: 0, paymentStatus: "unpaid" as const };
 
 let dir: string;
 let turso: StandIn;

@@ -4,16 +4,14 @@ import React, { useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Printer, Trash2 } from "@/components/ui/icons";
 import type { SaleListItem } from "@/server/sales";
-import { deleteSaleAction } from "@/app/actions/sales";
+import { deleteSaleAction, updateSaleFromBillAction } from "@/app/actions/sales";
 import { pruneDeletedSaleFromCounterSheet } from "@/lib/counter-sheet";
 import { formatDateDisplay } from "@/lib/dates";
 import { formatTaka, toDecimal } from "@/lib/money";
+import type { BillChanges, BillSourceRow } from "@/lib/sale-bill";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { RemoveReasonDialog } from "@/components/ui/remove-reason-dialog";
-import {
-  SaleBillPrintModal,
-  type BillSourceRow,
-} from "@/components/ui/sale-bill-print-modal";
+import { SaleBillPrintModal } from "@/components/ui/sale-bill-print-modal";
 import { useReadOnly } from "@/components/layout/read-only-context";
 import { useToast } from "@/components/ui/toast";
 import { useSave } from "@/lib/form-guards";
@@ -31,13 +29,12 @@ function saleToBillSourceRow(sale: SaleListItem, rowNum: number): BillSourceRow 
     color: sale.color,
     carReg: sale.carReg,
     customerMobile: sale.customerMobile,
-    staffNames: sale.staffNames.length > 0 ? sale.staffNames : [sale.staffName],
     services: sale.serviceNames.map((name, idx) => ({
       name,
       rate: sale.serviceCharges?.[idx] ?? "0",
     })),
     grossTotal: resolvedGross,
-    discountPercent: sale.discountPercent ?? "0",
+    discountAmount: sale.discountAmount ?? "0",
     amountPaid: sale.amountPaid,
     paymentStatus: sale.paymentStatus,
     accountHolder: sale.accountHolder ?? "",
@@ -66,6 +63,14 @@ export function SalesLedgerTable({
     const list = siblings.length > 0 ? siblings : [printSale];
     return list.map((s, idx) => saleToBillSourceRow(s, idx + 1));
   }, [items, printSale]);
+
+  const saveBill = async (saleId: number, changes: BillChanges): Promise<string | null> => {
+    const res = await updateSaleFromBillAction(saleId, changes);
+    if (!res.ok) return res.error;
+    toast(`Updated sale #${saleId}.`, "success");
+    router.refresh();
+    return null;
+  };
 
   const handleDelete = (reason: string) => {
     if (!targetSale) return;
@@ -281,12 +286,13 @@ export function SalesLedgerTable({
 
       {printSale ? (
         <SaleBillPrintModal
-          open
           initialMode="customer"
           initialRowUid={printSale.saleId}
           memoId={printSale.memoId}
           saleDate={printSale.saleDate}
           rows={printRows}
+          onSave={readOnly ? undefined : saveBill}
+          canEditDate
           onClose={closePrintModal}
         />
       ) : null}
