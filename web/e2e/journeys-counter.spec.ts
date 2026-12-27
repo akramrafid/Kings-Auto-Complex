@@ -120,7 +120,10 @@ test("a memo refuses gaps, and takes a custom colour, a part payment and removed
   await page.goto("/sales/new");
   await expect(page.getByLabel("Sale Date")).toHaveValue(today());
   await page.keyboard.press("Control+Enter");
-  await expect(page.getByRole("status").first()).toContainText("Complete all highlighted");
+  await expect(page.getByRole("status").filter({ hasText: "You can sign out" })).toBeVisible();
+  await page.getByLabel("Row 1 Car Registration").fill("Metro-Ga 1");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Complete all highlighted" })).toBeVisible();
   await expect(page.getByLabel("Row 1 Car Name")).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByRole("dialog")).toBeHidden();
 
@@ -586,6 +589,82 @@ test("blocks logout until Confirm & Save closes today's counter sheet", async ({
   } finally {
     await context.close();
   }
+});
+
+test("ten cars and an empty last row: Confirm & Save closes the day and signing out works", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const page = await context.newPage();
+  await page.goto("/login?next=/sales/new");
+  await signIn(page);
+  for (let row = 1; row <= 10; row++) {
+    await page.getByLabel(`Row ${row} Car Name`).fill(`Closing Car ${row}`);
+    await pick(page, `Row ${row} Vehicle Color`, "Black");
+    await pick(page, `Row ${row} Service`, /^Full Wash \(Sedan\)/); // ৳500
+    if (row % 2) await pick(page, `Row ${row} Payment Status`, "Cash Paid"); // the others stay unpaid: customer dues
+    await page.getByRole("button", { name: "Add Row" }).click();
+  }
+  await expect(page.getByLabel("Row 11 Car Name")).toHaveValue("");
+  await page.getByRole("button", { name: "Out" }).click(); // not closed yet
+  await expect(page.getByRole("dialog")).toContainText("10 unconfirmed rows");
+  await page.getByRole("dialog").getByRole("button", { name: "Back to Counter Sheet" }).click();
+
+  await page.getByRole("button", { name: "Confirm & Save" }).click();
+  await expect(page.getByRole("dialog")).toContainText("10 car rows (10 services)");
+  await expect(page.getByRole("dialog")).toContainText("৳ 2,500.00 and creating ৳ 2,500.00 in customer dues");
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm & Save Memo" }).click();
+  await expect(page).toHaveURL("/sales?tab=today");
+  await expect(main(page).locator("tr", { hasText: "Closing Car" })).toHaveCount(10);
+
+  await page.goto("/sales/new"); // an empty sheet, even with several rows, doesn't block it either
+  await page.getByRole("button", { name: "Add Row" }).click();
+  await page.getByRole("button", { name: "Out" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await context.close();
+});
+
+async function fillCar(page: Page, name: string) {
+  await page.goto("/sales/new");
+  await page.getByLabel("Row 1 Car Name").fill(name);
+  await pick(page, "Row 1 Vehicle Color", "Black");
+  await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
+}
+
+async function removeCar(page: Page) {
+  await page.getByRole("button", { name: "Remove row 1" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/Why are you removing this/).fill("Test car");
+  await dialog.getByRole("button", { name: "Remove Row" }).click();
+  await expect(dialog).toBeHidden();
+}
+
+test("a part payment stays when a service is added to the car", async ({ page }) => {
+  await fillCar(page, "Part Paid Car");
+  await page.getByLabel("Row 1 Amount Paid").fill("200");
+  await pick(page, "Row 1 Add More Services", /^Half Wash \(Sedan\)/); // ৳350
+  await expect(page.getByLabel("Row 1 Gross Total")).toHaveValue("850");
+  await expect(page.getByLabel("Row 1 Amount Paid")).toHaveValue("200");
+  await removeCar(page);
+});
+
+test("a paid car the server didn't take says so, and is counted when the page is opened again", async ({ page }) => {
+  await page.route("**/api/sales/live", (route) => route.abort());
+  await fillCar(page, "Offline Car");
+  await pick(page, "Row 1 Payment Status", "Cash Paid");
+  await expect(main(page).getByText("Not saved yet, retrying")).toBeVisible();
+  await expect(main(page).getByText("Fill car & service")).toBeHidden();
+
+  await page.unroute("**/api/sales/live");
+  await page.goto("/sales");
+  await page.goto("/sales/new");
+  await expect(main(page).getByText("Counted", { exact: true })).toBeVisible();
+
+  await page.route("**/api/sales/live", (route) => route.abort());
+  await page.getByLabel("Row 1 Gross Total").fill("600");
+  await expect(main(page).getByText("Not saved yet, retrying")).toBeVisible(); // not "Counted": the sale still says 500
+  await page.unroute("**/api/sales/live");
+  await expect(main(page).getByText("Counted", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await removeCar(page);
 });
 
 test("requires a removal reason popup on Remove and displays reason, date/time, and car info under Reports -> Removed Data", async ({ page }) => {

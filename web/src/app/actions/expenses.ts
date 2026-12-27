@@ -21,6 +21,10 @@ const createExpensesSchema = z.object({
       })
     )
     .min(1, "Add at least one expense row."),
+  emptyRows: z
+    .array(z.object({ sheetKey: z.string().max(60), sheetRev: z.number().int().positive().nullable() }))
+    .max(200)
+    .optional(),
 });
 
 const updateExpenseSchema = z.object({

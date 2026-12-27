@@ -6,7 +6,7 @@ import { listCarNames } from "@/server/catalog";
 import { collectDuePayment, listDues } from "@/server/dues";
 import { createExpenses, upsertLiveExpenseRow } from "@/server/expenses";
 import { getPaymentsReceived } from "@/server/reports";
-import { createSaleMemo, listSalesToday, removeCounterRowAndLog, uncountSheetRow, updateSaleFromBill, upsertLiveSaleRow, type SaleBillChanges } from "@/server/sales";
+import { createSaleMemo, deleteSale, getOpenCounterMemos, listSalesToday, removeCounterRowAndLog, uncountSheetRow, updateSaleFromBill, upsertLiveSaleRow, type SaleBillChanges } from "@/server/sales";
 import { loadSheet, saveSheetRows } from "@/server/sheets";
 import { copyOfAnonDb } from "./anon-db";
 
@@ -158,6 +158,34 @@ describe("SharedSheet", () => {
     const mine = [kept("same", 5), kept("newer", 8), kept("gone", 3), kept("never-sent", null)];
     expect(sheet.adopt(mine, snapshot).map((r) => r.key)).toEqual(["same", "never-sent"]);
   });
+});
+
+it("blocks signing out only for a counted car that is on the sheet to be closed", async () => {
+  await upsertLiveSaleRow(db, { saleDate: TODAY, row: saleRow }); // counted before sheets were shared
+  expect(await getOpenCounterMemos(db)).toEqual([]);
+  const sale = await countedSale();
+  expect(await getOpenCounterMemos(db)).toMatchObject([{ memoId: sale.memoId, rowCount: 1 }]);
+  await createSaleMemo(db, { saleDate: TODAY, rows: [{ ...saleRow, sheetKey: sale.key, sheetRev: sale.sheetRev }] });
+  expect(await getOpenCounterMemos(db)).toEqual([]);
+
+  const deleted = await countedSale();
+  expect(await getOpenCounterMemos(db)).toHaveLength(1);
+  await deleteSale(db, deleted.saleId);
+  expect(await getOpenCounterMemos(db)).toEqual([]);
+});
+
+it("closes the sheet without its empty rows, so nothing is left to block signing out", async () => {
+  const [car, empty] = [newRowKey(), newRowKey()];
+  const { revs } = await saveRow(car, null, { carName: "Toyota Noah" });
+  const cleared = await saveRow(empty, null, { carName: "" });
+  const before = await count("main_sale");
+  await createSaleMemo(db, {
+    saleDate: TODAY,
+    rows: [{ ...saleRow, sheetKey: car, sheetRev: revs[car]! }],
+    emptyRows: [{ sheetKey: empty, sheetRev: cleared.revs[empty]! }],
+  });
+  expect(await count("main_sale")).toBe(before + 1);
+  expect(await loadSheet(db, "sales")).toMatchObject({ date: null, keys: [] });
 });
 
 it("refuses to count a car as fully paid when part of its due is already collected", async () => {

@@ -49,6 +49,8 @@ export interface SaleMemoInput {
   existingMemoId?: number | null;
   /** All open counter memo_ids locked by live-counted rows on the daily counter sheet. */
   openMemoIds?: number[];
+  /** Rows left empty on the shared sheet: taken off it, not saved as sales. */
+  emptyRows?: SheetRef[];
   rows: SaleRowInput[];
 }
 
@@ -523,7 +525,7 @@ export async function createSaleMemo(
   }
 
   return runTransaction(db, async (tx) => {
-    const claimed = await claimSheetRows(tx, "sales", input.rows);
+    const claimed = await claimSheetRows(tx, "sales", [...input.rows, ...(input.emptyRows ?? [])]);
     const rows = input.rows.map((row) =>
       row.sheetKey ? { ...row, existingSaleId: claimed.get(row.sheetKey) } : row
     );
@@ -1228,11 +1230,13 @@ export async function getOpenCounterMemos(
   db: Db
 ): Promise<Array<{ memoId: number; saleDate: string; rowCount: number }>> {
   const rows = await db.all<{ memo_id: number; sale_date: string; row_count: number }>(
-    `SELECT c.memo_id, c.sale_date, COUNT(s.sale_id) AS row_count
-     FROM app_open_counter c
-     INNER JOIN main_sale s ON s.memo_id = c.memo_id
-     GROUP BY c.memo_id, c.sale_date
-     ORDER BY c.memo_id DESC`
+    // Only what is on the sheet can be closed there; app_open_counter can hold a memo that no longer is
+    `SELECT s.memo_id, s.sale_date, COUNT(*) AS row_count
+     FROM app_sheet_row r
+     INNER JOIN main_sale s ON s.sale_id = r.live_id
+     WHERE r.sheet = 'sales'
+     GROUP BY s.memo_id, s.sale_date
+     ORDER BY s.memo_id DESC`
   );
   return rows.map((r) => ({
     memoId: Number(r.memo_id),

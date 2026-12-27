@@ -3,6 +3,7 @@
 import {
   COUNTER_SHEET_STORAGE_KEY,
   clearCounterSheetDraft,
+  rowHasContent,
   colorFields,
   isValidDueBillImage,
   writeCounterSheetDraft,
@@ -193,10 +194,10 @@ function sharedData(r: MemoRowState) {
   };
 }
 
-/** `blank` with what was stored for the row, by this browser or on the server. */
 /** How long after a failed save a row is sent again. */
 const RETRY_MS = 10_000;
 
+/** `blank` with what was stored for the row, by this browser or on the server. */
 function withStored(
   blank: MemoRowState,
   stored: Partial<CounterSheetDraftRow> & { discountPercent?: string }
@@ -236,14 +237,6 @@ function readDraft(): CounterSheetDraft | null {
     return null;
   }
 }
-
-const rowHasEnteredData = (r: MemoRowState) =>
-  r.saleId !== null ||
-  Boolean(r.carName.trim()) ||
-  Boolean(r.serviceId) ||
-  r.extraServiceIds.length > 0 ||
-  (Boolean(r.customerMobile.trim()) && r.customerMobile.trim() !== "01") ||
-  toDecimal(r.grossTotal).gt(0);
 
 const byKey = (a: { key: string }, b: { key: string }) => (a.key < b.key ? -1 : 1);
 
@@ -418,6 +411,8 @@ export function SaleMemoClient({
     return next;
   }, []);
 
+  const filledRows = useMemo(() => rows.filter(rowHasContent), [rows]);
+
   // 1 specific sequential memo number per individual car sale row:
   // live-counted rows keep their own locked memoId; draft rows preview the next unused numbers.
   const rowMemoNumbers = useMemo(() => {
@@ -430,7 +425,8 @@ export function SaleMemoClient({
       }
     }
     let cursor = baseNextMemoId;
-    for (const r of rows) {
+    // Empty rows last: they are not saved, so they take no number
+    for (const r of [...filledRows, ...rows]) {
       if (map.has(r.uid)) continue;
       while (used.has(cursor)) cursor += 1;
       map.set(r.uid, cursor);
@@ -438,11 +434,11 @@ export function SaleMemoClient({
       cursor += 1;
     }
     return map;
-  }, [rows, baseNextMemoId]);
+  }, [rows, filledRows, baseNextMemoId]);
 
   const memoNumbersOrdered = useMemo(
-    () => rows.map((r) => rowMemoNumbers.get(r.uid) ?? baseNextMemoId),
-    [rows, rowMemoNumbers, baseNextMemoId]
+    () => (filledRows.length > 0 ? filledRows : rows).map((r) => rowMemoNumbers.get(r.uid) ?? baseNextMemoId),
+    [rows, filledRows, rowMemoNumbers, baseNextMemoId]
   );
   const displayMemoId = memoNumbersOrdered[0] ?? baseNextMemoId;
   const memoRangeLabel = useMemo(() => {
@@ -545,7 +541,7 @@ export function SaleMemoClient({
       rowsRef.current.map((r) => ({
         key: r.key,
         liveId: r.saleId,
-        hasContent: rowHasEnteredData(r),
+        hasContent: rowHasContent(r),
         data: sharedData(r),
       })),
       saleDateRef.current
@@ -667,7 +663,7 @@ export function SaleMemoClient({
   const persistDraft = useCallback(() => {
     if (!hydratedRef.current || finalizingRef.current) return;
     const current = rowsRef.current;
-    if (current.length <= 1 && !current.some(rowHasEnteredData)) {
+    if (!current.some(rowHasContent)) {
       clearCounterSheetDraft();
       return;
     }
@@ -689,7 +685,7 @@ export function SaleMemoClient({
   const showSheet = useCallback((nextRows: MemoRowState[], date: string | null) => {
     rowsRef.current = nextRows;
     setRows(nextRows);
-    setDirty(nextRows.some(rowHasEnteredData));
+    setDirty(nextRows.some(rowHasContent));
     if (date) {
       saleDateRef.current = date;
       setSaleDate(date);
@@ -729,7 +725,7 @@ export function SaleMemoClient({
     ]
       .sort(byKey)
       // An unused row stays only at the end, where it was just added
-      .filter((row, i, all) => i === all.length - 1 || initialSheet.keys.includes(row.key) || rowHasEnteredData(row));
+      .filter((row, i, all) => i === all.length - 1 || initialSheet.keys.includes(row.key) || rowHasContent(row));
     if (merged.length === 0) {
       clearCounterSheetDraft();
       return;
@@ -737,9 +733,19 @@ export function SaleMemoClient({
     nextUidRef.current = merged.length + 1;
     showSheet(
       merged.map((row, i) => ({ ...row, uid: i + 1, syncState: row.saleId === null ? "idle" : "synced" })),
-      initialSheet.date ?? draft?.saleDate ?? null
+      // A sheet with nothing on it starts on today's date
+      merged.some(rowHasContent) ? (initialSheet.date ?? draft?.saleDate ?? null) : null
     );
-  }, [initialSheet, makeBlankRow, recentSaleIds, sheet, showSheet, toMemoRow]);
+    // Changed here, but the page was left before the sale was: the sale is brought up to date now
+    const storedJson = new Map(initialSheet.rows.map((r) => [r.key, JSON.stringify(r.data)]));
+    for (const r of rowsRef.current) {
+      if (!mine.has(r.key)) continue;
+      const isCounted = r.saleId !== null;
+      if (isPaidStatus(r.paymentStatus) !== isCounted || (isCounted && storedJson.get(r.key) !== JSON.stringify(sharedData(r)))) {
+        syncRowNow(r.uid);
+      }
+    }
+  }, [initialSheet, makeBlankRow, recentSaleIds, sheet, showSheet, syncRowNow, toMemoRow]);
 
   /** Another device changed the sheet. */
   const takeRemote = useCallback(
@@ -756,7 +762,7 @@ export function SaleMemoClient({
       const known = new Set(here.map((r) => r.key));
       const added = changed.filter((r) => !known.has(r.key)).map((r) => toMemoRow(nextUidRef.current++, r));
       const stay = here
-        .filter((r) => added.length === 0 || here.length > 1 || rowHasEnteredData(r)) // not the one blank row
+        .filter((r) => added.length === 0 || here.length > 1 || rowHasContent(r)) // not the one blank row
         .map((r) => {
           const stored = incoming.get(r.key);
           return stored ? toMemoRow(r.uid, stored) : r;
@@ -862,7 +868,7 @@ export function SaleMemoClient({
       const calc = computeRow(merged);
       return {
         ...merged,
-        amountPaid: isPaidStatus(merged.paymentStatus) ? calc.netPayable.toFixed(2) : "0.00",
+        amountPaid: isPaidStatus(merged.paymentStatus) ? calc.netPayable.toFixed(2) : merged.amountPaid,
       };
     },
     [services]
@@ -873,14 +879,13 @@ export function SaleMemoClient({
     const blank = makeBlankRow(uid);
     rowsRef.current = [...rowsRef.current, blank];
     setRows((prev) => [...prev, blank]);
-    setDirty(true);
     window.setTimeout(() => document.getElementById(`car-${uid}`)?.focus(), 10);
   }, [makeBlankRow]);
 
   const requestRemoveRow = (uid: number) => {
     const target = rowsRef.current.find((r) => r.uid === uid);
     if (!target) return;
-    if (rowsRef.current.length <= 1 && !rowHasEnteredData(target)) return;
+    if (rowsRef.current.length <= 1 && !rowHasContent(target)) return;
     setRemoveTargetUid(uid);
   };
 
@@ -972,7 +977,7 @@ export function SaleMemoClient({
         clearCounterSheetDraft();
       } else {
         const remaining = commitRows((prev) => prev.filter((r) => r.uid !== uid));
-        setDirty(remaining.length > 1 || remaining.some(rowHasEnteredData));
+        setDirty(remaining.some(rowHasContent));
       }
 
       setRemoveTargetUid(null);
@@ -1313,6 +1318,11 @@ export function SaleMemoClient({
   );
 
   const validateAndOpenConfirm = useCallback(() => {
+    if (filledRows.length === 0) {
+      setInvalidKeys(new Set());
+      toast("There is no car to save: this sheet is empty and already closed. You can sign out.", "info");
+      return;
+    }
     const bad = new Set<string>();
     let firstInvalidId: string | null = null;
     let missingDueRequirements = false;
@@ -1324,7 +1334,7 @@ export function SaleMemoClient({
 
     if (!saleDate) markBad("saleDate", "sale-date");
 
-    for (const r of rows) {
+    for (const r of filledRows) {
       if (!r.carName.trim()) markBad(`${r.uid}:carName`, `car-${r.uid}`);
       const resolvedColor = r.isCustomColor ? r.customColor.trim() : r.color.trim();
       if (!resolvedColor) markBad(`${r.uid}:color`, `color-${r.uid}`);
@@ -1376,7 +1386,7 @@ export function SaleMemoClient({
       return;
     }
     setConfirmOpen(true);
-  }, [rows, saleDate, toast]);
+  }, [filledRows, saleDate, toast]);
 
   // Keyboard shortcuts: Alt+A adds row, Ctrl+Enter opens save confirmation
   useEffect(() => {
@@ -1422,13 +1432,15 @@ export function SaleMemoClient({
       if (drainingPromiseRef.current) {
         await drainingPromiseRef.current;
       }
-      const latestRows = rowsRef.current;
+      const latestRows = rowsRef.current.filter(rowHasContent);
+      const emptyRows = rowsRef.current.filter((r) => !rowHasContent(r) && sheet.rev(r.key) !== null);
       const latestDate = saleDateRef.current;
-      const shown = JSON.stringify([latestDate, latestRows.map(sharedData)]);
+      const shown = JSON.stringify([latestDate, rowsRef.current.map(sharedData)]);
       const openMemoIds = latestRows.map((r) => r.memoId).filter((id): id is number => id !== null);
       const payload = () => ({
         saleDate: latestDate,
         openMemoIds,
+        emptyRows: emptyRows.map((r) => ({ sheetKey: r.key, sheetRev: sheet.rev(r.key) })),
         rows: latestRows.map((r) => {
           const staffIds = Array.from(
             new Set(
@@ -1968,7 +1980,15 @@ export function SaleMemoClient({
                           </div>
                           <div className="flex items-center justify-between gap-1.5">
                             <div className="min-w-0">
-                              {isPaidStatus(row.paymentStatus) ? (
+                              {row.syncState === "error" &&
+                              (isPaidStatus(row.paymentStatus) ? buildValidatedRowPayload(row) : row.saleId !== null) ? (
+                                <span
+                                  className="text-[11px] font-semibold leading-tight block"
+                                  style={{ color: "var(--danger-fg)" }}
+                                >
+                                  Not saved yet, retrying
+                                </span>
+                              ) : isPaidStatus(row.paymentStatus) ? (
                                 row.syncState === "syncing" ? (
                                   <span
                                     className="text-[11px] font-medium"
@@ -2030,7 +2050,7 @@ export function SaleMemoClient({
                               <button
                                 type="button"
                                 onClick={() => requestRemoveRow(row.uid)}
-                                disabled={rows.length <= 1 && !rowHasEnteredData(row)}
+                                disabled={rows.length <= 1 && !rowHasContent(row)}
                                 aria-label={`Remove row ${rowNum}`}
                                 className="kac-btn kac-btn-danger kac-btn-sm py-1 px-2 text-xs shrink-0"
                               >
@@ -2970,15 +2990,15 @@ export function SaleMemoClient({
         open={confirmOpen}
         variant="primary"
         title={
-          rows.length > 1
-            ? `Save ${rows.length} Sale Memos (${memoRangeLabel})?`
+          filledRows.length > 1
+            ? `Save ${filledRows.length} Sale Memos (${memoRangeLabel})?`
             : `Save Sale Memo #${displayMemoId}?`
         }
-        description={`This will record ${rows.length} car row${rows.length === 1 ? "" : "s"} (${
-          totals.serviceCount || rows.length
-        } service${(totals.serviceCount || rows.length) === 1 ? "" : "s"})${
+        description={`This will record ${filledRows.length} car row${filledRows.length === 1 ? "" : "s"} (${
+          totals.serviceCount || filledRows.length
+        } service${(totals.serviceCount || filledRows.length) === 1 ? "" : "s"})${
           totals.liveCount > 0 ? ` — ${totals.liveCount} already counted live —` : ""
-        } dated ${saleDate}${rows.length > 1 ? " (1 unique memo per sale)" : ""}, collecting ${formatTaka(
+        } dated ${saleDate}${filledRows.length > 1 ? " (1 unique memo per sale)" : ""}, collecting ${formatTaka(
           totals.paid
         )}${totals.due.gt(0) ? ` and creating ${formatTaka(totals.due)} in customer dues` : ""}.`}
         confirmLabel="Confirm & Save Memo"

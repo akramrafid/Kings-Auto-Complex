@@ -66,6 +66,10 @@ const createMemoSchema = z.object({
   saleDate: z.string().refine(isValidIsoDate, "Select a valid sale date."),
   existingMemoId: z.coerce.number().int().positive().nullable().optional(),
   openMemoIds: z.array(z.coerce.number().int().positive()).max(100).optional(),
+  emptyRows: z
+    .array(z.object({ sheetKey: z.string().max(60), sheetRev: z.number().int().positive().nullable() }))
+    .max(200)
+    .optional(),
   rows: z.array(saleRowSchema).min(1, "Add at least one row to the sale memo.").max(100, "Maximum 100 rows per memo."),
 });
 

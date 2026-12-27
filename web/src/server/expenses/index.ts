@@ -108,6 +108,8 @@ export async function createExpenses(
         existingCostId?: number | null;
       }
     >;
+    /** Rows left empty on the shared sheet: taken off it, not saved as expenses. */
+    emptyRows?: SheetRef[];
   }
 ): Promise<number[]> {
   if (input.rows.length === 0) {
@@ -115,7 +117,7 @@ export async function createExpenses(
   }
 
   return runTransaction(db, async (tx) => {
-    const claimed = await claimSheetRows(tx, "expenses", input.rows);
+    const claimed = await claimSheetRows(tx, "expenses", [...input.rows, ...(input.emptyRows ?? [])]);
     const rows = input.rows.map((row) =>
       row.sheetKey ? { ...row, existingCostId: claimed.get(row.sheetKey) } : row
     );

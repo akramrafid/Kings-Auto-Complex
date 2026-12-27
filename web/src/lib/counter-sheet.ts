@@ -66,16 +66,19 @@ export const EMPTY_COUNTER_SHEET_STATUS: CounterSheetStatus = Object.freeze({
   incompleteDueCount: 0,
 });
 
-function rowHasMeaningfulContent(r: Partial<CounterSheetDraftRow>): boolean {
-  const mobile = typeof r.customerMobile === "string" ? r.customerMobile.trim() : "";
-  const carName = typeof r.carName === "string" ? r.carName.trim() : "";
-  const serviceId = typeof r.serviceId === "string" ? r.serviceId.trim() : "";
-  const saleId = typeof r.saleId === "number" && r.saleId > 0 ? r.saleId : null;
+/**
+ * Whether anything was entered on the row. A row without it is not a car: closing the sheet skips it and
+ * it never blocks signing out. The staff member doesn't count, because a new row starts with one.
+ */
+export function rowHasContent(r: Partial<CounterSheetDraftRow>): boolean {
+  const mobile = r.customerMobile?.trim() ?? "";
   return (
-    saleId !== null ||
-    Boolean(carName) ||
-    Boolean(serviceId) ||
-    (Boolean(mobile) && mobile !== "01")
+    Boolean(r.saleId) ||
+    [r.carName, r.color, r.customColor, r.carReg, r.serviceId].some((value) => Boolean(value?.trim())) ||
+    Boolean(r.extraServiceIds?.length) ||
+    (mobile !== "" && mobile !== "01") ||
+    Number(r.grossTotal) > 0 ||
+    (r.paymentStatus ?? "unpaid") !== "unpaid"
   );
 }
 
@@ -86,9 +89,8 @@ function parseCounterSheetRaw(raw: string | null): CounterSheetStatus {
     if (parsed?.version !== 1 || !Array.isArray(parsed.rows) || parsed.rows.length === 0) {
       return EMPTY_COUNTER_SHEET_STATUS;
     }
-    const meaningfulRows = parsed.rows.filter((r) => rowHasMeaningfulContent(r));
-    const hasUnconfirmed = parsed.rows.length > 1 || meaningfulRows.length > 0;
-    if (!hasUnconfirmed) return EMPTY_COUNTER_SHEET_STATUS;
+    const meaningfulRows = parsed.rows.filter((r) => rowHasContent(r));
+    if (meaningfulRows.length === 0) return EMPTY_COUNTER_SHEET_STATUS;
 
     let liveCount = 0;
     let incompleteDueCount = 0;
@@ -104,7 +106,7 @@ function parseCounterSheetRaw(raw: string | null): CounterSheetStatus {
 
     return Object.freeze({
       hasUnconfirmed: true,
-      rowCount: meaningfulRows.length > 0 ? meaningfulRows.length : parsed.rows.length,
+      rowCount: meaningfulRows.length,
       liveCount,
       incompleteDueCount,
     });
@@ -186,9 +188,7 @@ export function pruneDeletedSaleFromCounterSheet(saleId: number): void {
     if (parsed?.version !== 1 || !Array.isArray(parsed.rows)) return;
     const remaining = parsed.rows.filter((r) => r.saleId !== saleId);
     if (remaining.length === parsed.rows.length) return;
-    const stillHasContent =
-      remaining.length > 1 || remaining.some((r) => rowHasMeaningfulContent(r));
-    if (!stillHasContent) {
+    if (!remaining.some(rowHasContent)) {
       window.localStorage.removeItem(COUNTER_SHEET_STORAGE_KEY);
     } else {
       const stillHasLive = remaining.some((r) => typeof r.saleId === "number" && r.saleId > 0);

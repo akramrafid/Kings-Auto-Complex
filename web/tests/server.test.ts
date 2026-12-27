@@ -11,7 +11,7 @@ import { createJobcard, deleteJobcard, getJobcardDetail, listJobcards } from "@/
 import { getReportRangePref, saveReportRangePref } from "@/server/prefs";
 import { getDashboardData, getMonthlyStatement, getTodayPaymentBreakdown, globalSearch } from "@/server/reports";
 import { createSalaryPayment, deleteSalaryPayment, getSalaryById, getSalaryPeriodSummary } from "@/server/salary";
-import { createSaleMemo, deleteSale, getOpenCounterMemos, listRemovedSales, listSalesByService, listSalesRange, listSalesToday, lookupVehicleByMobile, removeCounterRowAndLog, upsertLiveSaleRow } from "@/server/sales";
+import { createSaleMemo, deleteSale, listRemovedSales, listSalesByService, listSalesRange, listSalesToday, lookupVehicleByMobile, removeCounterRowAndLog, upsertLiveSaleRow } from "@/server/sales";
 import { buyStock, deleteStock, getItemStockInfo, listStocks } from "@/server/stock";
 import { copyOfAnonDb } from "./anon-db";
 
@@ -648,75 +648,6 @@ it("takes a discount in taka and refuses one above the total", async () => {
   await expect(createSaleMemo(db, { saleDate: "2028-03-05", rows: [{ ...row, discountAmount: 501 }] })).rejects.toThrow("Discount");
 });
 
-it("tracks open live counter memos for logout lock until Confirm & Save or deletion", async () => {
-  const cleanDate = "2026-12-30";
-  expect(await getOpenCounterMemos(db)).toHaveLength(0);
-
-  // Live paid row opens the counter lock on server
-  const live = await upsertLiveSaleRow(db, {
-    saleDate: cleanDate,
-    row: {
-      staffId: 7,
-      customerMobile: "01799887766",
-      carName: "Mazda Axela",
-      color: "silver",
-      carReg: "",
-      serviceId: 7,
-      grossTotal: 500,
-      discountAmount: 0,
-      amountPaid: 500,
-      paymentStatus: "cash",
-    },
-  });
-  const open = await getOpenCounterMemos(db);
-  expect(open).toHaveLength(1);
-  expect(open[0]?.memoId).toBe(live.memoId);
-  expect(open[0]?.rowCount).toBe(1);
-
-  // Deleting the only live row automatically clears the lock
-  await deleteSale(db, live.saleId);
-  expect(await getOpenCounterMemos(db)).toHaveLength(0);
-
-  // Re-opening a live row and finalizing via Confirm & Save clears the lock
-  const live2 = await upsertLiveSaleRow(db, {
-    saleDate: cleanDate,
-    row: {
-      staffId: 7,
-      customerMobile: "01799887766",
-      carName: "Mazda Axela",
-      color: "silver",
-      carReg: "",
-      serviceId: 7,
-      grossTotal: 500,
-      discountAmount: 0,
-      amountPaid: 500,
-      paymentStatus: "bkash",
-    },
-  });
-  expect(await getOpenCounterMemos(db)).toHaveLength(1);
-
-  await createSaleMemo(db, {
-    saleDate: cleanDate,
-    existingMemoId: live2.memoId,
-    rows: [
-      {
-        existingSaleId: live2.saleId,
-        staffId: 7,
-        customerMobile: "01799887766",
-        carName: "Mazda Axela",
-        color: "silver",
-        carReg: "",
-        serviceId: 7,
-        grossTotal: 500,
-        discountAmount: 0,
-        amountPaid: 500,
-        paymentStatus: "bkash",
-      },
-    ],
-  });
-  expect(await getOpenCounterMemos(db)).toHaveLength(0);
-});
-
 it("logs removed counter rows and deleted ledger sales with reason, date/time, and car info", async () => {
   const cleanDate = "2026-12-29";
 
@@ -745,7 +676,6 @@ it("logs removed counter rows and deleted ledger sales with reason, date/time, a
       paymentStatus: "cash",
     },
   });
-  expect(await getOpenCounterMemos(db)).toHaveLength(1);
 
   const removedCounter = await removeCounterRowAndLog(db, {
     memoId: live.memoId,
@@ -767,7 +697,6 @@ it("logs removed counter rows and deleted ledger sales with reason, date/time, a
 
   // Live sale was un-counted, open counter lock cleared, and memo number released (NOT consumed!)
   expect(removedCounter.nextMemoId).toBe(live.memoId);
-  expect(await getOpenCounterMemos(db)).toHaveLength(0);
   const remainingDay = await listSalesRange(db, { startDate: cleanDate, endDate: cleanDate });
   expect(remainingDay.items).toHaveLength(0);
 

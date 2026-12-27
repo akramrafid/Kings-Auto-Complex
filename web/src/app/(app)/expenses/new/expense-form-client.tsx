@@ -282,7 +282,8 @@ export function NewExpenseClient({
     uidRef.current = merged.length + 1;
     showSheet(
       merged.map((row, i) => ({ ...row, uid: i + 1, syncState: row.costId === null ? "idle" : "synced" })),
-      initialSheet.date ?? draft?.costDate ?? null
+      // A sheet with nothing on it starts on today's date
+      merged.every(isCompletelyBlank) ? null : (initialSheet.date ?? draft?.costDate ?? null)
     );
   }, [initialSheet, recentExpenseIds, sheet, showSheet]);
 
@@ -468,8 +469,10 @@ export function NewExpenseClient({
       }
       const latestDate = costDateRef.current;
       const shown = JSON.stringify([latestDate, rowsRef.current.map(sharedData)]);
+      const emptyRows = rowsRef.current.filter((r) => isCompletelyBlank(r) && sheet.rev(r.key) !== null);
       const payload = () => ({
           costDate: latestDate,
+          emptyRows: emptyRows.map((r) => ({ sheetKey: r.key, sheetRev: sheet.rev(r.key) })),
           rows: rowsRef.current.filter((r) => !isCompletelyBlank(r)).map((r) => ({
             costName: r.costName,
             costAmount: Number(toDecimal(r.costAmount).toFixed(2)),
