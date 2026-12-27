@@ -11,7 +11,8 @@ import {
   todayInDhaka,
 } from "@/lib/dates";
 import { getDb } from "@/lib/db";
-import { formatTaka } from "@/lib/money";
+import { addMoney, formatTaka, toDecimal } from "@/lib/money";
+import { listDueCollectionsForDate, type TodayDueCollectionsSummary } from "@/server/dues";
 import { getReportRangePref } from "@/server/prefs";
 import {
   listSalesAll,
@@ -20,6 +21,7 @@ import {
   listSalesToday,
 } from "@/server/sales";
 import { PageHeader } from "@/components/ui/page-header";
+import { DueCollectionsTable } from "@/components/ui/due-collections-table";
 import { DateRangeBar } from "@/components/ui/date-range-bar";
 import { Pagination } from "@/components/ui/pagination";
 import { PrintLetterhead } from "@/components/ui/print-letterhead";
@@ -48,6 +50,52 @@ function formatServicePeriodTitle(startDate: string, endDate: string): string {
     return `${startMonth} – ${endMonth}`;
   }
   return `${startMonth} ${s.year} – ${endMonth} ${e.year}`;
+}
+
+/** Sales, and with them the money received on older bills, so the total is what came in. */
+function LedgerTotals({
+  salesLabel,
+  sales,
+  dues,
+}: {
+  salesLabel: string;
+  sales: string;
+  dues: TodayDueCollectionsSummary;
+}) {
+  const hasDues = dues.items.length > 0;
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 num">
+      <span className={hasDues ? "text-sm font-semibold" : "text-base font-bold"} style={{ color: "var(--gold-text)" }}>
+        {salesLabel}: {formatTaka(sales)}
+      </span>
+      {hasDues ? (
+        <>
+          <span className="text-sm font-semibold" style={{ color: "var(--success-fg)" }}>
+            + Dues Collected: {formatTaka(dues.totalAmount)}
+          </span>
+          <span className="text-base font-bold">
+            Total Received: {formatTaka(addMoney(toDecimal(sales), toDecimal(dues.totalAmount)))}
+          </span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function DuesCollectedSection({ dues, showDate = false }: { dues: TodayDueCollectionsSummary; showDate?: boolean }) {
+  if (dues.items.length === 0) return null;
+  return (
+    <section className="kac-sheet overflow-hidden">
+      <div
+        className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2"
+        style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--success-soft)", color: "var(--success-fg)" }}
+      >
+        <h2 className="text-sm font-bold">Dues Collected ({dues.items.length})</h2>
+        <span className="num text-sm font-bold">+{formatTaka(dues.totalAmount)}</span>
+      </div>
+      <DueCollectionsTable items={dues.items} showDate={showDate} />
+    </section>
+  );
 }
 
 export default async function SalesPage({
@@ -93,6 +141,12 @@ export default async function SalesPage({
           allRows: params.all === "1",
         })
       : null;
+  const dues =
+    tab === "today"
+      ? await listDueCollectionsForDate(db, today)
+      : rangeWindow
+        ? await listDueCollectionsForDate(db, rangeWindow.startDate, rangeWindow.endDate)
+        : null;
   const byServiceWindow = tab === "by-service" ? await resolveRange("sales_by_service") : null;
   const byServiceData =
     tab === "by-service" && byServiceWindow
@@ -135,24 +189,23 @@ export default async function SalesPage({
         </nav>
       </div>
 
-      {todayData ? (
+      {todayData && dues ? (
           <div className="space-y-4">
             <div className="kac-sheet px-4 py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-semibold">
                 Counter Sales · {formatDateDisplay(today)}
               </div>
-              <div className="num text-base font-bold" style={{ color: "var(--gold-text)" }}>
-                Today Total: {formatTaka(todayData.totalAmount)}
-              </div>
+              <LedgerTotals salesLabel="Today Total" sales={todayData.totalAmount} dues={dues} />
             </div>
             <div className="kac-sheet overflow-hidden">
               <SalesLedgerTable items={todayData.items} mode="full" />
               <Pagination page={todayData.page} totalPages={todayData.totalPages} totalCount={todayData.totalCount} />
             </div>
+            <DuesCollectedSection dues={dues} />
           </div>
       ) : null}
 
-      {rangeWindow && rangeData ? (
+      {rangeWindow && rangeData && dues ? (
           <div className="space-y-4 print-sheet">
             <DateRangeBar
               startDate={rangeWindow.startDate}
@@ -176,15 +229,14 @@ export default async function SalesPage({
                 <div className="text-sm font-semibold">
                   Sales · {formatDateDisplay(rangeWindow.startDate)} — {formatDateDisplay(rangeWindow.endDate)}
                 </div>
-                <div className="num text-base font-bold" style={{ color: "var(--gold-text)" }}>
-                  Range Total: {formatTaka(rangeData.totalAmount)}
-                </div>
+                <LedgerTotals salesLabel="Range Total" sales={rangeData.totalAmount} dues={dues} />
               </div>
               <SalesLedgerTable items={rangeData.items} mode="range" />
               {params.all === "1" ? null : (
                 <Pagination page={rangeData.page} totalPages={rangeData.totalPages} totalCount={rangeData.totalCount} />
               )}
             </div>
+            <DuesCollectedSection dues={dues} showDate />
           </div>
       ) : null}
 

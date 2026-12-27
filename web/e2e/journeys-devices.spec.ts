@@ -50,6 +50,16 @@ test("two laptops share one open sheet, a new service and an edited invoice", as
   await invoice.getByLabel("Discount amount in taka").fill("100");
   await invoice.getByLabel("Item 1 rate").fill("1600");
   await expect(invoice.getByLabel("Amount paid")).toHaveValue("1500.00");
+  await invoice.getByLabel("Payment", { exact: true }).click();
+  await expect(page.getByRole("option", { name: "Due", exact: true })).toHaveCount(0); // needs a reference and photo
+  await page.keyboard.press("Escape"); // closes the menu, not the invoice
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await expect(invoice).toBeVisible();
+  await invoice.getByLabel("Payment", { exact: true }).click();
+  await page.getByRole("option", { name: "Accounts Pay" }).click();
+  await invoice.getByLabel("Account holder").click();
+  await page.getByRole("option", { name: "Karim" }).click();
+  await expect(invoice.getByLabel("Amount paid")).toHaveValue("1500.00");
   if (process.env.SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("invoice.png") });
   const download = page.waitForEvent("download", { timeout: 30_000 });
   await invoice.getByRole("button", { name: "Download" }).click();
@@ -68,6 +78,7 @@ test("two laptops share one open sheet, a new service and an edited invoice", as
   await expect(invoice).toBeHidden();
   await expect(page.getByLabel("Row 1 Gross Total")).toHaveValue(/^1600(\.00)?$/);
   await expect(second.getByLabel("Row 1 Gross Total")).toHaveValue(/^1600(\.00)?$/, SYNC);
+  await expect(page.getByLabel("Row 1 Payment Status")).toContainText("Accounts Pay");
 
   await page.keyboard.press("Control+Enter");
   await expect(page.getByRole("dialog")).toContainText("৳ 1,500.00");

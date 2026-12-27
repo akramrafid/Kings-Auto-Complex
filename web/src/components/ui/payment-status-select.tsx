@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
@@ -98,12 +98,16 @@ function PaymentJewel({ status }: { status: PaymentStatus }) {
 export function PaymentStatusSelect({
   id,
   value,
+  exclude,
   onChange,
 }: {
   id: string;
   value: PaymentStatus;
+  /** A status that can't be chosen here. */
+  exclude?: PaymentStatus;
   onChange: (next: PaymentStatus) => void;
 }) {
+  const statuses = useMemo(() => PAYMENT_STATUSES.filter((s) => s.value !== exclude), [exclude]);
   const listboxId = useId();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -116,7 +120,7 @@ export function PaymentStatusSelect({
   const [activeIndex, setActiveIndex] = useState(() =>
     Math.max(
       0,
-      PAYMENT_STATUSES.findIndex((s) => s.value === value)
+      statuses.findIndex((s) => s.value === value)
     )
   );
   const [coords, setCoords] = useState<{
@@ -127,13 +131,13 @@ export function PaymentStatusSelect({
   } | null>(null);
 
   const selected =
-    PAYMENT_STATUSES.find((s) => s.value === value) ?? PAYMENT_STATUSES[0];
+    statuses.find((s) => s.value === value) ?? PAYMENT_STATUSES[0];
 
   const updatePosition = useCallback(() => {
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const menuHeight = PAYMENT_STATUSES.length * 38 + 12;
+    const menuHeight = statuses.length * 38 + 12;
     const spaceBelow = window.innerHeight - rect.bottom;
     const openAbove = spaceBelow < menuHeight && rect.top > menuHeight;
     const width = Math.max(rect.width, 168);
@@ -145,14 +149,14 @@ export function PaymentStatusSelect({
       width,
       openAbove,
     });
-  }, []);
+  }, [statuses]);
 
   const openMenu = useCallback(() => {
-    const idx = PAYMENT_STATUSES.findIndex((s) => s.value === value);
+    const idx = statuses.findIndex((s) => s.value === value);
     setActiveIndex(idx >= 0 ? idx : 0);
     updatePosition();
     setOpen(true);
-  }, [updatePosition, value]);
+  }, [statuses, updatePosition, value]);
 
   const closeMenu = useCallback((returnFocus = false) => {
     setOpen(false);
@@ -224,7 +228,7 @@ export function PaymentStatusSelect({
       if (!open) {
         openMenu();
       } else {
-        const chosen = PAYMENT_STATUSES[activeIndex];
+        const chosen = statuses[activeIndex];
         if (chosen) selectValue(chosen.value);
       }
       return;
@@ -235,7 +239,7 @@ export function PaymentStatusSelect({
       if (!open) {
         openMenu();
       } else {
-        setActiveIndex((prev) => (prev + 1) % PAYMENT_STATUSES.length);
+        setActiveIndex((prev) => (prev + 1) % statuses.length);
       }
       return;
     }
@@ -246,7 +250,7 @@ export function PaymentStatusSelect({
         openMenu();
       } else {
         setActiveIndex((prev) =>
-          prev <= 0 ? PAYMENT_STATUSES.length - 1 : prev - 1
+          prev <= 0 ? statuses.length - 1 : prev - 1
         );
       }
       return;
@@ -260,7 +264,7 @@ export function PaymentStatusSelect({
 
     if (e.key === "End" && open) {
       e.preventDefault();
-      setActiveIndex(PAYMENT_STATUSES.length - 1);
+      setActiveIndex(statuses.length - 1);
       return;
     }
 
@@ -282,13 +286,13 @@ export function PaymentStatusSelect({
         ta.timer = null;
       }, 600);
 
-      const matchIdx = PAYMENT_STATUSES.findIndex(
+      const matchIdx = statuses.findIndex(
         (st) =>
           st.label.toLowerCase().startsWith(nextBuffer) ||
           st.value.toLowerCase().startsWith(nextBuffer)
       );
       if (matchIdx >= 0) {
-        const match = PAYMENT_STATUSES[matchIdx]!;
+        const match = statuses[matchIdx]!;
         setActiveIndex(matchIdx);
         if (match.value !== value) {
           onChange(match.value);
@@ -298,7 +302,7 @@ export function PaymentStatusSelect({
   };
 
   const activeOptionId = open
-    ? `${listboxId}-opt-${PAYMENT_STATUSES[activeIndex]?.value ?? value}`
+    ? `${listboxId}-opt-${statuses[activeIndex]?.value ?? value}`
     : undefined;
 
   return (
@@ -341,14 +345,14 @@ export function PaymentStatusSelect({
                 left: coords.left,
                 width: coords.width,
                 transform: coords.openAbove ? "translateY(-100%)" : undefined,
-                zIndex: 60,
+                zIndex: 95,
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-strong)",
                 boxShadow: "0 12px 28px -8px rgba(0, 0, 0, 0.22)",
               }}
               className="rounded-lg border p-1"
             >
-              {PAYMENT_STATUSES.map((st, idx) => {
+              {statuses.map((st, idx) => {
                 const isSelected = st.value === value;
                 const isActive = idx === activeIndex;
                 return (

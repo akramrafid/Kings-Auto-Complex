@@ -68,6 +68,34 @@ describe("dashboard", () => {
     expect(d.latestMemos).toHaveLength(8);
   });
 
+  it("adds up this month's discounts in taka", async () => {
+    const december = async () => (await getDashboardData(db, TODAY)).twelveMonthSeries.at(-1)!;
+    const before = await december();
+    await memo({ discountAmount: 50, amountPaid: 450 });
+    await memo({ discountAmount: 25.5, amountPaid: 0, paymentStatus: "unpaid" }); // given on a due bill too
+    const after = await december();
+    expect(after.discounts - before.discounts).toBeCloseTo(75.5);
+    expect(after.sales - before.sales).toBeCloseTo(450);
+  });
+
+  it("lists each payment received on a due, without counting it as a sale", async () => {
+    const { memoId } = await memo({ amountPaid: 0, paymentStatus: "unpaid", carName: "Toyota Axio" });
+    const due = (await listDues(db)).items.find((item) => item.memoId === memoId)!;
+    const before = await getDashboardData(db, TODAY);
+    await collectDuePayment(db, { dueId: due.dueId, amount: 200, today: TODAY, paymentMethod: "bkash" });
+    await collectDuePayment(db, { dueId: due.dueId, amount: 300, today: TODAY, paymentMethod: "cash" });
+    const d = await getDashboardData(db, TODAY);
+    expect(d.latestDueCollections.slice(0, 2)).toMatchObject([
+      { memoId, carName: "Toyota Axio", amount: "300.00", paymentMethod: "cash", remainingAfter: "0.00" },
+      { memoId, carName: "Toyota Axio", amount: "200.00", paymentMethod: "bkash", remainingAfter: "300.00" },
+    ]);
+    const year = await listDueCollectionsForDate(db, "2026-01-01", TODAY); // as on the Sales Ledger's date range
+    expect(year.items.slice(0, 2)).toEqual(d.latestDueCollections.slice(0, 2));
+    expect((await listDueCollectionsForDate(db, "2026-01-01", "2026-01-02")).items).toEqual([]);
+    expect(d.todaySales).toBe(before.todaySales);
+    expect(d.latestMemos).toEqual(before.latestMemos);
+  });
+
   it("lists items that ran out, and the newest job cards", async () => {
     const itemId = await createItem(db, { itemName: "Oil filter", itemCost: 300, itemCharge: 450 });
     await createJobcard(db, {

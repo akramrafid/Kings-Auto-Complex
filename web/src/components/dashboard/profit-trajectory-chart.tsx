@@ -9,13 +9,14 @@ export function ProfitTrajectoryChart({ series }: { series: DashboardMonthPoint[
 
   const summary = useMemo(() => {
     const totalSales = series.reduce((acc, p) => acc + p.sales, 0);
+    const totalDiscounts = series.reduce((acc, p) => acc + p.discounts, 0);
     const totalProfit = series.reduce((acc, p) => acc + p.profit, 0);
     const margin = totalSales > 0 ? (totalProfit / totalSales) * 100 : 0;
     let peak = series[0] ?? null;
     for (const p of series) {
       if (peak && p.profit > peak.profit) peak = p;
     }
-    return { totalSales, totalProfit, margin, peak };
+    return { totalSales, totalDiscounts, totalProfit, margin, peak };
   }, [series]);
 
   const maxAbs = Math.max(1, ...series.map((p) => Math.max(Math.abs(p.profit), p.sales)));
@@ -58,6 +59,15 @@ export function ProfitTrajectoryChart({ series }: { series: DashboardMonthPoint[
             </span>
             <strong style={{ color: "var(--fg-primary)" }}>
               {formatTaka(activePoint ? activePoint.sales : summary.totalSales)}
+            </strong>
+          </div>
+
+          <div title="Discounts given on these sales. Sales are shown after discount.">
+            <span className="mr-1.5" style={{ color: "var(--fg-muted)" }}>
+              Discounts
+            </span>
+            <strong style={{ color: "var(--status-unpaid-fg)" }}>
+              {formatTaka(activePoint ? activePoint.discounts : summary.totalDiscounts)}
             </strong>
           </div>
 
@@ -170,14 +180,14 @@ export function ProfitTrajectoryChart({ series }: { series: DashboardMonthPoint[
               key={point.shortLabel}
               tabIndex={0}
               role="button"
-              aria-label={`${point.shortLabel}: Sales ${formatTaka(point.sales)}, Profit ${formatTaka(point.profit)}`}
+              aria-label={`${point.shortLabel}: Sales ${formatTaka(point.sales)}, Discounts ${formatTaka(point.discounts)}, Profit ${formatTaka(point.profit)}`}
               className="cursor-pointer outline-none"
               onMouseEnter={() => setActiveIndex(idx)}
               onFocus={() => setActiveIndex(idx)}
               onBlur={() => setActiveIndex((prev) => (prev === idx ? null : prev))}
             >
               <title>
-                {`${point.shortLabel}: Sales ${formatTaka(point.sales)}, Profit ${formatTaka(
+                {`${point.shortLabel}: Sales ${formatTaka(point.sales)}, Discounts ${formatTaka(point.discounts)}, Profit ${formatTaka(
                   point.profit
                 )}`}
               </title>
@@ -306,7 +316,7 @@ export function ProfitTrajectoryChart({ series }: { series: DashboardMonthPoint[
               className="cursor-pointer"
             >
               <title>
-                {`${point.shortLabel}: Sales ${formatTaka(point.sales)}, Profit ${formatTaka(
+                {`${point.shortLabel}: Sales ${formatTaka(point.sales)}, Discounts ${formatTaka(point.discounts)}, Profit ${formatTaka(
                   point.profit
                 )}`}
               </title>

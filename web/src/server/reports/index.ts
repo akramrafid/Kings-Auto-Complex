@@ -10,6 +10,12 @@ import {
   toIsoDate,
 } from "@/lib/dates";
 import { addMoney, toDecimal, toMoneyString } from "@/lib/money";
+import {
+  DUE_COLLECTION_SELECT,
+  toDueCollectionItem,
+  type DueCollectionRow,
+  type TodayDueCollectionItem,
+} from "@/server/dues";
 import { getReportRangePrefs } from "@/server/prefs";
 
 export interface DailyStatementRow {
@@ -65,6 +71,8 @@ export interface DashboardMonthPoint {
   label: string;
   shortLabel: string;
   sales: number;
+  /** Given on these sales, in taka; `sales` is already without it. */
+  discounts: number;
   duesReceived: number;
   costs: number;
   salaries: number;
@@ -99,6 +107,7 @@ export interface DashboardData {
     statuses: string[];
     accountHolders: AccountPayHolder[];
   }>;
+  latestDueCollections: TodayDueCollectionItem[];
   latestJobcards: Array<{
     orderId: number;
     orderDate: string;
@@ -530,14 +539,17 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
     latestMemosRaw,
     latestJobcardsRaw,
     zeroStockRaw,
+    latestDueCollectionsRaw,
   ] = await db.batchRead([
     {
       sql: `SELECT
               substr(sale_date, 1, 7) AS ym,
               COALESCE(SUM(sale_total), 0) AS total,
               COALESCE(SUM(CASE WHEN sale_date BETWEEN ? AND ? THEN sale_total ELSE 0 END), 0) AS mtd_total,
-              COALESCE(SUM(CASE WHEN sale_date = ? THEN sale_total ELSE 0 END), 0) AS today_total
-            FROM main_sale
+              COALESCE(SUM(CASE WHEN sale_date = ? THEN sale_total ELSE 0 END), 0) AS today_total,
+              COALESCE(SUM(CAST(m.discount_amount AS REAL)), 0) AS discounts
+            FROM main_sale s
+            LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
             WHERE sale_date BETWEEN ? AND ?
             GROUP BY ym`,
       args: [monthRange.startDate, monthRange.endDate, today, firstStart, lastEnd],
@@ -658,6 +670,10 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
             LIMIT 8`,
       args: [],
     },
+    {
+      sql: `${DUE_COLLECTION_SELECT} ORDER BY p.paid_date DESC, p.id DESC LIMIT 8`,
+      args: [],
+    },
   ]);
 
   type MonthlyAggRow = {
@@ -682,6 +698,7 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
   };
 
   const salesAgg = sumBucket(salesByMonthRaw);
+  const discountsByYm = new Map((salesByMonthRaw ?? []).map((r) => [r.ym, toDecimal(r.discounts as number)]));
   const costsAgg = sumBucket(costsByMonthRaw);
   const salariesAgg = sumBucket(salariesByMonthRaw);
   const duesAgg = sumBucket(duesByMonthRaw);
@@ -713,6 +730,7 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
       label: w.label,
       shortLabel: w.shortLabel,
       sales: sales.toNumber(),
+      discounts: (discountsByYm.get(ym) ?? new Decimal(0)).toNumber(),
       duesReceived: duesReceived.toNumber(),
       costs: costs.toNumber(),
       salaries: salaries.toNumber(),
@@ -784,6 +802,7 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
         .map((h) => h.trim())
         .filter((h): h is AccountPayHolder => isAccountPayHolder(h)),
     })),
+    latestDueCollections: ((latestDueCollectionsRaw ?? []) as unknown as DueCollectionRow[]).map(toDueCollectionItem),
     latestJobcards: latestJobcards.map((j) => ({
       orderId: j.order_id,
       orderDate: j.order_date,

@@ -51,13 +51,13 @@ import type { TodayDueCollectionsSummary } from "@/server/dues";
 import { createServiceAction } from "@/app/actions/catalog";
 import { createSaleMemoAction } from "@/app/actions/sales";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DueCollectionsTable } from "@/components/ui/due-collections-table";
 import { DatePickerField } from "@/components/ui/calendar-range-select";
 import { PaymentStatusSelect } from "@/components/ui/payment-status-select";
 import { PremiumSelect, type PremiumSelectOption } from "@/components/ui/premium-select";
 import { RemoveReasonDialog } from "@/components/ui/remove-reason-dialog";
 import { SaleBillPrintModal } from "@/components/ui/sale-bill-print-modal";
 import type { BillChanges, BillPrintMode, BillSourceRow } from "@/lib/sale-bill";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { useToast } from "@/components/ui/toast";
 import { ServiceDialog, type ServiceOption } from "./service-dialog";
 
@@ -2817,77 +2817,7 @@ export function SaleMemoClient({
               </Link>
             </div>
           </div>
-          <div className="overflow-x-auto">
-            <table className="kac-table">
-              <thead>
-                <tr>
-                  <th>Memo</th>
-                  <th>Vehicle &amp; Mobile</th>
-                  <th>Reference</th>
-                  <th>Added Via</th>
-                  <th>Installment</th>
-                  <th className="text-right">Amount Added</th>
-                  <th className="text-right">Still Due</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeDueCollections.items.map((item) => (
-                  <tr key={item.id}>
-                    <td className="font-mono font-bold text-xs">#{item.memoId}</td>
-                    <td>
-                      <div className="font-semibold text-sm leading-snug">
-                        {item.carName || "—"}
-                        {item.carReg ? (
-                          <span className="font-mono text-xs font-normal ml-1.5" style={{ color: "var(--fg-muted)" }}>
-                            · {item.carReg}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="font-mono text-[11px]" style={{ color: "var(--fg-muted)" }}>
-                        {item.customerMobile || "—"}
-                      </div>
-                    </td>
-                    <td>
-                      {item.referenceName ? (
-                        <span
-                          className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-bold"
-                          style={{
-                            backgroundColor: "var(--gold-soft)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--gold-text)",
-                          }}
-                        >
-                          Ref: {item.referenceName}
-                        </span>
-                      ) : (
-                        <span className="text-xs" style={{ color: "var(--fg-muted)" }}>
-                          Legacy
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <StatusBadge
-                        status={item.paymentMethod}
-                        label={item.accountHolder ? `Accounts Pay · ${item.accountHolder}` : undefined}
-                      />
-                    </td>
-                    <td className="text-xs num whitespace-nowrap">
-                      No. {item.installmentNo} of {formatTaka(item.dueTotal)} due
-                    </td>
-                    <td
-                      className="text-right num font-bold whitespace-nowrap"
-                      style={{ color: "var(--success-fg)" }}
-                    >
-                      +{formatTaka(item.amount)}
-                    </td>
-                    <td className="text-right num text-xs whitespace-nowrap">
-                      {toDecimal(item.remainingAfter).gt(0) ? formatTaka(item.remainingAfter) : "Fully paid"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DueCollectionsTable items={activeDueCollections.items} />
         </section>
       ) : null}
 

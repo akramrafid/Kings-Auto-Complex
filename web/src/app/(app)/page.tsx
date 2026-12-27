@@ -17,6 +17,7 @@ import { requirePageSession } from "@/lib/auth";
 import { formatDateDisplay, todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { formatTaka, toDecimal } from "@/lib/money";
+import type { TodayDueCollectionItem } from "@/server/dues";
 import { getDashboardData } from "@/server/reports";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { InteractiveHoverButton } from "@/components/ui/interactive-hover-button";
@@ -28,6 +29,75 @@ function formatMobileDisplay(raw: string): string {
   const clean = raw.trim();
   if (!clean || clean === "01") return "Walk-in";
   return clean;
+}
+
+function DueCollectedLabel({ due }: { due: TodayDueCollectionItem }) {
+  return (
+    <span className="text-xs font-semibold" style={{ color: "var(--success-fg)" }}>
+      Due collected · {toDecimal(due.remainingAfter).gt(0) ? `${formatTaka(due.remainingAfter)} still due` : "Fully paid"}
+    </span>
+  );
+}
+
+function DueMethodBadge({ due }: { due: TodayDueCollectionItem }) {
+  return (
+    <StatusBadge
+      status={due.paymentMethod}
+      label={due.accountHolder ? `Accounts · ${due.accountHolder}` : undefined}
+    />
+  );
+}
+
+function DueCollectionRow({ due }: { due: TodayDueCollectionItem }) {
+  return (
+    <tr>
+      <td>
+        <span
+          className="inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs font-bold"
+          style={{ backgroundColor: "var(--success-soft)", borderColor: "var(--border-subtle)", color: "var(--success-fg)" }}
+        >
+          #{due.memoId}
+        </span>
+      </td>
+      <td className="num text-xs whitespace-nowrap" style={{ color: "var(--fg-secondary)" }}>
+        {formatDateDisplay(due.paidDate)}
+      </td>
+      <td>
+        <div className="font-semibold leading-snug">{due.carName || "—"}</div>
+        <DueCollectedLabel due={due} />
+      </td>
+      <td className="text-center text-xs" style={{ color: "var(--fg-muted)" }}>—</td>
+      <td>
+        <DueMethodBadge due={due} />
+      </td>
+      <td className="text-right num font-bold whitespace-nowrap" style={{ color: "var(--success-fg)" }}>
+        +{formatTaka(due.amount)}
+      </td>
+    </tr>
+  );
+}
+
+function DueCollectionCard({ due }: { due: TodayDueCollectionItem }) {
+  return (
+    <li className="px-4 py-3.5 space-y-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="min-w-0">
+          <span className="font-mono font-bold text-sm">#{due.memoId}</span>
+          <span className="mx-1.5 opacity-40">·</span>
+          <span className="font-semibold text-sm">{due.carName || "—"}</span>
+        </div>
+        <span className="num font-bold text-sm shrink-0" style={{ color: "var(--success-fg)" }}>
+          +{formatTaka(due.amount)}
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span style={{ color: "var(--fg-muted)" }}>
+          {formatDateDisplay(due.paidDate)} · <DueCollectedLabel due={due} />
+        </span>
+        <DueMethodBadge due={due} />
+      </div>
+    </li>
+  );
 }
 
 export default async function DashboardPage() {
@@ -58,6 +128,14 @@ export default async function DashboardPage() {
     { key: "account", label: "Accounts", amount: toDecimal(data.todayByStatus.account), color: "#2185d5" },
     { key: "unpaid", label: "Unpaid", amount: toDecimal(data.todayByStatus.unpaid), color: "#ef4444" },
   ];
+  // A due payment goes above the first memo that isn't newer than it; older ones have scrolled off the list
+  const memos = data.latestMemos;
+  const recentEntries = memos.flatMap((memo, i) => [
+    ...data.latestDueCollections
+      .filter((due) => memos.findIndex((m) => m.saleDate <= due.paidDate) === i)
+      .map((due) => ({ kind: "due" as const, due })),
+    { kind: "sale" as const, memo },
+  ]);
   const channelSum = channelEntries.reduce((acc, c) => acc.plus(c.amount), toDecimal(0));
 
   return (
@@ -226,14 +304,14 @@ export default async function DashboardPage() {
             <ProfitTrajectoryChart series={data.twelveMonthSeries} />
           </section>
 
-          {/* Recent Sale Memos Ledger */}
+          {/* Recent sales and dues collected */}
           <section className="kac-sheet overflow-hidden">
             <div
               className="px-5 py-3.5 border-b flex items-center justify-between gap-2"
               style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-subtle)" }}
             >
               <div className="flex items-center gap-2.5">
-                <h2 className="text-base font-bold tracking-[-0.015em]">Recent Sale Memos</h2>
+                <h2 className="text-base font-bold tracking-[-0.015em]">Recent Sales &amp; Dues Collected</h2>
                 <span
                   className="inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold num"
                   style={{
@@ -242,7 +320,7 @@ export default async function DashboardPage() {
                     color: "var(--fg-secondary)",
                   }}
                 >
-                  {data.latestMemos.length}
+                  {recentEntries.length}
                 </span>
               </div>
               <Link
@@ -268,14 +346,17 @@ export default async function DashboardPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.latestMemos.length === 0 ? (
+                  {recentEntries.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-10 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
                         No sale memos yet.
                       </td>
                     </tr>
                   ) : (
-                    data.latestMemos.map((memo) => (
+                    recentEntries.map((entry) => {
+                      if (entry.kind === "due") return <DueCollectionRow key={`due-${entry.due.id}`} due={entry.due} />;
+                      const { memo } = entry;
+                      return (
                       <tr key={memo.memoId}>
                         <td>
                           <span
@@ -318,7 +399,8 @@ export default async function DashboardPage() {
                           {formatTaka(memo.totalPaid)}
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -329,12 +411,15 @@ export default async function DashboardPage() {
               className="md:hidden divide-y"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              {data.latestMemos.length === 0 ? (
+              {recentEntries.length === 0 ? (
                 <li className="px-5 py-8 text-center text-sm" style={{ color: "var(--fg-muted)" }}>
                   No sale memos yet.
                 </li>
               ) : (
-                data.latestMemos.map((memo) => (
+                recentEntries.map((entry) => {
+                  if (entry.kind === "due") return <DueCollectionCard key={`due-${entry.due.id}`} due={entry.due} />;
+                  const { memo } = entry;
+                  return (
                   <li key={memo.memoId} className="px-4 py-3.5 space-y-1.5">
                     <div className="flex items-baseline justify-between gap-2">
                       <div className="min-w-0">
@@ -365,7 +450,8 @@ export default async function DashboardPage() {
                       </div>
                     </div>
                   </li>
-                ))
+                  );
+                })
               )}
             </ul>
           </section>

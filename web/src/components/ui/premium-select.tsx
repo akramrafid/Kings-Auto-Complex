@@ -389,7 +389,7 @@ export function PremiumSelect({
                 left: coords.left,
                 width: coords.width,
                 transform: coords.openAbove ? "translateY(-100%)" : undefined,
-                zIndex: 80,
+                zIndex: 95,
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-strong)",
                 boxShadow:

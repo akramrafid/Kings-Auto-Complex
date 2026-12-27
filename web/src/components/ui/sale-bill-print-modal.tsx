@@ -14,6 +14,8 @@ import {
   Trash2,
   X,
 } from "@/components/ui/icons";
+import { PaymentStatusSelect } from "@/components/ui/payment-status-select";
+import { PremiumSelect } from "@/components/ui/premium-select";
 import { ACCOUNT_PAY_HOLDERS, DUE_REFERENCES, type PaymentStatus } from "@/lib/constants";
 import { formatDateDisplay } from "@/lib/dates";
 import { pdfOfJpeg } from "@/lib/invoice-pdf";
@@ -25,7 +27,6 @@ import {
   billTotals,
   buildDraftFromSource,
   formatStatusLabel,
-  STATUS_DISPLAY,
   withBillChanges,
   type BillChanges,
   type BillPrintMode,
@@ -925,46 +926,43 @@ export function SaleBillPrintModal({
                 ) : (
                   <>
                     <div className="flex flex-wrap items-center gap-2 paper:hidden">
-                      <select
-                        aria-label="Payment"
-                        value={draft.paymentStatus}
-                        onChange={(e) => changeStatus(e.target.value as PaymentStatus)}
-                        className="kac-bill-edit text-[13px] font-semibold text-[#111214]"
-                      >
-                        {(Object.keys(STATUS_DISPLAY) as PaymentStatus[])
+                      <div className="w-44">
+                        <label htmlFor="bill-payment" className="sr-only">Payment</label>
+                        <PaymentStatusSelect
+                          id="bill-payment"
+                          value={draft.paymentStatus}
                           // A bill becomes Due on New Sale Memo, with its reference and signed photo
-                          .filter((status) => status !== "due" || activeRow?.paymentStatus === "due")
-                          .map((status) => (
-                            <option key={status} value={status}>
-                              {STATUS_DISPLAY[status]}
-                            </option>
-                          ))}
-                      </select>
+                          exclude={activeRow?.paymentStatus === "due" ? undefined : "due"}
+                          onChange={changeStatus}
+                        />
+                      </div>
                       {draft.paymentStatus === "account" ? (
-                        <select
-                          aria-label="Account holder"
-                          value={draft.accountHolder}
-                          onChange={(e) => setDraft((p) => ({ ...p, accountHolder: e.target.value }))}
-                          className="kac-bill-edit text-[13px] font-semibold text-[#111214]"
-                        >
-                          <option value="">Whose account?</option>
-                          {ACCOUNT_PAY_HOLDERS.map((name) => (
-                            <option key={name}>{name}</option>
-                          ))}
-                        </select>
+                        <div className="w-44">
+                          <label htmlFor="bill-account-holder" className="sr-only">Account holder</label>
+                          <PremiumSelect
+                            id="bill-account-holder"
+                            value={draft.accountHolder}
+                            options={ACCOUNT_PAY_HOLDERS.map((name) => ({ value: name, label: name }))}
+                            placeholder="Whose account?"
+                            compact
+                            minMenuWidth={176}
+                            onChange={(accountHolder) => setDraft((p) => ({ ...p, accountHolder }))}
+                          />
+                        </div>
                       ) : null}
                       {draft.paymentStatus === "due" ? (
-                        <select
-                          aria-label="Reference"
-                          value={draft.dueReference}
-                          onChange={(e) => setDraft((p) => ({ ...p, dueReference: e.target.value }))}
-                          className="kac-bill-edit text-[13px] font-medium text-[#524e47]"
-                        >
-                          {draft.dueReference ? null : <option value="">Reference</option>}
-                          {DUE_REFERENCES.map((name) => (
-                            <option key={name}>{name}</option>
-                          ))}
-                        </select>
+                        <div className="w-44">
+                          <label htmlFor="bill-due-reference" className="sr-only">Reference</label>
+                          <PremiumSelect
+                            id="bill-due-reference"
+                            value={draft.dueReference}
+                            options={DUE_REFERENCES.map((name) => ({ value: name, label: name }))}
+                            placeholder="Reference"
+                            compact
+                            minMenuWidth={176}
+                            onChange={(dueReference) => setDraft((p) => ({ ...p, dueReference }))}
+                          />
+                        </div>
                       ) : null}
                     </div>
                     <div className="hidden paper:block text-[13px] font-semibold text-[#111214]">

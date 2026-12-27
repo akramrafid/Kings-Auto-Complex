@@ -522,6 +522,19 @@ test("enforces Due Reference (4 authorized names) + bill photo upload to unlock 
   await expect(main(page)).toContainText("Ref: Rafsun");
   await expect(main(page)).toContainText("+৳ 2,500.00");
   await expect(main(page)).toContainText("Day Register Total");
+
+  // The Sales Ledger lists it beside the sales, today and in a date range
+  for (const tab of ["today", `range&start=${today()}&end=${today()}`]) {
+    await page.goto(`/sales?tab=${tab}`);
+    const dues = main(page).locator("section", { hasText: "Dues Collected" });
+    await expect(dues.locator("tr", { hasText: "BMW X5 RefDue" })).toContainText("+৳ 2,500.00");
+    await expect(main(page)).toContainText("Total Received:");
+  }
+
+  // The Dashboard's recent list shows the money too
+  await page.goto("/");
+  const collected = main(page).locator("tr", { hasText: "BMW X5 RefDue" }).filter({ hasText: "Due collected · Fully paid" });
+  await expect(collected).toContainText("+৳ 2,500.00");
 });
 
 test("blocks logout until Confirm & Save closes today's counter sheet", async ({ browser }) => {

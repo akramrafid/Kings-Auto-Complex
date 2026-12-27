@@ -338,53 +338,79 @@ export async function getDueBillImage(db: Db, dueId: number): Promise<string | n
   return row?.bill_image || null;
 }
 
+export interface DueCollectionRow {
+  id: number;
+  due_id: number;
+  memo_id: number;
+  car_name: string;
+  car_reg: string;
+  customer_name: string;
+  reference_name: string | null;
+  payment_method: string;
+  account_holder: string | null;
+  amount: string;
+  paid_date: string;
+  installment_no: number;
+  due_total: string;
+  paid_so_far: number;
+}
+
+/** Every payment received on a due, with the sale it belongs to. */
+export const DUE_COLLECTION_SELECT = `SELECT
+  p.id,
+  p.due_id,
+  COALESCE(s.memo_id, 0) AS memo_id,
+  COALESCE(s.car_name, '') AS car_name,
+  COALESCE(s.car_reg, '') AS car_reg,
+  COALESCE(s.customer_name, '') AS customer_name,
+  dm.reference_name,
+  COALESCE(p.payment_method, 'cash') AS payment_method,
+  p.account_holder,
+  CAST(p.amount AS TEXT) AS amount,
+  p.paid_date,
+  (SELECT COUNT(*) FROM app_due_payment q WHERE q.due_id = p.due_id AND q.id <= p.id) AS installment_no,
+  CAST(d.due_total AS TEXT) AS due_total,
+  (SELECT SUM(CAST(q.amount AS REAL)) FROM app_due_payment q WHERE q.due_id = p.due_id AND q.id <= p.id) AS paid_so_far
+ FROM app_due_payment p
+ JOIN main_dues d ON d.due_id = p.due_id
+ JOIN main_sale s ON s.sale_id = d.memo_id_id
+ LEFT JOIN app_due_meta dm ON dm.due_id = d.due_id`;
+
+export function toDueCollectionItem(r: DueCollectionRow): TodayDueCollectionItem {
+  return {
+    id: r.id,
+    dueId: r.due_id,
+    memoId: r.memo_id,
+    carName: r.car_name,
+    carReg: r.car_reg,
+    customerMobile: r.customer_name,
+    referenceName: isDueReference(r.reference_name) ? r.reference_name : null,
+    paymentMethod: normalizeChannel(r.payment_method),
+    accountHolder: isAccountPayHolder(r.account_holder) ? r.account_holder : null,
+    amount: toMoneyString(r.amount),
+    paidDate: r.paid_date,
+    installmentNo: Number(r.installment_no),
+    dueTotal: toMoneyString(r.due_total),
+    remainingAfter: toMoneyString(Decimal.max(0, subMoney(r.due_total, r.paid_so_far))),
+  };
+}
+
 /**
- * Returns all due bills collected into Cash/bKash/Nagad/Card on a given date
- * so New Sale Memo can display them alongside new counter sales for exact
+ * Returns all due bills collected into Cash/bKash/Nagad/Card on a given date (or up to `endDate`)
+ * so New Sale Memo and the Sales Ledger can display them alongside new counter sales for exact
  * end-of-day cash drawer reconciliation.
  */
 export async function listDueCollectionsForDate(
   db: Db,
-  date: string
+  date: string,
+  endDate = date
 ): Promise<TodayDueCollectionsSummary> {
-  const rows = await db.all<{
-    id: number;
-    due_id: number;
-    memo_id: number;
-    car_name: string;
-    car_reg: string;
-    customer_name: string;
-    reference_name: string | null;
-    payment_method: string;
-    account_holder: string | null;
-    amount: string;
-    paid_date: string;
-    installment_no: number;
-    due_total: string;
-    paid_so_far: number;
-  }>(
-    `SELECT
-       p.id,
-       p.due_id,
-       COALESCE(s.memo_id, 0) AS memo_id,
-       COALESCE(s.car_name, '') AS car_name,
-       COALESCE(s.car_reg, '') AS car_reg,
-       COALESCE(s.customer_name, '') AS customer_name,
-       dm.reference_name,
-       COALESCE(p.payment_method, 'cash') AS payment_method,
-       p.account_holder,
-       CAST(p.amount AS TEXT) AS amount,
-       p.paid_date,
-       (SELECT COUNT(*) FROM app_due_payment q WHERE q.due_id = p.due_id AND q.id <= p.id) AS installment_no,
-       CAST(d.due_total AS TEXT) AS due_total,
-       (SELECT SUM(CAST(q.amount AS REAL)) FROM app_due_payment q WHERE q.due_id = p.due_id AND q.id <= p.id) AS paid_so_far
-     FROM app_due_payment p
-     JOIN main_dues d ON d.due_id = p.due_id
-     JOIN main_sale s ON s.sale_id = d.memo_id_id
-     LEFT JOIN app_due_meta dm ON dm.due_id = d.due_id
-     WHERE p.paid_date = ?
-     ORDER BY p.id DESC`,
-    date
+  const rows = await db.all<DueCollectionRow>(
+    `${DUE_COLLECTION_SELECT}
+     WHERE p.paid_date BETWEEN ? AND ?
+     ORDER BY p.paid_date DESC, p.id DESC`,
+    date,
+    endDate
   );
 
   const byChannelDec: Record<DueCollectionChannel, Decimal> = {
@@ -401,22 +427,7 @@ export async function listDueCollectionsForDate(
     const channel = normalizeChannel(r.payment_method);
     byChannelDec[channel] = byChannelDec[channel].plus(amt);
     total = total.plus(amt);
-    return {
-      id: r.id,
-      dueId: r.due_id,
-      memoId: r.memo_id,
-      carName: r.car_name,
-      carReg: r.car_reg,
-      customerMobile: r.customer_name,
-      referenceName: isDueReference(r.reference_name) ? r.reference_name : null,
-      paymentMethod: channel,
-      accountHolder: isAccountPayHolder(r.account_holder) ? r.account_holder : null,
-      amount: toMoneyString(amt),
-      paidDate: r.paid_date,
-      installmentNo: Number(r.installment_no),
-      dueTotal: toMoneyString(r.due_total),
-      remainingAfter: toMoneyString(Decimal.max(0, subMoney(r.due_total, r.paid_so_far))),
-    };
+    return toDueCollectionItem(r);
   });
 
   return {
