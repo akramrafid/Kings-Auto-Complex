@@ -948,3 +948,67 @@ test("dynamically adds and edits services from More services dropdown and extra 
   await expect(row2).toContainText("Full Wash (Sedan), Headlight Polish");
   await expect(row2).toContainText("৳ 1,600.00");
 });
+
+test("supports discounts on Counter Dues (discount-only and Full after discount) and reconciles cash drawer and invoice", async ({ page }) => {
+  await page.goto("/sales/new");
+
+  // Create a ৳ 2,500 Due bill under Karim
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
+  await page.getByLabel("Row 1 Customer Mobile").fill("01722334455");
+  await page.getByLabel("Row 1 Car Name").fill("Toyota Premio DueDisc");
+  await pick(page, "Row 1 Vehicle Color", "Black");
+  await pick(page, "Row 1 Service", /^Regular Polish \(Sedan\)/); // ৳2500
+  await pick(page, "Row 1 Payment Status", /^Due$/);
+  await pick(page, "Row 1 Due Reference", /^Karim$/);
+  await page.getByLabel("Row 1 Due Bill Photo").setInputFiles("public/images/bkash-logo.png");
+  await page.getByRole("button", { name: "Confirm & Save" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm & Save Memo" }).click();
+  await expect(page).toHaveURL("/sales?tab=today");
+
+  // Open Counter Dues -> apply a ৳ 200 discount-only adjustment first
+  await page.goto("/dues");
+  const dueRow = main(page).locator("tr", { hasText: "Toyota Premio DueDisc" });
+  await expect(dueRow).toContainText("৳ 2,500.00");
+  await dueRow.getByLabel(/^Disc ৳/).fill("200");
+  await expect(dueRow).toContainText("Net: ৳ 2,300.00");
+  await dueRow.getByRole("button", { name: "Apply" }).click();
+  await expect(dueRow).toContainText("৳ 2,300.00");
+  await expect(dueRow).toContainText("Disc −৳ 200.00");
+
+  // Now type ৳ 300 discount + click Full -> payment auto-fills 2000.00 ("Full settle"), then Receive
+  await dueRow.getByLabel(/^Disc ৳/).fill("300");
+  await dueRow.getByRole("button", { name: "Full" }).click();
+  await expect(dueRow.getByRole("spinbutton")).toHaveValue("2000.00");
+  await expect(dueRow).toContainText("Full settle");
+  await dueRow.getByRole("button", { name: "Receive" }).click();
+  await expect(dueRow).toHaveCount(0);
+
+  // Appears under Fully Paid with both discount & cash installment recorded
+  await main(page).getByRole("link", { name: "Fully Paid" }).click();
+  const settledRow = main(page).locator("tr", { hasText: "Toyota Premio DueDisc" });
+  await expect(settledRow).toContainText("৳ 2,000.00");
+  await expect(settledRow).toContainText("Disc −৳ 500.00");
+  await expect(main(page)).toContainText("Disc −৳ 200.00");
+  await expect(main(page)).toContainText("Disc −৳ 300.00");
+
+  // New Sale Memo cash drawer shows ONLY actual ৳ 2,000.00 Cash received (plus Disc −৳ 300.00 note)
+  await page.goto("/sales/new");
+  const drawerRow = main(page).locator("tr", { hasText: "Toyota Premio DueDisc" });
+  await expect(drawerRow).toHaveCount(1);
+  await expect(drawerRow).toContainText("+৳ 2,000.00");
+  await expect(drawerRow).toContainText("Disc −৳ 300.00");
+
+  // Sales Ledger shows Due Paid and Print Invoice reconciles Subtotal 2,500 - Discount 500 - Due paid 2,000 = 0
+  await page.goto("/sales?tab=today");
+  const ledgerRow = main(page).locator("table").first().locator("tr", { hasText: "Toyota Premio DueDisc" });
+  await expect(ledgerRow).toContainText("Due Paid");
+  await expect(ledgerRow).toContainText("৳ 2,000.00 due collected");
+  await ledgerRow.getByRole("button", { name: /^Print invoice/ }).click();
+  const invoice = page.getByRole("dialog", { name: /Editable Customer Bill/i });
+  await expect(invoice).toContainText("৳ 2,500.00");
+  await expect(invoice.getByLabel("Discount amount in taka")).toHaveValue("500");
+  await expect(invoice).toContainText("Due paid later");
+  await expect(invoice).toContainText("Total paid");
+  await expect(invoice).toContainText("৳ 2,000.00");
+  await expect(invoice).not.toContainText("Balance due");
+});

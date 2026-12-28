@@ -38,7 +38,7 @@ const globalForDb = globalThis as unknown as {
   __kacInitPromise?: Promise<Db>;
 };
 
-const APP_SCHEMA_VERSION = "v12-salary-period";
+const APP_SCHEMA_VERSION = "v13-due-discount";
 
 const PERF_INDEXES_SQL = `
   CREATE INDEX IF NOT EXISTS idx_kac_sale_date ON main_sale(sale_date, payment_status, sale_total);
@@ -90,6 +90,7 @@ const APP_SCHEMA_SQL = `
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     due_id INTEGER NOT NULL REFERENCES main_dues(due_id) ON DELETE CASCADE,
     amount TEXT NOT NULL,
+    discount_amount TEXT NOT NULL DEFAULT '0',
     paid_date TEXT NOT NULL,
     note TEXT,
     payment_method TEXT NOT NULL DEFAULT 'cash',
@@ -489,6 +490,13 @@ export async function ensureAppSchema(db: Db): Promise<void> {
   }
   try {
     await db.exec("ALTER TABLE app_due_payment ADD COLUMN account_holder TEXT;");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db.exec(
+      "ALTER TABLE app_due_payment ADD COLUMN discount_amount TEXT NOT NULL DEFAULT '0';"
+    );
   } catch {
     // Column already exists
   }

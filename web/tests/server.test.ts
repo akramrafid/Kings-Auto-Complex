@@ -902,6 +902,155 @@ it("adds expenses live via upsertLiveExpenseRow, updates in place, and finalizes
   expect(day.totalAmount).toBe("650.00");
 });
 
+it("applies discounts on dues (discount-only, partial+discount, full settle+discount, and legacy 100% waiver) while reconciling cash drawer, statements, and invoices", async () => {
+  const day1 = "2028-04-01";
+  const day2 = "2028-04-02";
+  const day3 = "2028-04-03";
+  const day4 = "2028-04-04";
+
+  const saved = await createSaleMemo(db, {
+    saleDate: day1,
+    rows: [
+      {
+        staffId: 7,
+        customerMobile: "01711223344",
+        carName: "Ali Haider DueDisc",
+        color: "blue",
+        carReg: "Metro-Ga 15-0001",
+        serviceId: 7,
+        grossTotal: 17500,
+        discountAmount: 0,
+        amountPaid: 0,
+        paymentStatus: "unpaid",
+      },
+    ],
+  });
+  const dueId = saved.dueIds[0]!;
+
+  // Validation guards
+  expect((await collectDuePayment(db, { dueId, amount: 0, discount: 0, today: day2 })).ok).toBe(false);
+  expect((await collectDuePayment(db, { dueId, amount: 0, discount: -50, today: day2 })).ok).toBe(false);
+  expect((await collectDuePayment(db, { dueId, amount: 0, discount: 17501, today: day2 })).ok).toBe(false);
+  expect((await collectDuePayment(db, { dueId, amount: 17000, discount: 600, today: day2 })).ok).toBe(false);
+
+  // Day 2: Discount-only (৳ 500 discount, ৳ 0 cash) -> reduces due to ৳ 17,000 without adding fake cash
+  const discOnly = await collectDuePayment(db, { dueId, amount: 0, discount: 500, today: day2 });
+  expect(discOnly).toMatchObject({
+    ok: true,
+    newDueTotal: "17000.00",
+    newReceived: "0.00",
+    newRemaining: "17000.00",
+    discountApplied: "500.00",
+  });
+  expect((await listDueCollectionsForDate(db, day2)).items).toHaveLength(0);
+  const stmtDay2 = await getMonthlyStatement(db, { startDate: day2, endDate: day2, today: day2 });
+  expect(stmtDay2.grandDueReceivedTotal).toBe("0.00");
+  expect(stmtDay2.rows).toHaveLength(0);
+
+  // Day 3: Partial payment + discount (৳ 10,000 bKash + ৳ 200 discount) -> ৳ 6,800 remains
+  const partWithDisc = await collectDuePayment(db, {
+    dueId,
+    amount: 10000,
+    discount: 200,
+    today: day3,
+    paymentMethod: "bkash",
+  });
+  expect(partWithDisc).toMatchObject({
+    ok: true,
+    newDueTotal: "16800.00",
+    newReceived: "10000.00",
+    newRemaining: "6800.00",
+    discountApplied: "200.00",
+  });
+
+  // Day 4: Final settlement with discount (৳ 6,500 Cash + ৳ 300 discount) -> ৳ 0 remains, Fully Paid!
+  const finalSettle = await collectDuePayment(db, {
+    dueId,
+    amount: 6500,
+    discount: 300,
+    today: day4,
+    paymentMethod: "cash",
+  });
+  expect(finalSettle).toMatchObject({
+    ok: true,
+    newDueTotal: "16500.00",
+    newReceived: "16500.00",
+    newRemaining: "0.00",
+    discountApplied: "300.00",
+  });
+
+  // Leaves Outstanding and appears under Fully Paid with full history & exact discount totals
+  expect((await listDues(db, { query: "Ali Haider DueDisc" })).items).toHaveLength(0);
+  const paidList = await listDues(db, { query: "Ali Haider DueDisc", fullyPaid: true });
+  expect(paidList.items).toHaveLength(1);
+  expect(paidList.items[0]).toMatchObject({
+    dueTotal: "16500.00",
+    dueReceived: "16500.00",
+    remaining: "0.00",
+    dueDiscount: "1000.00",
+    discountAmount: "1000.00",
+    grossTotal: "17500.00",
+  });
+
+  // Cash drawer collections reconcile exact actual cash received and historical balances after each step
+  const day3Col = await listDueCollectionsForDate(db, day3);
+  expect(day3Col.totalAmount).toBe("10000.00");
+  expect(day3Col.items[0]).toMatchObject({
+    installmentNo: 1,
+    amount: "10000.00",
+    discountAmount: "200.00",
+    remainingAfter: "6800.00",
+  });
+  const day4Col = await listDueCollectionsForDate(db, day4);
+  expect(day4Col.totalAmount).toBe("6500.00");
+  expect(day4Col.items[0]).toMatchObject({
+    installmentNo: 2,
+    amount: "6500.00",
+    discountAmount: "300.00",
+    remainingAfter: "0.00",
+  });
+
+  // Monthly Statement counts ONLY real cash collected (10,000 + 6,500 = 16,500), never the 1,000 discount
+  const stmt = await getMonthlyStatement(db, { startDate: day1, endDate: day4, today: day4 });
+  expect(stmt.grandDueReceivedTotal).toBe("16500.00");
+  expect(stmt.monthlyProfit).toBe("16500.00");
+
+  // Sales Ledger & Invoice source sees exact gross (17,500), total discount (1,000), dueTotal (16,500), dueReceived (16,500)
+  const ledger = await listSalesRange(db, { startDate: day1, endDate: day1 });
+  expect(ledger.items[0]).toMatchObject({
+    grossTotal: "17500.00",
+    discountAmount: "1000.00",
+    dueTotal: "16500.00",
+    dueReceived: "16500.00",
+  });
+
+  // Legacy due without app_sale_meta: 100% discount waiver creates app_sale_meta and moves to Fully Paid
+  const legacySale = await createSaleMemo(db, {
+    saleDate: day1,
+    rows: [
+      {
+        staffId: 7,
+        customerMobile: "01",
+        carName: "Legacy Waive Car",
+        color: "silver",
+        carReg: "",
+        serviceId: 7,
+        grossTotal: 500,
+        discountAmount: 0,
+        amountPaid: 0,
+        paymentStatus: "unpaid",
+      },
+    ],
+  });
+  await db.run("DELETE FROM app_sale_meta WHERE sale_id = ?", legacySale.saleIds[0]!);
+  const waived = await collectDuePayment(db, { dueId: legacySale.dueIds[0]!, amount: 0, discount: 500, today: day4 });
+  expect(waived).toMatchObject({ ok: true, newDueTotal: "0.00", newReceived: "0.00", newRemaining: "0.00" });
+  expect((await listDues(db, { query: "Legacy Waive Car" })).items).toHaveLength(0);
+  const waivedPaid = await listDues(db, { query: "Legacy Waive Car", fullyPaid: true });
+  expect(waivedPaid.items).toHaveLength(1);
+  expect(waivedPaid.items[0]).toMatchObject({ grossTotal: "500.00", discountAmount: "500.00", dueDiscount: "500.00" });
+});
+
 it("undoes a half-finished save, and refuses to start on a missing database", async () => {
   const before = await count("main_cost");
   await expect(

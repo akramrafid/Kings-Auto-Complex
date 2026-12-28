@@ -4,6 +4,7 @@ import { useSave } from "@/lib/form-guards";
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Decimal from "decimal.js";
 import {
   AlertTriangle,
   Banknote,
@@ -127,13 +128,23 @@ const CHANNEL_OPTIONS: PremiumSelectOption[] = DUE_COLLECTION_CHANNELS.map((ch) 
 
 const HOLDER_OPTIONS: PremiumSelectOption[] = ACCOUNT_PAY_HOLDERS.map((name) => ({ value: name, label: name }));
 
-/** Oldest payment first, each with what was still owed after it. */
+/** Oldest payment/discount first, each with its installment number and what was still owed after it. */
 function withBalances(due: DueRecord) {
-  const paid = [...due.payments].sort((a, b) => a.id - b.id);
-  return paid.map((p, i) => ({
-    ...p,
-    balance: toDecimal(due.dueTotal).minus(addMoney(...paid.slice(0, i + 1).map((q) => q.amount))),
-  }));
+  const entries = [...due.payments].sort((a, b) => a.id - b.id);
+  const originalTotal = toDecimal(due.dueTotal).plus(toDecimal(due.dueDiscount));
+  let settled = new Decimal(0);
+  let installmentCount = 0;
+  return entries.map((p) => {
+    const paid = toDecimal(p.amount);
+    const disc = toDecimal(p.discountAmount);
+    settled = settled.plus(paid).plus(disc);
+    const installmentNo = paid.gt(0) ? ++installmentCount : null;
+    return {
+      ...p,
+      installmentNo,
+      balance: Decimal.max(0, originalTotal.minus(settled)),
+    };
+  });
 }
 
 const EXPOSURE_COLORS: Record<string, string> = {
@@ -166,6 +177,7 @@ export function DuesTableClient({
   const { toast } = useToast();
   const [activeReference, setActiveReference] = useState<ReferenceFilter>(initialReference);
   const [amounts, setAmounts] = useState<Record<number, string>>({});
+  const [discounts, setDiscounts] = useState<Record<number, string>>({});
   const [channels, setChannels] = useState<Record<number, DueCollectionChannel>>({});
   const [holders, setHolders] = useState<Record<number, AccountPayHolder>>({});
   const canCollect = !readOnly && !fullyPaid;
@@ -343,23 +355,62 @@ export function DuesTableClient({
     return { segments, sum };
   }, [referenceSummaries, legacySummary]);
 
+  const handleDiscountChange = (due: DueRecord, raw: string) => {
+    if (raw !== "" && !/^\d*(\.\d{0,2})?$/.test(raw)) return;
+    const remDec = toDecimal(due.remaining);
+    const prevDisc = Decimal.max(0, toDecimal(discounts[due.dueId] ?? ""));
+    const nextDisc = Decimal.max(0, toDecimal(raw));
+    setDiscounts((prev) => ({ ...prev, [due.dueId]: raw }));
+
+    const currentAmtRaw = amounts[due.dueId]?.trim() ?? "";
+    if (currentAmtRaw) {
+      const currentAmt = toDecimal(currentAmtRaw);
+      const prevFull = Decimal.max(0, remDec.minus(prevDisc));
+      if (currentAmt.eq(prevFull) || currentAmt.eq(remDec)) {
+        const nextFull = Decimal.max(0, remDec.minus(nextDisc));
+        setAmounts((prev) => ({
+          ...prev,
+          [due.dueId]: nextFull.gt(0) ? nextFull.toFixed(2) : "",
+        }));
+      }
+    }
+  };
+
   const handleCollect = (due: DueRecord) => {
-    const raw = amounts[due.dueId]?.trim() ?? "";
-    const parsed = toDecimal(raw);
-    if (!raw || parsed.lte(0)) {
-      toast("Enter a payment amount greater than ৳ 0.00.", "error");
+    const rawAmt = amounts[due.dueId]?.trim() ?? "";
+    const rawDisc = discounts[due.dueId]?.trim() ?? "";
+    const parsedAmt = rawAmt ? toDecimal(rawAmt) : new Decimal(0);
+    const parsedDisc = rawDisc ? toDecimal(rawDisc) : new Decimal(0);
+    const remDec = toDecimal(due.remaining);
+
+    if (parsedAmt.lt(0) || parsedDisc.lt(0)) {
+      toast("Payment and discount amounts cannot be negative.", "error");
       return;
     }
-    if (parsed.gt(toDecimal(due.remaining))) {
-      toast(`Amount cannot exceed remaining balance (${formatTaka(due.remaining)}).`, "error");
+    if (parsedAmt.lte(0) && parsedDisc.lte(0)) {
+      toast("Enter a payment amount or discount greater than ৳ 0.00.", "error");
+      return;
+    }
+    if (parsedDisc.gt(remDec)) {
+      toast(`Discount cannot exceed remaining balance (${formatTaka(due.remaining)}).`, "error");
+      return;
+    }
+    if (parsedAmt.plus(parsedDisc).gt(remDec)) {
+      toast(
+        parsedDisc.gt(0)
+          ? `Payment + discount cannot exceed remaining balance (${formatTaka(due.remaining)}).`
+          : `Amount cannot exceed remaining balance (${formatTaka(due.remaining)}).`,
+        "error"
+      );
       return;
     }
 
     const paymentMethod = channels[due.dueId] ?? "cash";
     const channelLabel =
       DUE_COLLECTION_CHANNELS.find((c) => c.value === paymentMethod)?.label ?? "Cash";
-    const accountHolder = paymentMethod === "account" ? (holders[due.dueId] ?? null) : null;
-    if (paymentMethod === "account" && !accountHolder) {
+    const accountHolder =
+      parsedAmt.gt(0) && paymentMethod === "account" ? (holders[due.dueId] ?? null) : null;
+    if (parsedAmt.gt(0) && paymentMethod === "account" && !accountHolder) {
       toast("Select whose account received payment (Rafsun, Ikti, Karim, or Hamid).", "error");
       document.getElementById(`due-holder-${due.dueId}`)?.focus();
       return;
@@ -370,7 +421,8 @@ export function DuesTableClient({
       setPendingId(null);
       const res = await collectDueAction({
         dueId: due.dueId,
-        amount: Number(parsed.toFixed(2)),
+        amount: Number(parsedAmt.toFixed(2)),
+        discount: Number(parsedDisc.toFixed(2)),
         paymentMethod,
         accountHolder,
       });
@@ -379,14 +431,29 @@ export function DuesTableClient({
         return;
       }
       setAmounts((prev) => ({ ...prev, [due.dueId]: "" }));
-      toast(
-        `Added ${formatTaka(parsed)} to ${channelLabel} (Memo #${due.memoId} — shown on New Sale Memo). ${
-          toDecimal(res.newRemaining).gt(0)
-            ? `${formatTaka(res.newRemaining)} stays due.`
-            : "This due is now fully paid. Its installments stay under Fully Paid."
-        }`,
-        "success"
-      );
+      setDiscounts((prev) => ({ ...prev, [due.dueId]: "" }));
+
+      const settledMsg = toDecimal(res.newRemaining).gt(0)
+        ? `${formatTaka(res.newRemaining)} stays due.`
+        : "This due is now fully settled and moved to Fully Paid.";
+
+      if (parsedAmt.gt(0) && parsedDisc.gt(0)) {
+        toast(
+          `Added ${formatTaka(parsedAmt)} to ${channelLabel} with ${formatTaka(parsedDisc)} discount (Memo #${due.memoId} — shown on New Sale Memo). ${settledMsg}`,
+          "success"
+        );
+      } else if (parsedDisc.gt(0)) {
+        toast(`Applied ${formatTaka(parsedDisc)} discount on Memo #${due.memoId}. ${settledMsg}`, "success");
+      } else {
+        toast(
+          `Added ${formatTaka(parsedAmt)} to ${channelLabel} (Memo #${due.memoId} — shown on New Sale Memo). ${
+            toDecimal(res.newRemaining).gt(0)
+              ? `${formatTaka(res.newRemaining)} stays due.`
+              : "This due is now fully paid. Its installments stay under Fully Paid."
+          }`,
+          "success"
+        );
+      }
       router.refresh();
     });
   };
@@ -763,8 +830,16 @@ export function DuesTableClient({
                 visibleItems.map((due) => {
                   const isBusy = pendingId === due.dueId;
                   const val = amounts[due.dueId] ?? "";
+                  const discVal = discounts[due.dueId] ?? "";
+                  const remDec = toDecimal(due.remaining);
+                  const discDec = Decimal.max(0, toDecimal(discVal));
+                  const payDec = Decimal.max(0, toDecimal(val));
+                  const maxPayable = Decimal.max(0, remDec.minus(discDec));
+                  const afterTotal = remDec.minus(payDec).minus(discDec);
+                  const discountOnly = discDec.gt(0) && payDec.lte(0);
                   const ch = channels[due.dueId] ?? "cash";
                   const installments = withBalances(due);
+                  const paidInstallmentCount = due.payments.filter((p) => toDecimal(p.amount).gt(0)).length;
                   const mobile = formatMobileCell(due.customerMobile);
                   const carTitle = due.carName?.trim() || "Walk-in vehicle";
 
@@ -878,6 +953,11 @@ export function DuesTableClient({
 
                         <td className="text-right num font-medium align-middle whitespace-nowrap">
                           <div>{formatTaka(due.dueTotal)}</div>
+                          {toDecimal(due.dueDiscount).gt(0) ? (
+                            <div className="text-[10.5px] font-semibold" style={{ color: "var(--gold-text)" }}>
+                              Disc −{formatTaka(due.dueDiscount)}
+                            </div>
+                          ) : null}
                           {due.grossTotal &&
                           toDecimal(due.grossTotal).gt(toDecimal(due.dueTotal)) ? (
                             <div className="text-[10.5px]" style={{ color: "var(--fg-muted)" }}>
@@ -891,9 +971,9 @@ export function DuesTableClient({
                           style={{ color: "var(--success-fg)" }}
                         >
                           <div className="font-semibold">{formatTaka(due.dueReceived)}</div>
-                          {due.payments.length > 0 ? (
+                          {paidInstallmentCount > 0 ? (
                             <div className="text-[11px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
-                              {due.payments.length} installment{due.payments.length === 1 ? "" : "s"}
+                              {paidInstallmentCount} installment{paidInstallmentCount === 1 ? "" : "s"}
                             </div>
                           ) : null}
                         </td>
@@ -922,96 +1002,147 @@ export function DuesTableClient({
                         {canCollect ? (
                           <td className="align-middle">
                             <form
-                              className="flex items-center gap-1.5 flex-nowrap"
+                              className="space-y-1.5"
                               onSubmit={(e) => {
                                 e.preventDefault();
                                 handleCollect(due);
                               }}
                             >
-                              <div className="flex items-center shrink-0">
-                                <label htmlFor={`due-pay-${due.dueId}`} className="sr-only">
-                                  Amount received for due #{due.dueId}
-                                </label>
-                                <input
-                                  id={`due-pay-${due.dueId}`}
-                                  type="number"
-                                  min="0.01"
-                                  max={due.remaining}
-                                  step="0.01"
-                                  value={val}
-                                  onChange={(e) =>
-                                    setAmounts((prev) => ({
-                                      ...prev,
-                                      [due.dueId]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder="Any ৳"
-                                  title={`Any amount up to ${formatTaka(due.remaining)}. The rest stays due.`}
-                                  className="kac-input kac-input-compact num w-[4.3rem] px-2 text-right rounded-r-none border-r-0"
-                                />
+                              <div className="flex items-center gap-1.5 flex-nowrap">
+                                <div className="flex items-center shrink-0">
+                                  <label htmlFor={`due-pay-${due.dueId}`} className="sr-only">
+                                    Amount received for due #{due.dueId}
+                                  </label>
+                                  <input
+                                    id={`due-pay-${due.dueId}`}
+                                    type="number"
+                                    min={discDec.gt(0) ? "0" : "0.01"}
+                                    max={maxPayable.toFixed(2)}
+                                    step="0.01"
+                                    value={val}
+                                    onChange={(e) =>
+                                      setAmounts((prev) => ({
+                                        ...prev,
+                                        [due.dueId]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="Any ৳"
+                                    title={`Any amount up to ${formatTaka(maxPayable)}. The rest stays due.`}
+                                    className="kac-input kac-input-compact num w-[4.3rem] px-2 text-right rounded-r-none border-r-0"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setAmounts((prev) => ({
+                                        ...prev,
+                                        [due.dueId]: maxPayable.gt(0) ? maxPayable.toFixed(2) : "",
+                                      }))
+                                    }
+                                    className="kac-btn kac-btn-secondary kac-btn-sm rounded-l-none px-1.5 h-[34px] text-[11px] font-bold"
+                                    title={
+                                      discDec.gt(0)
+                                        ? `Fill remaining after discount (${formatTaka(maxPayable)})`
+                                        : "Fill full remaining balance"
+                                    }
+                                  >
+                                    Full
+                                  </button>
+                                </div>
+
+                                <div className="w-[8.1rem] shrink-0 space-y-1">
+                                  <label htmlFor={`due-ch-${due.dueId}`} className="sr-only">
+                                    Payment channel for due #{due.dueId}
+                                  </label>
+                                  <PremiumSelect
+                                    id={`due-ch-${due.dueId}`}
+                                    value={ch}
+                                    options={CHANNEL_OPTIONS}
+                                    compact
+                                    minMenuWidth={160}
+                                    onChange={(nextCh) =>
+                                      setChannels((prev) => ({
+                                        ...prev,
+                                        [due.dueId]: nextCh as DueCollectionChannel,
+                                      }))
+                                    }
+                                  />
+                                  {ch === "account" ? (
+                                    <>
+                                      <label htmlFor={`due-holder-${due.dueId}`} className="sr-only">
+                                        Whose account received due #{due.dueId}
+                                      </label>
+                                      <PremiumSelect
+                                        id={`due-holder-${due.dueId}`}
+                                        value={holders[due.dueId] ?? ""}
+                                        options={HOLDER_OPTIONS}
+                                        placeholder="Whose account?"
+                                        compact
+                                        minMenuWidth={160}
+                                        onChange={(name) => {
+                                          if (isAccountPayHolder(name)) {
+                                            setHolders((prev) => ({ ...prev, [due.dueId]: name }));
+                                          }
+                                        }}
+                                      />
+                                    </>
+                                  ) : null}
+                                </div>
+
                                 <button
-                                  type="button"
-                                  onClick={() =>
-                                    setAmounts((prev) => ({
-                                      ...prev,
-                                      [due.dueId]: due.remaining,
-                                    }))
+                                  type="submit"
+                                  disabled={isBusy}
+                                  className="kac-btn kac-btn-primary kac-btn-sm h-[34px] px-2.5 whitespace-nowrap shrink-0"
+                                  title={
+                                    discountOnly
+                                      ? "Apply discount to reduce this due without collecting cash"
+                                      : "Receive payment and showcase on today's New Sale Memo register"
                                   }
-                                  className="kac-btn kac-btn-secondary kac-btn-sm rounded-l-none px-1.5 h-[34px] text-[11px] font-bold"
-                                  title="Fill full remaining balance"
                                 >
-                                  Full
+                                  <HandCoins className="h-3.5 w-3.5" />
+                                  {isBusy ? "..." : discountOnly ? "Apply" : "Receive"}
                                 </button>
                               </div>
 
-                              <div className="w-[8.1rem] shrink-0 space-y-1">
-                                <label htmlFor={`due-ch-${due.dueId}`} className="sr-only">
-                                  Payment channel for due #{due.dueId}
-                                </label>
-                                <PremiumSelect
-                                  id={`due-ch-${due.dueId}`}
-                                  value={ch}
-                                  options={CHANNEL_OPTIONS}
-                                  compact
-                                  minMenuWidth={160}
-                                  onChange={(nextCh) =>
-                                    setChannels((prev) => ({
-                                      ...prev,
-                                      [due.dueId]: nextCh as DueCollectionChannel,
-                                    }))
-                                  }
-                                />
-                                {ch === "account" ? (
-                                  <>
-                                    <label htmlFor={`due-holder-${due.dueId}`} className="sr-only">
-                                      Whose account received due #{due.dueId}
-                                    </label>
-                                    <PremiumSelect
-                                      id={`due-holder-${due.dueId}`}
-                                      value={holders[due.dueId] ?? ""}
-                                      options={HOLDER_OPTIONS}
-                                      placeholder="Whose account?"
-                                      compact
-                                      minMenuWidth={160}
-                                      onChange={(name) => {
-                                        if (isAccountPayHolder(name)) {
-                                          setHolders((prev) => ({ ...prev, [due.dueId]: name }));
-                                        }
-                                      }}
-                                    />
-                                  </>
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <div className="flex items-center gap-1.5">
+                                  <label
+                                    htmlFor={`due-disc-${due.dueId}`}
+                                    className="font-semibold shrink-0"
+                                    style={{ color: "var(--fg-secondary)" }}
+                                  >
+                                    Disc ৳<span className="sr-only"> for due #{due.dueId}</span>
+                                  </label>
+                                  <input
+                                    id={`due-disc-${due.dueId}`}
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={discVal}
+                                    onChange={(e) => handleDiscountChange(due, e.target.value)}
+                                    placeholder="0"
+                                    title={`Optional discount in Taka up to ${formatTaka(due.remaining)}`}
+                                    className="kac-input kac-input-compact num w-[4.8rem] !h-7 px-2 text-right text-xs"
+                                  />
+                                </div>
+                                {discDec.gt(0) ? (
+                                  afterTotal.lt(0) ? (
+                                    <span className="font-semibold num" style={{ color: "var(--danger-fg)" }}>
+                                      Exceeds due
+                                    </span>
+                                  ) : afterTotal.eq(0) ? (
+                                    <span className="font-semibold num" style={{ color: "var(--success-fg)" }}>
+                                      Full settle
+                                    </span>
+                                  ) : payDec.gt(0) ? (
+                                    <span className="font-medium num" style={{ color: "var(--fg-secondary)" }}>
+                                      {formatTaka(afterTotal)} left
+                                    </span>
+                                  ) : (
+                                    <span className="font-medium num" style={{ color: "var(--gold-text)" }}>
+                                      Net: {formatTaka(maxPayable)}
+                                    </span>
+                                  )
                                 ) : null}
                               </div>
-
-                              <button
-                                type="submit"
-                                disabled={isBusy}
-                                className="kac-btn kac-btn-primary kac-btn-sm h-[34px] px-2.5 whitespace-nowrap shrink-0"
-                                title="Receive payment and showcase on today's New Sale Memo register"
-                              >
-                                <HandCoins className="h-3.5 w-3.5" />
-                                {isBusy ? "..." : "Receive"}
-                              </button>
                             </form>
                           </td>
                         ) : null}
@@ -1029,30 +1160,51 @@ export function DuesTableClient({
                             >
                               <History className="h-3 w-3" aria-hidden="true" />
                               Installments on this {formatTaka(due.dueTotal)} due
+                              {toDecimal(due.dueDiscount).gt(0)
+                                ? ` (after ${formatTaka(due.dueDiscount)} discount)`
+                                : ""}
                             </div>
                             <ol className="space-y-1.5 text-xs">
-                              {installments.map((p, i) => (
-                                <li key={p.id} className="flex flex-wrap items-center gap-3 num">
-                                  <span className="font-semibold">Installment {i + 1}</span>
-                                  <span style={{ color: "var(--fg-muted)" }}>
-                                    {formatDateDisplay(p.paidDate)}
-                                  </span>
-                                  <span
-                                    className="font-semibold"
-                                    style={{ color: "var(--success-fg)" }}
-                                  >
-                                    +{formatTaka(p.amount)}
-                                  </span>
-                                  <StatusBadge
-                                    status={p.paymentMethod}
-                                    label={p.accountHolder ? `Accounts Pay · ${p.accountHolder}` : undefined}
-                                  />
-                                  <span>{formatTaka(p.balance)} left</span>
-                                  {p.note ? (
-                                    <span style={{ color: "var(--fg-secondary)" }}>{p.note}</span>
-                                  ) : null}
-                                </li>
-                              ))}
+                              {installments.map((p) => {
+                                const hasPayment = toDecimal(p.amount).gt(0);
+                                const hasDiscount = toDecimal(p.discountAmount).gt(0);
+                                return (
+                                  <li key={p.id} className="flex flex-wrap items-center gap-3 num">
+                                    <span className="font-semibold">
+                                      {p.installmentNo !== null ? `Installment ${p.installmentNo}` : "Discount"}
+                                    </span>
+                                    <span style={{ color: "var(--fg-muted)" }}>
+                                      {formatDateDisplay(p.paidDate)}
+                                    </span>
+                                    {hasPayment ? (
+                                      <span
+                                        className="font-semibold"
+                                        style={{ color: "var(--success-fg)" }}
+                                      >
+                                        +{formatTaka(p.amount)}
+                                      </span>
+                                    ) : null}
+                                    {hasDiscount ? (
+                                      <span
+                                        className="font-semibold"
+                                        style={{ color: "var(--gold-text)" }}
+                                      >
+                                        Disc −{formatTaka(p.discountAmount)}
+                                      </span>
+                                    ) : null}
+                                    {hasPayment ? (
+                                      <StatusBadge
+                                        status={p.paymentMethod}
+                                        label={p.accountHolder ? `Accounts Pay · ${p.accountHolder}` : undefined}
+                                      />
+                                    ) : null}
+                                    <span>{formatTaka(p.balance)} left</span>
+                                    {p.note ? (
+                                      <span style={{ color: "var(--fg-secondary)" }}>{p.note}</span>
+                                    ) : null}
+                                  </li>
+                                );
+                              })}
                             </ol>
                           </td>
                         </tr>

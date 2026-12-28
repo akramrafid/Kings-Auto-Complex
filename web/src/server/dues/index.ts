@@ -13,6 +13,7 @@ import { subMoney, toDecimal, toMoneyNumber, toMoneyString } from "@/lib/money";
 export interface DuePaymentLog {
   id: number;
   amount: string;
+  discountAmount: string;
   paidDate: string;
   paymentMethod: DueCollectionChannel;
   accountHolder: AccountPayHolder | null;
@@ -33,6 +34,8 @@ export interface DueRecord {
   staffName: string;
   grossTotal: string | null;
   discountAmount: string | null;
+  /** Discount given on this due across installments/adjustments. */
+  dueDiscount: string;
   referenceName: DueReference | null;
   hasBillImage: boolean;
   /** Left out of the fully paid list, which would be too large with every photo in it. */
@@ -60,6 +63,7 @@ export interface TodayDueCollectionItem {
   paymentMethod: DueCollectionChannel;
   accountHolder: AccountPayHolder | null;
   amount: string;
+  discountAmount: string;
   paidDate: string;
   /** 1 for the first payment on this due, 2 for the second, and so on. */
   installmentNo: number;
@@ -105,7 +109,7 @@ export async function listDues(
   const refFilter = options?.reference ?? "all";
   const fullyPaid = Boolean(options?.fullyPaid);
   const pendingClause = fullyPaid
-    ? "CAST(d.due_received AS REAL) > 0 AND CAST(d.due_received AS REAL) >= CAST(d.due_total AS REAL)"
+    ? "(CAST(d.due_received AS REAL) > 0 OR EXISTS (SELECT 1 FROM app_due_payment p WHERE p.due_id = d.due_id AND CAST(COALESCE(p.discount_amount, '0') AS REAL) > 0)) AND CAST(d.due_received AS REAL) >= CAST(d.due_total AS REAL)"
     : options?.pendingOnly
       ? "CAST(d.due_total AS REAL) > 0 AND CAST(d.due_received AS REAL) < CAST(d.due_total AS REAL)"
       : "CAST(d.due_total AS REAL) > CAST(d.due_received AS REAL)";
@@ -154,7 +158,8 @@ export async function listDues(
       args: [query, query, query, query, query, query],
     },
     {
-      sql: `SELECT id, due_id, amount, paid_date, COALESCE(payment_method, 'cash') AS payment_method,
+      sql: `SELECT id, due_id, amount, COALESCE(discount_amount, '0') AS discount_amount,
+                   paid_date, COALESCE(payment_method, 'cash') AS payment_method,
                    account_holder, COALESCE(note, '') AS note
             FROM app_due_payment
             ORDER BY paid_date DESC, id DESC`,
@@ -203,6 +208,7 @@ export async function listDues(
     id: number;
     due_id: number;
     amount: string;
+    discount_amount: string;
     paid_date: string;
     payment_method: string;
     account_holder: string | null;
@@ -224,11 +230,17 @@ export async function listDues(
   }
 
   const paymentsByDue = new Map<number, DuePaymentLog[]>();
+  const dueDiscountByDue = new Map<number, Decimal>();
   for (const p of paymentRows) {
     const arr = paymentsByDue.get(p.due_id) ?? [];
+    const disc = Decimal.max(0, toDecimal(p.discount_amount));
+    if (disc.gt(0)) {
+      dueDiscountByDue.set(p.due_id, (dueDiscountByDue.get(p.due_id) ?? new Decimal(0)).plus(disc));
+    }
     arr.push({
       id: p.id,
       amount: toMoneyString(p.amount),
+      discountAmount: toMoneyString(disc),
       paidDate: p.paid_date,
       paymentMethod: normalizeChannel(p.payment_method),
       accountHolder: isAccountPayHolder(p.account_holder) ? p.account_holder : null,
@@ -273,6 +285,7 @@ export async function listDues(
       staffName: multiStaff && multiStaff.length > 0 ? multiStaff.join(", ") : r.stuff_name,
       grossTotal: r.gross_total ? toMoneyString(r.gross_total) : null,
       discountAmount: r.discount_amount ? toMoneyString(r.discount_amount) : null,
+      dueDiscount: toMoneyString(dueDiscountByDue.get(r.due_id) ?? 0),
       referenceName: refName,
       hasBillImage: Boolean(r.has_bill_image),
       billImage: r.bill_image || null,
@@ -325,6 +338,7 @@ function priorPayment(due: {
     {
       id: 0,
       amount: toMoneyString(due.due_received),
+      discountAmount: "0.00",
       paidDate: due.due_received_date?.trim() || due.due_date,
       paymentMethod: "cash",
       accountHolder: null,
@@ -349,10 +363,12 @@ export interface DueCollectionRow {
   payment_method: string;
   account_holder: string | null;
   amount: string;
+  discount_amount: string;
   paid_date: string;
   installment_no: number;
   due_total: string;
-  paid_so_far: number;
+  total_due_discount: number;
+  settled_so_far: number;
 }
 
 /** Every payment received on a due, with the sale it belongs to. */
@@ -367,16 +383,20 @@ export const DUE_COLLECTION_SELECT = `SELECT
   COALESCE(p.payment_method, 'cash') AS payment_method,
   p.account_holder,
   CAST(p.amount AS TEXT) AS amount,
+  COALESCE(p.discount_amount, '0') AS discount_amount,
   p.paid_date,
-  (SELECT COUNT(*) FROM app_due_payment q WHERE q.due_id = p.due_id AND q.id <= p.id) AS installment_no,
+  (SELECT COUNT(*) FROM app_due_payment q WHERE q.due_id = p.due_id AND CAST(q.amount AS REAL) > 0 AND q.id <= p.id) AS installment_no,
   CAST(d.due_total AS TEXT) AS due_total,
-  (SELECT SUM(CAST(q.amount AS REAL)) FROM app_due_payment q WHERE q.due_id = p.due_id AND q.id <= p.id) AS paid_so_far
+  COALESCE((SELECT SUM(CAST(COALESCE(q.discount_amount, '0') AS REAL)) FROM app_due_payment q WHERE q.due_id = p.due_id), 0) AS total_due_discount,
+  COALESCE((SELECT SUM(CAST(q.amount AS REAL) + CAST(COALESCE(q.discount_amount, '0') AS REAL)) FROM app_due_payment q WHERE q.due_id = p.due_id AND q.id <= p.id), 0) AS settled_so_far
  FROM app_due_payment p
  JOIN main_dues d ON d.due_id = p.due_id
  JOIN main_sale s ON s.sale_id = d.memo_id_id
- LEFT JOIN app_due_meta dm ON dm.due_id = d.due_id`;
+ LEFT JOIN app_due_meta dm ON dm.due_id = d.due_id
+ WHERE CAST(p.amount AS REAL) > 0`;
 
 export function toDueCollectionItem(r: DueCollectionRow): TodayDueCollectionItem {
+  const originalDueTotal = toDecimal(r.due_total).plus(toDecimal(r.total_due_discount));
   return {
     id: r.id,
     dueId: r.due_id,
@@ -388,10 +408,11 @@ export function toDueCollectionItem(r: DueCollectionRow): TodayDueCollectionItem
     paymentMethod: normalizeChannel(r.payment_method),
     accountHolder: isAccountPayHolder(r.account_holder) ? r.account_holder : null,
     amount: toMoneyString(r.amount),
+    discountAmount: toMoneyString(r.discount_amount),
     paidDate: r.paid_date,
     installmentNo: Number(r.installment_no),
     dueTotal: toMoneyString(r.due_total),
-    remainingAfter: toMoneyString(Decimal.max(0, subMoney(r.due_total, r.paid_so_far))),
+    remainingAfter: toMoneyString(Decimal.max(0, subMoney(originalDueTotal, r.settled_so_far))),
   };
 }
 
@@ -407,7 +428,7 @@ export async function listDueCollectionsForDate(
 ): Promise<TodayDueCollectionsSummary> {
   const rows = await db.all<DueCollectionRow>(
     `${DUE_COLLECTION_SELECT}
-     WHERE p.paid_date BETWEEN ? AND ?
+     AND p.paid_date BETWEEN ? AND ?
      ORDER BY p.paid_date DESC, p.id DESC`,
     date,
     endDate
@@ -444,44 +465,62 @@ export async function listDueCollectionsForDate(
 }
 
 /**
- * Records a partial or full due collection into Cash / bKash / Nagad / Card / Accounts Pay.
+ * Records a partial or full due collection (and/or Taka discount) into Cash / bKash / Nagad / Card / Accounts Pay.
  * Fixes Approved Issues #4 & #13:
- *  - Validates amount > 0 and amount <= remaining (using exact Decimal math).
- *  - Inserts a dedicated dated payment row in app_due_payment so statements and
- *    New Sale Memo's daily cash drawer reconcile to the exact Taka, while also
- *    updating main_dues for full legacy rollback compatibility.
+ *  - Validates payment >= 0, discount >= 0, payment + discount > 0, and payment + discount <= remaining.
+ *  - Reduces main_dues.due_total by the discount and adds the discount to app_sale_meta.discount_amount so
+ *    Dashboard receivables, Monthly Statements, New Sale Memo cash drawer, and printed Invoices all reconcile.
+ *  - Inserts a dedicated dated payment/discount row in app_due_payment while updating main_dues for rollback compatibility.
  */
 export async function collectDuePayment(
   db: Db,
   input: {
     dueId: number;
     amount: string | number;
+    discount?: string | number;
     today: string;
     paymentMethod?: DueCollectionChannel;
-    /** Whose account received it; required for Accounts Pay. */
+    /** Whose account received it; required for Accounts Pay when amount > 0. */
     accountHolder?: AccountPayHolder | null;
     note?: string;
   }
-): Promise<{ ok: true; newReceived: string; newRemaining: string } | { ok: false; error: string }> {
+): Promise<
+  | {
+      ok: true;
+      newReceived: string;
+      newRemaining: string;
+      newDueTotal: string;
+      discountApplied: string;
+    }
+  | { ok: false; error: string }
+> {
   const receiveAmt = toDecimal(input.amount).toDecimalPlaces(2);
-  if (receiveAmt.lte(0)) {
+  const discountAmt = toDecimal(input.discount ?? 0).toDecimalPlaces(2);
+  if (receiveAmt.lt(0)) {
+    return { ok: false, error: "Payment amount cannot be negative." };
+  }
+  if (discountAmt.lt(0)) {
+    return { ok: false, error: "Discount cannot be negative." };
+  }
+  if (receiveAmt.lte(0) && discountAmt.lte(0)) {
     return { ok: false, error: "Payment amount must be greater than ৳ 0.00." };
   }
   const paymentMethod = normalizeChannel(input.paymentMethod);
-  const accountHolder = paymentMethod === "account" ? input.accountHolder : null;
-  if (paymentMethod === "account" && !isAccountPayHolder(accountHolder)) {
+  const accountHolder = receiveAmt.gt(0) && paymentMethod === "account" ? input.accountHolder : null;
+  if (receiveAmt.gt(0) && paymentMethod === "account" && !isAccountPayHolder(accountHolder)) {
     return { ok: false, error: "Select whose account received payment (Rafsun, Ikti, Karim, or Hamid)." };
   }
 
   return runTransaction(db, async (tx) => {
     const row = await tx.get<{
       due_id: number;
+      sale_id: number;
       due_date: string;
       due_received_date: string | null;
       due_total: string;
       due_received: string;
     }>(
-      `SELECT due_id, due_date, due_received_date,
+      `SELECT due_id, memo_id_id AS sale_id, due_date, due_received_date,
               CAST(due_total AS TEXT) AS due_total,
               CAST(due_received AS TEXT) AS due_received
        FROM main_dues WHERE due_id = ?`,
@@ -500,10 +539,20 @@ export async function collectDuePayment(
       return { ok: false as const, error: "This due is already fully collected." };
     }
 
-    if (receiveAmt.gt(remaining)) {
+    if (discountAmt.gt(remaining)) {
       return {
         ok: false as const,
-        error: `Amount exceeds remaining due (৳ ${remaining.toFixed(2)}).`,
+        error: `Discount exceeds remaining due (৳ ${remaining.toFixed(2)}).`,
+      };
+    }
+
+    if (receiveAmt.plus(discountAmt).gt(remaining)) {
+      return {
+        ok: false as const,
+        error:
+          discountAmt.gt(0)
+            ? `Payment + discount exceeds remaining due (৳ ${remaining.toFixed(2)}).`
+            : `Amount exceeds remaining due (৳ ${remaining.toFixed(2)}).`,
       };
     }
 
@@ -516,7 +565,7 @@ export async function collectDuePayment(
       );
       if ((existing?.c ?? 0) === 0) {
         await tx.run(
-          "INSERT INTO app_due_payment (due_id, amount, paid_date, payment_method, note) VALUES (?, ?, ?, 'cash', ?)",
+          "INSERT INTO app_due_payment (due_id, amount, discount_amount, paid_date, payment_method, note) VALUES (?, ?, '0.00', ?, 'cash', ?)",
           input.dueId,
           toMoneyString(prevReceived),
           row.due_received_date && row.due_received_date.trim() ? row.due_received_date : row.due_date,
@@ -525,30 +574,68 @@ export async function collectDuePayment(
       }
     }
 
+    const newDueTotal = total.minus(discountAmt).toDecimalPlaces(2);
     const newReceived = prevReceived.plus(receiveAmt).toDecimalPlaces(2);
-    const newRemaining = total.minus(newReceived).toDecimalPlaces(2);
+    const newRemaining = newDueTotal.minus(newReceived).toDecimalPlaces(2);
+    const nextReceivedDate =
+      receiveAmt.gt(0) || newRemaining.lte(0) ? input.today : row.due_received_date;
 
     await tx.run(
-      "INSERT INTO app_due_payment (due_id, amount, paid_date, payment_method, account_holder, note) VALUES (?, ?, ?, ?, ?, ?)",
+      `INSERT INTO app_due_payment (due_id, amount, discount_amount, paid_date, payment_method, account_holder, note)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       input.dueId,
       toMoneyString(receiveAmt),
+      toMoneyString(discountAmt),
       input.today,
-      paymentMethod,
+      receiveAmt.gt(0) ? paymentMethod : "cash",
       accountHolder ?? null,
       input.note?.trim() ?? ""
     );
 
     await tx.run(
-      "UPDATE main_dues SET due_received = ?, due_received_date = ? WHERE due_id = ?",
+      "UPDATE main_dues SET due_total = ?, due_received = ?, due_received_date = ? WHERE due_id = ?",
+      toMoneyNumber(newDueTotal),
       toMoneyNumber(newReceived),
-      input.today,
+      nextReceivedDate,
       input.dueId
     );
+
+    if (discountAmt.gt(0)) {
+      const meta = await tx.get<{ gross_total: string; discount_amount: string }>(
+        "SELECT gross_total, discount_amount FROM app_sale_meta WHERE sale_id = ?",
+        row.sale_id
+      );
+      if (meta) {
+        const nextSaleDiscount = toDecimal(meta.discount_amount).plus(discountAmt).toDecimalPlaces(2);
+        await tx.run(
+          "UPDATE app_sale_meta SET discount_amount = ? WHERE sale_id = ?",
+          toMoneyString(nextSaleDiscount),
+          row.sale_id
+        );
+      } else {
+        const sale = await tx.get<{ sale_total: string }>(
+          "SELECT CAST(sale_total AS TEXT) AS sale_total FROM main_sale WHERE sale_id = ?",
+          row.sale_id
+        );
+        if (sale) {
+          const origGross = toDecimal(sale.sale_total).plus(total).toDecimalPlaces(2);
+          await tx.run(
+            `INSERT INTO app_sale_meta (sale_id, gross_total, discount_percent, discount_amount)
+             VALUES (?, ?, '0', ?)`,
+            row.sale_id,
+            toMoneyString(origGross),
+            toMoneyString(discountAmt)
+          );
+        }
+      }
+    }
 
     return {
       ok: true as const,
       newReceived: toMoneyString(newReceived),
       newRemaining: toMoneyString(newRemaining),
+      newDueTotal: toMoneyString(newDueTotal),
+      discountApplied: toMoneyString(discountAmt),
     };
   });
 }

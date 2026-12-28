@@ -76,7 +76,12 @@ export function DueCollectionsTable({
                 className="text-right num font-bold whitespace-nowrap"
                 style={{ color: "var(--success-fg)" }}
               >
-                +{formatTaka(item.amount)}
+                <div>+{formatTaka(item.amount)}</div>
+                {toDecimal(item.discountAmount).gt(0) ? (
+                  <div className="text-[10.5px] font-semibold" style={{ color: "var(--gold-text)" }}>
+                    Disc −{formatTaka(item.discountAmount)}
+                  </div>
+                ) : null}
               </td>
               <td className="text-right num text-xs whitespace-nowrap">
                 {toDecimal(item.remainingAfter).gt(0) ? formatTaka(item.remainingAfter) : "Fully paid"}

@@ -10,13 +10,18 @@ import { collectDuePayment, getDueBillImage, updateDueBillImage } from "@/server
 
 const BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
-const collectSchema = z.object({
-  dueId: z.coerce.number().int().positive(),
-  amount: z.coerce.number().positive("Enter a payment amount greater than 0."),
-  paymentMethod: z.enum(["cash", "bkash", "nagad", "card", "account"]).default("cash"),
-  accountHolder: z.enum(ACCOUNT_PAY_HOLDERS).nullable().optional(),
-  note: z.string().trim().max(120).optional(),
-});
+const collectSchema = z
+  .object({
+    dueId: z.coerce.number().int().positive(),
+    amount: z.coerce.number().min(0, "Payment amount cannot be negative.").default(0),
+    discount: z.coerce.number().min(0, "Discount cannot be negative.").default(0),
+    paymentMethod: z.enum(["cash", "bkash", "nagad", "card", "account"]).default("cash"),
+    accountHolder: z.enum(ACCOUNT_PAY_HOLDERS).nullable().optional(),
+    note: z.string().trim().max(120).optional(),
+  })
+  .refine((d) => d.amount > 0 || d.discount > 0, {
+    message: "Enter a payment amount or a discount greater than 0.",
+  });
 
 const updateBillImageSchema = z.object({
   dueId: z.coerce.number().int().positive(),
@@ -29,17 +34,27 @@ const updateBillImageSchema = z.object({
 
 export async function collectDueAction(
   payload: z.input<typeof collectSchema>
-): Promise<{ ok: true; newReceived: string; newRemaining: string } | { ok: false; error: string }> {
+): Promise<
+  | {
+      ok: true;
+      newReceived: string;
+      newRemaining: string;
+      newDueTotal: string;
+      discountApplied: string;
+    }
+  | { ok: false; error: string }
+> {
   await requireActionSession();
   const parsed = collectSchema.safeParse(payload);
   if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "Enter a valid payment amount." };
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Enter a valid payment or discount amount." };
   }
 
   const db = await getDb();
   const result = await collectDuePayment(db, {
     dueId: parsed.data.dueId,
     amount: parsed.data.amount,
+    discount: parsed.data.discount,
     today: todayInDhaka(),
     paymentMethod: parsed.data.paymentMethod,
     accountHolder: parsed.data.accountHolder,
@@ -49,6 +64,7 @@ export async function collectDueAction(
   if (result.ok) {
     revalidatePath("/");
     revalidatePath("/dues");
+    revalidatePath("/sales");
     revalidatePath("/sales/new");
     revalidatePath("/reports/monthly");
     revalidatePath("/reports/month-to-month");

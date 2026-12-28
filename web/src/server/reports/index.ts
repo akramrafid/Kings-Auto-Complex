@@ -205,7 +205,7 @@ const RECEIVED_BY_METHOD_SQL = `SELECT payment_status, account_holder, SUM(amoun
     WHERE s.sale_date BETWEEN ? AND ?
     UNION ALL
     SELECT COALESCE(payment_method, 'cash'), account_holder, CAST(amount AS REAL)
-    FROM app_due_payment WHERE paid_date BETWEEN ? AND ?
+    FROM app_due_payment WHERE paid_date BETWEEN ? AND ? AND CAST(amount AS REAL) > 0
     UNION ALL
     SELECT 'cash', NULL, d.due_received
     FROM main_dues d
@@ -263,7 +263,7 @@ export async function calculatePeriodFinancials(
       args: [startDate, endDate],
     },
     {
-      sql: "SELECT COALESCE(SUM(CAST(amount AS REAL)), 0) AS t FROM app_due_payment WHERE paid_date BETWEEN ? AND ?",
+      sql: "SELECT COALESCE(SUM(CAST(amount AS REAL)), 0) AS t FROM app_due_payment WHERE paid_date BETWEEN ? AND ? AND CAST(amount AS REAL) > 0",
       args: [startDate, endDate],
     },
     {
@@ -319,6 +319,7 @@ export async function getMonthlyStatement(
       sql: `SELECT paid_date AS d, SUM(CAST(amount AS REAL)) AS total
             FROM app_due_payment
             WHERE paid_date BETWEEN ? AND ?
+              AND CAST(amount AS REAL) > 0
             GROUP BY paid_date`,
       args: [startDate, endDate],
     },
@@ -477,7 +478,7 @@ export async function getMonthToMonthStatement(
       args: [w.startDate, w.endDate],
     },
     {
-      sql: "SELECT COALESCE(SUM(CAST(amount AS REAL)), 0) AS t FROM app_due_payment WHERE paid_date BETWEEN ? AND ?",
+      sql: "SELECT COALESCE(SUM(CAST(amount AS REAL)), 0) AS t FROM app_due_payment WHERE paid_date BETWEEN ? AND ? AND CAST(amount AS REAL) > 0",
       args: [w.startDate, w.endDate],
     },
     {
@@ -585,6 +586,7 @@ export async function getDashboardData(db: Db, today: string): Promise<Dashboard
               COALESCE(SUM(CASE WHEN paid_date = ? THEN CAST(amount AS REAL) ELSE 0 END), 0) AS today_total
             FROM app_due_payment
             WHERE paid_date BETWEEN ? AND ?
+              AND CAST(amount AS REAL) > 0
             GROUP BY ym
             UNION ALL
             SELECT
