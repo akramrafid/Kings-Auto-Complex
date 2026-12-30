@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  experimental: {
+    serverActions: { bodySizeLimit: "4mb" }, // a memo carries its due bills, and a PDF one can be 1 MB
+  },
   images: {
     unoptimized: true,
   },

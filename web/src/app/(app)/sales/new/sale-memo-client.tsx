@@ -11,7 +11,7 @@ import {
   type CounterSheetDraftRow,
 } from "@/lib/counter-sheet";
 import { useSave, useUnsavedWarning } from "@/lib/form-guards";
-import { compressBillImage } from "@/lib/image-compress";
+import { isPdfBill, openPdfBill, readDueBill } from "@/lib/image-compress";
 import { normalizeMobile } from "@/lib/mobile";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -35,6 +35,7 @@ import {
   Lock,
   Pencil,
   Printer,
+  FileText,
 } from "@/components/ui/icons";
 import {
   ACCOUNT_PAY_HOLDERS,
@@ -1266,11 +1267,11 @@ export function SaleMemoClient({
   const handleBillFileUpload = async (uid: number, file: File | undefined) => {
     if (!file) return;
     try {
-      const compressed = await compressBillImage(file);
-      updateRow(uid, (r) => ({ ...r, dueBillImage: compressed }));
-      toast("Due bill photo uploaded.", "success");
+      const bill = await readDueBill(file);
+      updateRow(uid, (r) => ({ ...r, dueBillImage: bill }));
+      toast("Due bill uploaded.", "success");
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not read bill photo.", "error");
+      toast(err instanceof Error ? err.message : "Could not read the bill.", "error");
     }
   };
 
@@ -2514,13 +2515,13 @@ export function SaleMemoClient({
                                 className="font-bold"
                                 style={{ color: "var(--gold-text)" }}
                               >
-                                Due Bill Photo *:
+                                Due Bill (photo or PDF) *:
                               </span>
                               <input
                                 id={`duebill-input-${row.uid}`}
                                 type="file"
-                                accept="image/*"
-                                aria-label={`Row ${rowNum} Due Bill Photo`}
+                                accept="image/*,application/pdf"
+                                aria-label={`Row ${rowNum} Due Bill Photo or PDF`}
                                 onChange={(e) => {
                                   const f = e.target.files?.[0];
                                   void handleBillFileUpload(row.uid, f);
@@ -2543,14 +2544,18 @@ export function SaleMemoClient({
                                 }
                               >
                                 <Camera className="h-3.5 w-3.5" />
-                                {isValidDueBillImage(row.dueBillImage) ? "Change Photo" : "Upload / Camera"}
+                                {isValidDueBillImage(row.dueBillImage) ? "Change Bill" : "Upload / Camera"}
                               </button>
 
                               {isValidDueBillImage(row.dueBillImage) ? (
                                 <div className="inline-flex items-center gap-1.5 ml-1">
                                   <button
                                     type="button"
-                                    onClick={() => setPreviewBillImage(row.dueBillImage)}
+                                    onClick={() =>
+                                      isPdfBill(row.dueBillImage)
+                                        ? openPdfBill(row.dueBillImage)
+                                        : setPreviewBillImage(row.dueBillImage)
+                                    }
                                     className="inline-flex items-center gap-1.5 rounded-md border pl-1 pr-2 py-0.5 text-xs font-semibold cursor-pointer"
                                     style={{
                                       backgroundColor: "var(--success-soft)",
@@ -2558,14 +2563,18 @@ export function SaleMemoClient({
                                       color: "var(--success-fg)",
                                     }}
                                   >
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img
-                                      src={row.dueBillImage}
-                                      alt=""
-                                      className="h-5 w-5 rounded-[4px] object-cover border border-black/15 shrink-0"
-                                    />
+                                    {isPdfBill(row.dueBillImage) ? (
+                                      <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                    ) : (
+                                      /* eslint-disable-next-line @next/next/no-img-element */
+                                      <img
+                                        src={row.dueBillImage}
+                                        alt=""
+                                        className="h-5 w-5 rounded-[4px] object-cover border border-black/15 shrink-0"
+                                      />
+                                    )}
                                     <Eye className="h-3.5 w-3.5" />
-                                    View Bill
+                                    {isPdfBill(row.dueBillImage) ? "View PDF" : "View Bill"}
                                   </button>
                                   <button
                                     type="button"

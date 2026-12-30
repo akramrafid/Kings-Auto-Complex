@@ -1,5 +1,6 @@
 "use server";
 
+import { DUE_BILL_IMAGE_RE as BILL_IMAGE_RE } from "@/lib/counter-sheet";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getSession, requireActionSession } from "@/lib/auth";
@@ -8,7 +9,6 @@ import { todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { collectDuePayment, getDueBillImage, updateDueBillImage } from "@/server/dues";
 
-const BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 const collectSchema = z
   .object({
@@ -28,8 +28,8 @@ const updateBillImageSchema = z.object({
   billImage: z
     .string()
     .trim()
-    .max(1_600_000, "Bill image is too large.")
-    .refine((v) => BILL_IMAGE_RE.test(v), "Upload a valid JPG, PNG, or WebP bill photo."),
+    .max(1_600_000, "This bill file is too large.")
+    .refine((v) => BILL_IMAGE_RE.test(v), "Upload a bill photo (JPG, PNG or WebP) or a PDF."),
 });
 
 export async function collectDueAction(

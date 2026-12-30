@@ -101,7 +101,7 @@ function DueCollectionCard({ due }: { due: TodayDueCollectionItem }) {
 }
 
 export default async function DashboardPage() {
-  await requirePageSession();
+  const session = await requirePageSession();
   const db = await getDb();
   const today = todayInDhaka();
   const data = await getDashboardData(db, today);
@@ -197,79 +197,81 @@ export default async function DashboardPage() {
           </div>
         </div>
 
-        {/* Today's Payment Channel Mix Strip */}
-        <div className="px-5 sm:px-6 py-3 border-t border-white/[0.08] bg-black/25 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-            <span className="font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#A29F96]">
-              Received Today (Sales + Dues)
-            </span>
-            {channelEntries.map((c) => (
-              <span key={c.key} className="inline-flex items-center gap-1.5 num">
-                {c.key === "bkash" ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src="/images/bkash-logo.png"
-                    alt=""
-                    width={14}
-                    height={14}
-                    className="h-3.5 w-3.5 object-contain shrink-0"
-                    aria-hidden="true"
-                  />
-                ) : c.key === "nagad" ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src="/images/nagad-logo.png"
-                    alt=""
-                    width={14}
-                    height={14}
-                    className="h-3.5 w-3.5 object-contain shrink-0"
-                    aria-hidden="true"
-                  />
-                ) : c.key === "card" ? (
-                  <CreditCard className="h-3.5 w-3.5 shrink-0 text-[#60a5fa]" aria-hidden="true" />
-                ) : c.key === "account" ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src="/images/account-pay-icon.png"
-                    alt=""
-                    width={14}
-                    height={14}
-                    className="h-3.5 w-3.5 object-contain rounded-full shrink-0"
-                    aria-hidden="true"
-                  />
-                ) : c.key === "cash" ? (
-                  <Banknote className="h-3.5 w-3.5 shrink-0 text-[#34d399]" aria-hidden="true" />
-                ) : (
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#f87171]" aria-hidden="true" />
-                )}
-                <span className="text-[#C9C7C0]">{c.label}:</span>
-                <strong className="text-white">{formatTaka(c.amount)}</strong>
-                {c.key === "account" && activeAccountHolders.length > 0 ? (
-                  <span className="text-[11px] text-[#93c5fd]">
-                    ({activeAccountHolders.map((h) => `${h.name}: ${formatTaka(h.amount)}`).join(", ")})
-                  </span>
-                ) : null}
+        {/* Today's payment mix. Not on view-only phones: the admin account there doesn't see the till. */}
+        {session.readOnly ? null : (
+          <div className="px-5 sm:px-6 py-3 border-t border-white/[0.08] bg-black/25 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+              <span className="font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#A29F96]">
+                Received Today (Sales + Dues)
               </span>
-            ))}
-          </div>
-
-          <div className="h-2 w-full md:w-52 rounded-full overflow-hidden flex gap-0.5 bg-white/10 p-0.5 shrink-0">
-            {channelSum.gt(0)
-              ? channelEntries.map((c) => {
-                  const pct = c.amount.dividedBy(channelSum).times(100).toNumber();
-                  if (pct <= 0) return null;
-                  return (
-                    <div
-                      key={c.key}
-                      className="h-full rounded-full"
-                      style={{ width: `${pct}%`, backgroundColor: c.color }}
-                      title={`${c.label}: ${formatTaka(c.amount)}`}
+              {channelEntries.map((c) => (
+                <span key={c.key} className="inline-flex items-center gap-1.5 num">
+                  {c.key === "bkash" ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src="/images/bkash-logo.png"
+                      alt=""
+                      width={14}
+                      height={14}
+                      className="h-3.5 w-3.5 object-contain shrink-0"
+                      aria-hidden="true"
                     />
-                  );
-                })
-              : null}
+                  ) : c.key === "nagad" ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src="/images/nagad-logo.png"
+                      alt=""
+                      width={14}
+                      height={14}
+                      className="h-3.5 w-3.5 object-contain shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : c.key === "card" ? (
+                    <CreditCard className="h-3.5 w-3.5 shrink-0 text-[#60a5fa]" aria-hidden="true" />
+                  ) : c.key === "account" ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src="/images/account-pay-icon.png"
+                      alt=""
+                      width={14}
+                      height={14}
+                      className="h-3.5 w-3.5 object-contain rounded-full shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : c.key === "cash" ? (
+                    <Banknote className="h-3.5 w-3.5 shrink-0 text-[#34d399]" aria-hidden="true" />
+                  ) : (
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#f87171]" aria-hidden="true" />
+                  )}
+                  <span className="text-[#C9C7C0]">{c.label}:</span>
+                  <strong className="text-white">{formatTaka(c.amount)}</strong>
+                  {c.key === "account" && activeAccountHolders.length > 0 ? (
+                    <span className="text-[11px] text-[#93c5fd]">
+                      ({activeAccountHolders.map((h) => `${h.name}: ${formatTaka(h.amount)}`).join(", ")})
+                    </span>
+                  ) : null}
+                </span>
+              ))}
+            </div>
+
+            <div className="h-2 w-full md:w-52 rounded-full overflow-hidden flex gap-0.5 bg-white/10 p-0.5 shrink-0">
+              {channelSum.gt(0)
+                ? channelEntries.map((c) => {
+                    const pct = c.amount.dividedBy(channelSum).times(100).toNumber();
+                    if (pct <= 0) return null;
+                    return (
+                      <div
+                        key={c.key}
+                        className="h-full rounded-full"
+                        style={{ width: `${pct}%`, backgroundColor: c.color }}
+                        title={`${c.label}: ${formatTaka(c.amount)}`}
+                      />
+                    );
+                  })
+                : null}
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
       {/* Main Asymmetric 12-Column Executive Workspace (8 + 4) */}

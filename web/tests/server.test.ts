@@ -1066,3 +1066,18 @@ it("undoes a half-finished save, and refuses to start on a missing database", as
   await expect(getDb()).rejects.toThrow("SQLite database not found");
   process.env.DATABASE_PATH = previous;
 });
+
+it("takes a due bill as a PDF, and refuses a page that only calls itself one", async () => {
+  const asPdf = (text: string) => `data:application/pdf;base64,${Buffer.from(text).toString("base64")}`;
+  const pdf = asPdf("%PDF-1.4\n%%EOF");
+  const fake = asPdf("<html><script>alert(1)</script></html>");
+  const row = {
+    staffId: 7, customerMobile: "01755667788", carName: "PDF Bill Car", color: "black", carReg: "", serviceId: 13,
+    grossTotal: 2500, discountAmount: 0, amountPaid: 0, paymentStatus: "due" as const, dueReference: "Karim" as const,
+  };
+  await expect(createSaleMemo(db, { saleDate: TODAY, rows: [{ ...row, dueBillImage: fake }] })).rejects.toThrow(/a photo or a PDF/);
+  const saved = await createSaleMemo(db, { saleDate: TODAY, rows: [{ ...row, dueBillImage: pdf }] });
+  const due = (await listDues(db, { reference: "Karim" })).items.find((d) => d.dueId === saved.dueIds[0]);
+  expect(due?.billImage).toBe(pdf);
+  expect((await updateDueBillImage(db, { dueId: saved.dueIds[0]!, billImage: fake })).ok).toBe(false);
+});

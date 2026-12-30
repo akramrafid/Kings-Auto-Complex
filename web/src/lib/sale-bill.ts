@@ -50,7 +50,8 @@ export interface EditableBillDraft {
   companyBangla: string;
   companyAddressLine1: string;
   companyAddressLine2: string;
-  companyPhone: string;
+  /** One of INVOICE_CREATORS once chosen. Printed, not saved. */
+  createdBy: string;
   documentTitle: string;
   saleDate: string;
   billTime: string;
@@ -268,7 +269,7 @@ export function buildDraftFromSource(
     companyBangla: SHOP_INFO.banglaName,
     companyAddressLine1: "Beside Kolka CNG Pump, Shagorika",
     companyAddressLine2: "P.C Road, Chattogram",
-    companyPhone: "",
+    createdBy: "",
     saleDate,
     billTime: currentDhakaTimeLabel(),
     customerName: "",

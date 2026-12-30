@@ -1,5 +1,6 @@
 "use server";
 
+import { DUE_BILL_IMAGE_RE as BILL_IMAGE_RE } from "@/lib/counter-sheet";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireActionSession } from "@/lib/auth";
@@ -9,7 +10,6 @@ import { isValidIsoDate } from "@/lib/dates";
 import { ACCOUNT_PAY_HOLDERS, DUE_REFERENCES } from "@/lib/constants";
 import { createSaleMemo, deleteSale, updateSaleFromBill } from "@/server/sales";
 
-const BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 const saleRowSchema = z
   .object({
@@ -56,7 +56,7 @@ const saleRowSchema = z
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["dueBillImage"],
-          message: "Upload the signed Due bill photo from phone or device before closing.",
+          message: "Upload the signed Due bill (a photo or a PDF) before closing.",
         });
       }
     }

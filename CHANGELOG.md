@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Invoices print the shop's number,** 01639227150, on every invoice. The optional phone box is gone.
+- **Invoices say who made them:** choose Rafsun, Ikti, Karim, Hamid or Emam Manager. Only the chosen name prints.
+- **A due's bill can be a PDF** as well as a photo, up to 1 MB, on the memo and on the Dues page. It opens in a new tab.
+- **On a phone, the admin account no longer sees today's takings** on the dashboard. Accounts allowed to work from a phone, such as Rafsun's, still do.
+
 ## 1.0.0 (2026-12-21): the new app
 
 Everything the old app did, on a new and faster screen. All 81 features and all 73 old addresses still work ([docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md)). Every report shows the old app's numbers, checked for each month of 2026.

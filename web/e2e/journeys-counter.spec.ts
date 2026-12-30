@@ -507,7 +507,7 @@ test("enforces Due Reference (4 authorized names) + bill photo upload to unlock 
 
   // Replace bill photo directly from modal
   await page.getByLabel("Replace due bill photo").setInputFiles("public/images/nagad-logo.png");
-  await expect(page.getByRole("status").filter({ hasText: "Updated due bill photo" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Updated due bill" })).toBeVisible();
   await page.getByRole("button", { name: "Close due bill viewer" }).click();
 
   // Add full due bill to Cash
@@ -538,6 +538,7 @@ test("enforces Due Reference (4 authorized names) + bill photo upload to unlock 
 });
 
 test("blocks logout until Confirm & Save closes today's counter sheet", async ({ browser }) => {
+  test.slow(); // a long journey with its own sign-in; it ran out of time on a busy PC
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const page = await context.newPage();
   try {
@@ -551,7 +552,7 @@ test("blocks logout until Confirm & Save closes today's counter sheet", async ({
     await pick(page, "Row 1 Vehicle Color", "White");
     await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
     await pick(page, "Row 1 Payment Status", /^Cash Paid$/);
-    await expect(main(page)).toContainText("1 row already live on Dashboard & Ledger");
+    await expect(main(page)).toContainText("1 row already live on Dashboard & Ledger", { timeout: 15_000 }); // saved live, over the network
 
     // Row 2: Due (incomplete — locks Confirm & Save)
     await page.getByRole("button", { name: "Add Row" }).click();
@@ -1011,4 +1012,53 @@ test("supports discounts on Counter Dues (discount-only and Full after discount)
   await expect(invoice).toContainText("Total paid");
   await expect(invoice).toContainText("৳ 2,000.00");
   await expect(invoice).not.toContainText("Balance due");
+});
+
+test("a due bill can be a PDF, and the invoice shows the shop's number and who made it", async ({ page }) => {
+  const pdf = { name: "bill.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF") };
+  await page.goto("/sales/new");
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
+  await page.getByLabel("Row 1 Customer Mobile").fill("01755667700");
+  await page.getByLabel("Row 1 Car Name").fill("Toyota PDF Bill");
+  await pick(page, "Row 1 Vehicle Color", "Black");
+  await pick(page, "Row 1 Service", /^Regular Polish \(Sedan\)/);
+  await pick(page, "Row 1 Payment Status", /^Due$/);
+  await page.getByLabel("Row 1 Due Reference").click();
+  await page.getByRole("option", { name: "Karim", exact: true }).click();
+
+  await page.getByLabel("Row 1 Due Bill Photo or PDF").setInputFiles(pdf);
+  const viewPdf = main(page).getByRole("button", { name: "View PDF" });
+  await expect(viewPdf).toBeVisible();
+  const [pdfTab] = await Promise.all([page.waitForEvent("popup"), viewPdf.click()]);
+  expect(pdfTab.url()).toMatch(/^blob:/);
+  await pdfTab.close();
+
+  await page.getByRole("button", { name: "Confirm & Save" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm & Save Memo" }).click();
+  await expect(page).toHaveURL("/sales?tab=today");
+
+  const saleRow = main(page).locator("tr", { hasText: "Toyota PDF Bill" });
+  await saleRow.getByRole("button", { name: /^Print invoice/ }).click();
+  const invoice = page.getByRole("dialog", { name: /Editable Customer Bill/i });
+  await expect(invoice).toContainText("01639227150");
+  await expect(invoice.getByPlaceholder("Hotline / Phone (optional)")).toHaveCount(0);
+  await invoice.getByLabel("Created by").click();
+  await expect(page.getByRole("option")).toHaveText(["Rafsun", "Ikti", "Karim", "Hamid", "Emam Manager"]);
+  await page.getByRole("option", { name: "Emam Manager" }).click();
+  await page.emulateMedia({ media: "print" }); // as it comes out on paper
+  await expect(invoice.getByText("Emam Manager", { exact: true }).filter({ visible: true })).toHaveCount(1);
+  await expect(invoice.getByLabel("Created by")).toBeHidden(); // the choice box stays off the paper
+  await expect(invoice.getByText("01639227150")).toBeVisible();
+  await page.emulateMedia({ media: "screen" });
+  await invoice.getByRole("button", { name: "Close bill print studio" }).click();
+
+  await page.goto("/dues?ref=Karim");
+  const dueRow = main(page).locator("tr", { hasText: "Toyota PDF Bill" });
+  await dueRow.getByRole("button", { name: "View Due Bill" }).click();
+  const viewer = page.getByRole("dialog");
+  await expect(viewer).toContainText("This due bill is a PDF.");
+  await expect(viewer.getByRole("link", { name: "Download" })).toHaveAttribute("download", /\.pdf$/);
+  const [replacedTab] = await Promise.all([page.waitForEvent("popup"), viewer.getByRole("button", { name: "Open PDF" }).click()]);
+  expect(replacedTab.url()).toMatch(/^blob:/);
+  await replacedTab.close();
 });

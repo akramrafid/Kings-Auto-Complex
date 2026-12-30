@@ -161,3 +161,26 @@ test("full-access mobile admin can edit from phone without view-only restriction
     await mobileCtx.close();
   }
 });
+
+test("on a phone, the admin account doesn't see today's takings, and Rafsun's account does", async ({ browser }) => {
+  const strip = "Received Today (Sales + Dues)";
+  for (const [username, sees] of [["e2e", false], ["e2e-mobile-admin", true]] as const) {
+    const phone = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+    });
+    const page = await phone.newPage();
+    await page.goto("/login");
+    await signIn(page, username);
+    await expect(page).toHaveURL("/");
+    await expect(page.getByText(strip)).toHaveCount(sees ? 1 : 0);
+    await phone.close();
+  }
+});
+
+test("on a computer, the admin account sees today's takings", async ({ page }) => {
+  await page.goto("/login");
+  await signIn(page);
+  await expect(page.getByText("Received Today (Sales + Dues)")).toBeVisible();
+});

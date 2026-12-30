@@ -3,7 +3,11 @@ export const SHOP_INFO = {
   banglaName: "কিংস অটো কমপ্লেক্স",
   address: "(Beside Kolka CNG Pump, Shagorika, P.C Road, Chattogram.)",
   shortAddress: "Shagorika, P.C Road, Chattogram",
+  phone: "01639227150",
 } as const;
+
+/** Who can be named on an invoice as having made it. */
+export const INVOICE_CREATORS = ["Rafsun", "Ikti", "Karim", "Hamid", "Emam Manager"] as const;
 
 export const CAR_COLORS = [
   { value: "black", label: "Black" },

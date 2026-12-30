@@ -1,6 +1,8 @@
 import { CAR_COLORS, isDueReference } from "@/lib/constants";
 
-export const DUE_BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+/** A due bill: a photo, or a PDF (its content starts with %PDF, which is JVBER in base64). */
+export const DUE_BILL_IMAGE_RE =
+  /^data:(?:image\/(?:jpeg|jpg|png|webp);base64,|application\/pdf;base64,JVBER)[A-Za-z0-9+/=]+$/;
 
 export function isValidDueBillImage(value: unknown): value is string {
   return typeof value === "string" && DUE_BILL_IMAGE_RE.test(value.trim());

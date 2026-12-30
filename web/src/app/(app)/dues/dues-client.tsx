@@ -15,6 +15,7 @@ import {
   History,
   Search,
   X,
+  FileText,
 } from "@/components/ui/icons";
 import {
   ACCOUNT_PAY_HOLDERS,
@@ -25,7 +26,7 @@ import {
   type DueCollectionChannel,
   type DueReference,
 } from "@/lib/constants";
-import { compressBillImage } from "@/lib/image-compress";
+import { isPdfBill, openPdfBill, readDueBill } from "@/lib/image-compress";
 import type { DueRecord, ReferenceDueSummary } from "@/server/dues";
 import { collectDueAction, getDueBillImageAction, updateDueBillImageAction } from "@/app/actions/dues";
 import { formatDateDisplay } from "@/lib/dates";
@@ -228,7 +229,7 @@ export function DuesTableClient({
     if (!file || !billModal) return;
     setReplacingBill(true);
     try {
-      const compressed = await compressBillImage(file);
+      const compressed = await readDueBill(file);
       const res = await updateDueBillImageAction({
         dueId: billModal.dueId,
         billImage: compressed,
@@ -241,7 +242,7 @@ export function DuesTableClient({
       setBillLoadError(false);
       setBillLooksDark(false);
       setBillModal((prev) => (prev ? { ...prev, image: compressed } : null));
-      toast(`Updated due bill photo for Memo #${billModal.memoId}.`, "success");
+      toast(`Updated due bill for Memo #${billModal.memoId}.`, "success");
       router.refresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not process bill photo.", "error");
@@ -1269,7 +1270,18 @@ export function DuesTableClient({
               className="p-4 flex flex-col items-center justify-center gap-3 max-h-[72vh] overflow-auto"
               style={{ backgroundColor: "var(--bg-subtle)" }}
             >
-              {billLoadError ? (
+              {isPdfBill(billModal.image) ? (
+                <div
+                  className="rounded-xl border px-5 py-8 text-center max-w-md space-y-3"
+                  style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
+                >
+                  <FileText className="h-8 w-8 mx-auto" style={{ color: "var(--gold-text)" }} aria-hidden="true" />
+                  <p className="text-sm font-semibold">This due bill is a PDF.</p>
+                  <button type="button" onClick={() => openPdfBill(billModal.image)} className="kac-btn kac-btn-primary kac-btn-sm">
+                    Open PDF
+                  </button>
+                </div>
+              ) : billLoadError ? (
                 <div
                   className="rounded-xl border px-5 py-8 text-center max-w-md space-y-2"
                   style={{
@@ -1317,7 +1329,7 @@ export function DuesTableClient({
                   />
                   <span>
                     This saved photo is completely dark (captured with lens covered or in total darkness). Use{" "}
-                    <strong>Replace Photo</strong> below to upload a clear bill image.
+                    <strong>Replace Bill</strong> below to upload a clear bill image.
                   </span>
                 </div>
               ) : null}
@@ -1332,10 +1344,10 @@ export function DuesTableClient({
             >
               <a
                 href={billModal.image}
-                download={`due-bill-memo-${billModal.memoId}.jpg`}
+                download={`due-bill-memo-${billModal.memoId}.${isPdfBill(billModal.image) ? "pdf" : "jpg"}`}
                 className="kac-btn kac-btn-secondary kac-btn-sm"
               >
-                Download Photo
+                Download
               </a>
 
               {!readOnly ? (
@@ -1343,8 +1355,8 @@ export function DuesTableClient({
                   <input
                     id="replace-due-bill-input"
                     type="file"
-                    accept="image/*"
-                    aria-label="Replace due bill photo"
+                    accept="image/*,application/pdf"
+                    aria-label="Replace due bill photo or PDF"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       void handleReplaceBillPhoto(f);
@@ -1359,7 +1371,7 @@ export function DuesTableClient({
                     className="kac-btn kac-btn-primary kac-btn-sm"
                   >
                     <Camera className="h-3.5 w-3.5" />
-                    {replacingBill ? "Uploading..." : "Replace Photo"}
+                    {replacingBill ? "Uploading..." : "Replace Bill"}
                   </button>
                 </div>
               ) : null}

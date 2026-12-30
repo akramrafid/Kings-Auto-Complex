@@ -117,3 +117,25 @@ export async function compressBillImage(file: File): Promise<string> {
     }
   }
 }
+
+const MAX_PDF_BYTES = 1_000_000; // as text it stays under what the server accepts for one bill
+
+/** A due bill ready to store: a photo is compressed, a PDF is kept as it is (up to 1 MB). */
+export async function readDueBill(file: File): Promise<string> {
+  if (file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) return compressBillImage(file);
+  if (file.size > MAX_PDF_BYTES) {
+    throw new Error("This PDF is over 1 MB. Take a photo of the bill instead, or save the PDF smaller.");
+  }
+  const bill = (await readFileAsDataUrl(file)).replace(/^data:[^,]*,/, "data:application/pdf;base64,");
+  if (!bill.startsWith("data:application/pdf;base64,JVBER")) throw new Error("This file isn't a readable PDF.");
+  return bill;
+}
+
+export const isPdfBill = (bill: string): boolean => bill.startsWith("data:application/pdf;");
+
+/** Opens a PDF bill in a new tab. Browsers won't open a data: address there, so it goes through a blob. */
+export function openPdfBill(bill: string): void {
+  const bytes = Uint8Array.from(atob(bill.slice(bill.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+  // Not revoked: the new tab may load it again, and it goes when this page does
+  window.open(URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })), "_blank", "noopener");
+}

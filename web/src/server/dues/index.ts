@@ -1,3 +1,4 @@
+import { DUE_BILL_IMAGE_RE as BILL_IMAGE_RE } from "@/lib/counter-sheet";
 import Decimal from "decimal.js";
 import {
   DUE_REFERENCES,
@@ -640,7 +641,6 @@ export async function collectDuePayment(
   });
 }
 
-const BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 /**
  * Replaces the stored due bill proof photo for an existing due record.
@@ -651,7 +651,7 @@ export async function updateDueBillImage(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const cleaned = input.billImage.trim();
   if (!cleaned || cleaned.length > 1_600_000 || !BILL_IMAGE_RE.test(cleaned)) {
-    return { ok: false, error: "Please upload a valid due bill photo (JPG, PNG, or WebP)." };
+    return { ok: false, error: "Please upload a due bill photo (JPG, PNG or WebP) or a PDF." };
   }
 
   const existing = await db.get<{ due_id: number }>(

@@ -1,3 +1,4 @@
+import { DUE_BILL_IMAGE_RE as BILL_IMAGE_RE } from "@/lib/counter-sheet";
 import Decimal from "decimal.js";
 import {
   isAccountPayHolder,
@@ -14,7 +15,6 @@ import { colorFields } from "@/lib/counter-sheet";
 import { rememberCarNames } from "@/server/catalog";
 import { claimSheetRows, deleteLiveSheetRow, linkSheetRow, liveIdOfSheetRow, type SheetRef } from "@/server/sheets";
 
-const BILL_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 export interface SaleRowInput extends SheetRef {
   staffId: number;
@@ -310,7 +310,7 @@ function resolveDueMeta(
   }
   const img = typeof row.dueBillImage === "string" ? row.dueBillImage.trim() : "";
   if (!BILL_IMAGE_RE.test(img)) {
-    throw new Error("Upload the signed Due bill photo before saving.");
+    throw new Error("Upload the signed Due bill (a photo or a PDF) before saving.");
   }
   return { referenceName: row.dueReference, billImage: img };
 }

@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/icons";
 import { PaymentStatusSelect } from "@/components/ui/payment-status-select";
 import { PremiumSelect } from "@/components/ui/premium-select";
-import { ACCOUNT_PAY_HOLDERS, DUE_REFERENCES, type PaymentStatus } from "@/lib/constants";
+import { ACCOUNT_PAY_HOLDERS, DUE_REFERENCES, INVOICE_CREATORS, SHOP_INFO, type PaymentStatus } from "@/lib/constants";
 import { formatDateDisplay } from "@/lib/dates";
 import { pdfOfJpeg } from "@/lib/invoice-pdf";
 import { formatTaka, toDecimal } from "@/lib/money";
@@ -617,6 +617,23 @@ export function SaleBillPrintModal({
                   className="kac-bill-edit font-mono font-medium text-[#111214] text-right w-32"
                 />
               </div>
+              <div className={`flex items-center justify-between gap-4 ${draft.createdBy ? "" : "paper:hidden"}`}>
+                <label htmlFor="bill-created-by" className="text-[#78746c] font-medium">
+                  Created by
+                </label>
+                <div className="w-36 paper:hidden">
+                  <PremiumSelect
+                    id="bill-created-by"
+                    value={draft.createdBy}
+                    options={INVOICE_CREATORS.map((name) => ({ value: name, label: name }))}
+                    placeholder="Choose"
+                    compact
+                    minMenuWidth={160}
+                    onChange={(createdBy) => setDraft((p) => ({ ...p, createdBy }))}
+                  />
+                </div>
+                <span className="hidden paper:inline font-semibold text-[#111214] text-right">{draft.createdBy}</span>
+              </div>
             </div>
           </header>
 
@@ -649,16 +666,7 @@ export function SaleBillPrintModal({
                 onChange={(e) => setDraft((p) => ({ ...p, companyAddressLine2: e.target.value }))}
                 className="kac-bill-edit w-full text-[#302e2a]"
               />
-              <input
-                type="text"
-                aria-label="Company hotline phone"
-                value={draft.companyPhone}
-                onChange={(e) => setDraft((p) => ({ ...p, companyPhone: e.target.value }))}
-                placeholder="Hotline / Phone (optional)"
-                className={`kac-bill-edit w-full font-mono text-xs text-[#4a4740] ${
-                  !draft.companyPhone.trim() ? "paper:hidden" : ""
-                }`}
-              />
+              <div className="font-mono text-xs text-[#4a4740]">{SHOP_INFO.phone}</div>
             </div>
 
             {/* BILL TO */}
