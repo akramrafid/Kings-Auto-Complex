@@ -18,6 +18,7 @@ test("two laptops share one open sheet, a new service and an edited invoice", as
   // A row that isn't paid yet used to stay in the first laptop's browser
   await page.getByLabel("Row 1 Car Name").fill("Lexus Shared");
   await pick(page, "Row 1 Vehicle Color", "Black");
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
   await expect(second.getByLabel("Row 1 Car Name")).toHaveValue("Lexus Shared", SYNC);
 
   // A service that isn't in the list is added from here, then given another price

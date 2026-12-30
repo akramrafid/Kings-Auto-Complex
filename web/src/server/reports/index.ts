@@ -927,3 +927,440 @@ export async function globalSearch(db: Db, rawQuery: string): Promise<GlobalSear
     })),
   };
 }
+
+export interface StaffReportEntry {
+  saleId: number;
+  memoId: number;
+  saleDate: string;
+  carName: string;
+  color: string;
+  carReg: string;
+  staffIds: number[];
+  staffNames: string[];
+  serviceNames: string[];
+  serviceValue: string;
+  amountPaid: string;
+  paymentStatus: string;
+  isShared: boolean;
+}
+
+export interface StaffServiceBreakdown {
+  serviceName: string;
+  count: number;
+  value: string;
+}
+
+export interface StaffWorkCarItem {
+  saleId: number;
+  memoId: number;
+  carName: string;
+  color: string;
+  carReg: string;
+  serviceNames: string[];
+  serviceValue: string;
+  amountPaid: string;
+  paymentStatus: string;
+  coStaffNames: string[];
+}
+
+export interface StaffWorkDay {
+  date: string;
+  carCount: number;
+  serviceCount: number;
+  totalValue: string;
+  services: StaffServiceBreakdown[];
+  cars: StaffWorkCarItem[];
+}
+
+export interface StaffWorkSummary {
+  staffId: number;
+  staffName: string;
+  isArchived: boolean;
+  daysWorked: number;
+  carCount: number;
+  sharedCarCount: number;
+  serviceCount: number;
+  totalValue: string;
+  serviceBreakdown: StaffServiceBreakdown[];
+  days: StaffWorkDay[];
+}
+
+export interface StaffWiseReportResult {
+  startDate: string;
+  endDate: string;
+  totalCars: number;
+  totalServices: number;
+  workingDays: number;
+  activeStaffWorked: number;
+  grandServiceValue: string;
+  grandPaidTotal: string;
+  entries: StaffReportEntry[];
+  staffSummaries: StaffWorkSummary[];
+}
+
+function allocateServiceValues(
+  total: Decimal,
+  lines: Array<{ name: string; charge: Decimal }>
+): Array<{ name: string; value: Decimal }> {
+  if (lines.length === 0) return [];
+  if (lines.length === 1) return [{ name: lines[0]!.name, value: total }];
+  const chargeSum = lines.reduce((acc, item) => acc.plus(item.charge), new Decimal(0));
+  let remaining = total;
+  return lines.map((line, idx) => {
+    const share =
+      idx === lines.length - 1
+        ? remaining
+        : chargeSum.gt(0)
+          ? total.times(line.charge).div(chargeSum).toDecimalPlaces(2)
+          : total.div(lines.length).toDecimalPlaces(2);
+    remaining = remaining.minus(share);
+    return { name: line.name, value: share };
+  });
+}
+
+function summarizeServiceMap(
+  map: Map<string, { count: number; value: Decimal }>
+): StaffServiceBreakdown[] {
+  return [...map.entries()]
+    .sort((a, b) => {
+      const diff = b[1].value.minus(a[1].value);
+      if (!diff.isZero()) return diff.gt(0) ? 1 : -1;
+      if (b[1].count !== a[1].count) return b[1].count - a[1].count;
+      return a[0].localeCompare(b[0]);
+    })
+    .map(([serviceName, data]) => ({
+      serviceName,
+      count: data.count,
+      value: toMoneyString(data.value),
+    }));
+}
+
+export async function getStaffWiseReport(
+  db: Db,
+  options: { startDate: string; endDate: string }
+): Promise<StaffWiseReportResult> {
+  const { startDate, endDate } = options;
+
+  const [rosterRaw, salesRaw, extraStaffRaw, extraServicesRaw] = await db.batchRead([
+    {
+      sql: `SELECT st.stuff_id, COALESCE(st.stuff_name, 'Unassigned Staff') AS stuff_name,
+                   CASE WHEN a.entity_id IS NOT NULL THEN 1 ELSE 0 END AS is_archived
+            FROM main_stuff st
+            LEFT JOIN app_archived_entity a
+              ON a.entity_type = 'staff' AND a.entity_id = st.stuff_id
+            ORDER BY is_archived ASC, st.stuff_name ASC`,
+      args: [],
+    },
+    {
+      sql: `SELECT
+              s.sale_id,
+              COALESCE(s.memo_id, 0) AS memo_id,
+              s.sale_date,
+              COALESCE(s.car_name, '') AS car_name,
+              COALESCE(s.color, '') AS color,
+              COALESCE(s.car_reg, '') AS car_reg,
+              s.service_id,
+              COALESCE(sv.service_name, 'Unassigned Service') AS service_name,
+              s.stuff_id,
+              COALESCE(st.stuff_name, 'Unassigned Staff') AS stuff_name,
+              CAST(s.sale_total AS TEXT) AS sale_total,
+              m.gross_total,
+              m.discount_amount,
+              COALESCE(s.payment_status, 'unpaid') AS payment_status,
+              COALESCE((SELECT SUM(d.due_total) FROM main_dues d WHERE d.memo_id_id = s.sale_id), 0) AS due_total
+            FROM main_sale s
+            LEFT JOIN main_service sv ON sv.service_id = s.service_id
+            LEFT JOIN main_stuff st ON st.stuff_id = s.stuff_id
+            LEFT JOIN app_sale_meta m ON m.sale_id = s.sale_id
+            WHERE s.sale_date BETWEEN ? AND ?
+            ORDER BY s.sale_date DESC, s.memo_id DESC, s.sale_id DESC`,
+      args: [startDate, endDate],
+    },
+    {
+      sql: `SELECT ass.sale_id, ass.stuff_id, COALESCE(st.stuff_name, 'Unassigned Staff') AS stuff_name
+            FROM app_sale_staff ass
+            JOIN main_sale s ON s.sale_id = ass.sale_id
+            LEFT JOIN main_stuff st ON st.stuff_id = ass.stuff_id
+            WHERE s.sale_date BETWEEN ? AND ?
+            ORDER BY ass.sale_id ASC, ass.sort_order ASC, ass.stuff_id ASC`,
+      args: [startDate, endDate],
+    },
+    {
+      sql: `SELECT asv.sale_id, asv.service_id,
+                   COALESCE(sv.service_name, 'Unassigned Service') AS service_name,
+                   COALESCE(asv.service_charge, CAST(sv.service_charge AS TEXT), '0') AS service_charge
+            FROM app_sale_service asv
+            JOIN main_sale s ON s.sale_id = asv.sale_id
+            LEFT JOIN main_service sv ON sv.service_id = asv.service_id
+            WHERE s.sale_date BETWEEN ? AND ?
+            ORDER BY asv.sale_id ASC, asv.sort_order ASC, asv.service_id ASC`,
+      args: [startDate, endDate],
+    },
+  ]);
+
+  const roster = (rosterRaw ?? []) as Array<{
+    stuff_id: number;
+    stuff_name: string;
+    is_archived: number;
+  }>;
+  const sales = (salesRaw ?? []) as Array<{
+    sale_id: number;
+    memo_id: number;
+    sale_date: string;
+    car_name: string;
+    color: string;
+    car_reg: string;
+    service_id: number | null;
+    service_name: string;
+    stuff_id: number;
+    stuff_name: string;
+    sale_total: string;
+    gross_total: string | null;
+    discount_amount: string | null;
+    payment_status: string;
+    due_total: number | string;
+  }>;
+
+  const extraStaffBySale = new Map<number, Array<{ id: number; name: string }>>();
+  for (const row of (extraStaffRaw ?? []) as Array<{
+    sale_id: number;
+    stuff_id: number;
+    stuff_name: string;
+  }>) {
+    const list = extraStaffBySale.get(row.sale_id) ?? [];
+    list.push({ id: row.stuff_id, name: row.stuff_name.trim() || "Unassigned Staff" });
+    extraStaffBySale.set(row.sale_id, list);
+  }
+
+  const extraServicesBySale = new Map<number, Array<{ name: string; charge: Decimal }>>();
+  for (const row of (extraServicesRaw ?? []) as Array<{
+    sale_id: number;
+    service_id: number;
+    service_name: string;
+    service_charge: string;
+  }>) {
+    const list = extraServicesBySale.get(row.sale_id) ?? [];
+    list.push({
+      name: row.service_name.trim() || "Unassigned Service",
+      charge: Decimal.max(0, toDecimal(row.service_charge)),
+    });
+    extraServicesBySale.set(row.sale_id, list);
+  }
+
+  interface DayAccumulator {
+    carCount: number;
+    serviceCount: number;
+    totalValue: Decimal;
+    services: Map<string, { count: number; value: Decimal }>;
+    cars: StaffWorkCarItem[];
+  }
+
+  interface StaffAccumulator {
+    staffId: number;
+    staffName: string;
+    isArchived: boolean;
+    carCount: number;
+    sharedCarCount: number;
+    serviceCount: number;
+    totalValue: Decimal;
+    services: Map<string, { count: number; value: Decimal }>;
+    days: Map<string, DayAccumulator>;
+  }
+
+  const staffMap = new Map<number, StaffAccumulator>();
+  for (const st of roster) {
+    staffMap.set(st.stuff_id, {
+      staffId: st.stuff_id,
+      staffName: st.stuff_name.trim() || `Staff #${st.stuff_id}`,
+      isArchived: Boolean(st.is_archived),
+      carCount: 0,
+      sharedCarCount: 0,
+      serviceCount: 0,
+      totalValue: new Decimal(0),
+      services: new Map(),
+      days: new Map(),
+    });
+  }
+
+  const ensureStaff = (staffId: number, fallbackName: string): StaffAccumulator => {
+    let bucket = staffMap.get(staffId);
+    if (!bucket) {
+      bucket = {
+        staffId,
+        staffName: fallbackName.trim() || `Staff #${staffId}`,
+        isArchived: true,
+        carCount: 0,
+        sharedCarCount: 0,
+        serviceCount: 0,
+        totalValue: new Decimal(0),
+        services: new Map(),
+        days: new Map(),
+      };
+      staffMap.set(staffId, bucket);
+    }
+    return bucket;
+  };
+
+  const entries: StaffReportEntry[] = [];
+  const distinctDates = new Set<string>();
+  let totalServices = 0;
+  let grandServiceValue = new Decimal(0);
+  let grandPaidTotal = new Decimal(0);
+
+  for (const r of sales) {
+    const linkedStaff = extraStaffBySale.get(r.sale_id);
+    const assignedStaff =
+      linkedStaff && linkedStaff.length > 0
+        ? linkedStaff
+        : [{ id: r.stuff_id, name: r.stuff_name.trim() || "Unassigned Staff" }];
+    // Deduplicate in case a legacy row had duplicate staff entries
+    const uniqueStaff: Array<{ id: number; name: string }> = [];
+    const seenStaff = new Set<number>();
+    for (const s of assignedStaff) {
+      if (!seenStaff.has(s.id)) {
+        seenStaff.add(s.id);
+        uniqueStaff.push(s);
+      }
+    }
+
+    const linkedServices = extraServicesBySale.get(r.sale_id);
+    const rawServices =
+      linkedServices && linkedServices.length > 0
+        ? linkedServices
+        : [{ name: r.service_name.trim() || "Unassigned Service", charge: new Decimal(1) }];
+
+    const paidDec = Decimal.max(0, toDecimal(r.sale_total).toDecimalPlaces(2));
+    const serviceValDec =
+      r.gross_total !== null && r.gross_total !== ""
+        ? Decimal.max(
+            0,
+            toDecimal(r.gross_total).minus(toDecimal(r.discount_amount ?? 0)).toDecimalPlaces(2)
+          )
+        : Decimal.max(0, paidDec.plus(toDecimal(r.due_total)).toDecimalPlaces(2));
+
+    const allocatedServices = allocateServiceValues(serviceValDec, rawServices);
+    const serviceNames = rawServices.map((s) => s.name);
+    const isShared = uniqueStaff.length > 1;
+    const serviceValueStr = toMoneyString(serviceValDec);
+    const amountPaidStr = toMoneyString(paidDec);
+
+    distinctDates.add(r.sale_date);
+    totalServices += serviceNames.length;
+    grandServiceValue = grandServiceValue.plus(serviceValDec);
+    grandPaidTotal = grandPaidTotal.plus(paidDec);
+
+    entries.push({
+      saleId: r.sale_id,
+      memoId: r.memo_id,
+      saleDate: r.sale_date,
+      carName: r.car_name.trim() || "Unnamed Vehicle",
+      color: r.color.trim(),
+      carReg: r.car_reg.trim(),
+      staffIds: uniqueStaff.map((s) => s.id),
+      staffNames: uniqueStaff.map((s) => s.name),
+      serviceNames,
+      serviceValue: serviceValueStr,
+      amountPaid: amountPaidStr,
+      paymentStatus: (r.payment_status || "unpaid").toLowerCase(),
+      isShared,
+    });
+
+    for (const member of uniqueStaff) {
+      const acc = ensureStaff(member.id, member.name);
+      acc.carCount += 1;
+      if (isShared) acc.sharedCarCount += 1;
+      acc.serviceCount += serviceNames.length;
+      acc.totalValue = acc.totalValue.plus(serviceValDec);
+
+      let day = acc.days.get(r.sale_date);
+      if (!day) {
+        day = {
+          carCount: 0,
+          serviceCount: 0,
+          totalValue: new Decimal(0),
+          services: new Map(),
+          cars: [],
+        };
+        acc.days.set(r.sale_date, day);
+      }
+      day.carCount += 1;
+      day.serviceCount += serviceNames.length;
+      day.totalValue = day.totalValue.plus(serviceValDec);
+
+      for (const alloc of allocatedServices) {
+        const totalSvc = acc.services.get(alloc.name) ?? { count: 0, value: new Decimal(0) };
+        totalSvc.count += 1;
+        totalSvc.value = totalSvc.value.plus(alloc.value);
+        acc.services.set(alloc.name, totalSvc);
+
+        const daySvc = day.services.get(alloc.name) ?? { count: 0, value: new Decimal(0) };
+        daySvc.count += 1;
+        daySvc.value = daySvc.value.plus(alloc.value);
+        day.services.set(alloc.name, daySvc);
+      }
+
+      day.cars.push({
+        saleId: r.sale_id,
+        memoId: r.memo_id,
+        carName: r.car_name.trim() || "Unnamed Vehicle",
+        color: r.color.trim(),
+        carReg: r.car_reg.trim(),
+        serviceNames,
+        serviceValue: serviceValueStr,
+        amountPaid: amountPaidStr,
+        paymentStatus: (r.payment_status || "unpaid").toLowerCase(),
+        coStaffNames: uniqueStaff.filter((other) => other.id !== member.id).map((other) => other.name),
+      });
+    }
+  }
+
+  const staffSummaries: StaffWorkSummary[] = [...staffMap.values()]
+    .map((acc): StaffWorkSummary => {
+      const days: StaffWorkDay[] = [...acc.days.entries()]
+        .sort((a, b) => b[0].localeCompare(a[0]))
+        .map(([date, day]) => ({
+          date,
+          carCount: day.carCount,
+          serviceCount: day.serviceCount,
+          totalValue: toMoneyString(day.totalValue),
+          services: summarizeServiceMap(day.services),
+          cars: day.cars,
+        }));
+
+      return {
+        staffId: acc.staffId,
+        staffName: acc.staffName,
+        isArchived: acc.isArchived,
+        daysWorked: days.length,
+        carCount: acc.carCount,
+        sharedCarCount: acc.sharedCarCount,
+        serviceCount: acc.serviceCount,
+        totalValue: toMoneyString(acc.totalValue),
+        serviceBreakdown: summarizeServiceMap(acc.services),
+        days,
+      };
+    })
+    .sort((a, b) => {
+      const aWorked = a.carCount > 0 ? 1 : 0;
+      const bWorked = b.carCount > 0 ? 1 : 0;
+      if (bWorked !== aWorked) return bWorked - aWorked;
+      const valDiff = toDecimal(b.totalValue).minus(toDecimal(a.totalValue));
+      if (!valDiff.isZero()) return valDiff.gt(0) ? 1 : -1;
+      if (b.carCount !== a.carCount) return b.carCount - a.carCount;
+      if (a.isArchived !== b.isArchived) return a.isArchived ? 1 : -1;
+      return a.staffName.localeCompare(b.staffName);
+    });
+
+  return {
+    startDate,
+    endDate,
+    totalCars: entries.length,
+    totalServices,
+    workingDays: distinctDates.size,
+    activeStaffWorked: staffSummaries.filter((s) => s.carCount > 0).length,
+    grandServiceValue: toMoneyString(grandServiceValue),
+    grandPaidTotal: toMoneyString(grandPaidTotal),
+    entries,
+    staffSummaries,
+  };
+}

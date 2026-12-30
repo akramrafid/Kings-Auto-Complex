@@ -1105,15 +1105,30 @@ export function SaleBillPrintModal({
 
           {/* ─── 6. Bold Editorial Sign-Off (Exact Reference Rhythm) ─── */}
           <div className={isThermal ? "mt-7" : "mt-10"}>
-            <input
-              type="text"
-              aria-label="Thank you sign-off"
-              value={draft.signoffHeadline}
-              onChange={(e) => setDraft((p) => ({ ...p, signoffHeadline: e.target.value }))}
-              className={`kac-bill-edit w-full font-extrabold tracking-[-0.03em] text-[#0e0f12] ${
-                isThermal ? "text-lg text-center" : "text-2xl sm:text-[26px] paper:text-[26px]"
-              }`}
-            />
+            {isThermal ? (
+              <>
+                <textarea
+                  aria-label="Thank you sign-off"
+                  rows={2}
+                  value={draft.signoffHeadline}
+                  onChange={(e) => setDraft((p) => ({ ...p, signoffHeadline: e.target.value }))}
+                  className="kac-bill-edit w-full font-extrabold tracking-[-0.03em] leading-snug text-[#0e0f12] text-lg text-center resize-none overflow-hidden paper:hidden"
+                />
+                {draft.signoffHeadline.trim() ? (
+                  <p className="hidden paper:block font-extrabold tracking-[-0.03em] leading-snug text-[#0e0f12] text-lg text-center whitespace-pre-wrap">
+                    {draft.signoffHeadline}
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <input
+                type="text"
+                aria-label="Thank you sign-off"
+                value={draft.signoffHeadline}
+                onChange={(e) => setDraft((p) => ({ ...p, signoffHeadline: e.target.value }))}
+                className="kac-bill-edit w-full font-extrabold tracking-[-0.03em] text-[#0e0f12] text-2xl sm:text-[26px] paper:text-[26px]"
+              />
+            )}
           </div>
 
           {/* ─── 7. Bottom-Anchored Workshop Signature Rules & Hairline Footer ─── */}

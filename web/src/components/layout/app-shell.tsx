@@ -30,6 +30,7 @@ import {
   Moon,
   Trash2,
   Eye,
+  UserCheck,
 } from "@/components/ui/icons";
 import { logoutAction } from "@/app/actions/auth";
 import { SHOP_INFO } from "@/lib/constants";
@@ -111,6 +112,12 @@ const NAV_GROUPS: NavGroup[] = [
         href: "/reports/month-to-month",
         icon: <CalendarRange className="h-4 w-4" />,
         matchPrefix: "/reports/month-to-month",
+      },
+      {
+        label: "Staff-Wise Report",
+        href: "/reports/staff",
+        icon: <UserCheck className="h-4 w-4" />,
+        matchPrefix: "/reports/staff",
       },
       {
         label: "Removed Data",

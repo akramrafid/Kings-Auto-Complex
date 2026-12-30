@@ -24,6 +24,7 @@ const REPORT_SECTIONS = [
     links: [
       { label: "Daily Sale (Today)", href: "/sales?tab=today", detail: "Today's memos grouped by Memo #" },
       { label: "Monthly Sale (By Service)", href: "/sales?tab=by-service", detail: "Revenue totals grouped by service category" },
+      { label: "Staff-Wise Report", href: "/reports/staff", detail: "Date, cars, services & Taka with single-staff daily breakdown" },
       { label: "Previous / Date Range Sale", href: "/sales?tab=range", detail: "Printable date-range ledger with grand total" },
       { label: "All Sales (Search)", href: "/sales?tab=all", detail: "Filter by mobile number and car registration" },
       { label: "Customer Dues", href: "/dues", detail: "Outstanding & pending receivables" },

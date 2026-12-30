@@ -70,7 +70,7 @@ export const EMPTY_COUNTER_SHEET_STATUS: CounterSheetStatus = Object.freeze({
 
 /**
  * Whether anything was entered on the row. A row without it is not a car: closing the sheet skips it and
- * it never blocks signing out. The staff member doesn't count, because a new row starts with one.
+ * it never blocks signing out. Once a row has content, selecting a staff member is mandatory before saving.
  */
 export function rowHasContent(r: Partial<CounterSheetDraftRow>): boolean {
   const mobile = r.customerMobile?.trim() ?? "";

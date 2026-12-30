@@ -37,6 +37,7 @@ export async function saveReportRangeAction(
   await saveReportRangePref(db, parsed.data.prefKey, parsed.data.startDate, parsed.data.endDate);
   revalidatePath("/reports/month-to-month");
   revalidatePath("/reports/monthly");
+  revalidatePath("/reports/staff");
   revalidatePath("/sales");
   revalidatePath("/expenses");
   return { ok: true };

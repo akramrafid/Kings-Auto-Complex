@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { countPrints, printedPages } from "./helpers";
+import { amount, countPrints, printedPages } from "./helpers";
 
 const main = (page: Page) => page.locator("main");
 
@@ -103,6 +103,34 @@ test("services, staff and cars can be added and edited; ones with history are ke
   await expect(page).toHaveURL("/staff");
   await expect(main(page).locator("tr", { hasText: "New Helper" })).toContainText("8,000.00");
 
+  // Staff Directory summary counts, Active Monthly Salary, and Active / Inactive divider
+  const activeSalaryLabel = main(page)
+    .locator("tr[data-staff-section='active']")
+    .getByText(/Active Total Salary:/);
+  const activePayrollBefore = await amount(activeSalaryLabel);
+  const sumonRow = main(page).locator("tr", { hasText: "Sumon Sarkar" }).first();
+  const sumonId = (await sumonRow.locator("td").first().innerText()).trim();
+  const sumonSalary = await amount(sumonRow.locator("td").nth(5));
+  await sumonRow.getByRole("button", { name: "Deactivate" }).click();
+  await expect(main(page).locator("tr[data-staff-section='inactive']")).toBeVisible();
+  await expect.poll(() => amount(activeSalaryLabel)).toBe(activePayrollBefore - sumonSalary);
+
+  // Filter tabs separate Active and Inactive cleanly
+  const filterGroup = main(page).getByRole("group", { name: "Filter staff by status" });
+  const sumonById = main(page).locator("tr", { hasText: sumonId });
+  await filterGroup.getByRole("button", { name: /^Inactive/ }).click();
+  await expect(sumonById).toHaveCount(1);
+  await expect(main(page).locator("tr", { hasText: "New Helper" })).toHaveCount(0);
+  await filterGroup.getByRole("button", { name: /^Active/ }).click();
+  await expect(main(page).locator("tr", { hasText: "New Helper" })).toHaveCount(1);
+  await expect(sumonById).toHaveCount(0);
+  await filterGroup.getByRole("button", { name: /^All/ }).click();
+
+  // Restore staff member so roster returns to original state and Active Monthly Salary updates back
+  await sumonById.getByRole("button", { name: "Restore" }).click();
+  await expect(sumonById).toContainText("Active");
+  await expect.poll(() => amount(activeSalaryLabel)).toBe(activePayrollBefore);
+
   await page.goto("/cars/new");
   await page.getByLabel("Car Name").fill("Toyota Noah");
   await page.getByLabel("Car Color").fill("Pearl white");
@@ -174,4 +202,46 @@ test("a date range prints every row and is remembered for next time", async ({ p
   await expect(page.getByLabel("Start Date")).toHaveValue("2026-11-01");
   await page.goto("/expenses?tab=range"); // each report remembers its own
   await expect(page.getByLabel("Start Date")).not.toHaveValue("2026-11-01");
+});
+
+test("staff-wise report opens from Reports Hub, filters custom dates, and shows single-staff daily breakdown", async ({ page }) => {
+  await page.goto("/reports");
+  await main(page).getByRole("link", { name: /Staff-Wise Report/ }).click();
+  await expect(page).toHaveURL(/\/reports\/staff/);
+  await expect(main(page).getByRole("heading", { name: "Staff-Wise Report", level: 1 })).toBeVisible();
+
+  // Apply custom date range for November 2026 (rich seed data)
+  await page.getByLabel("Start Date").fill("2026-11-01");
+  await page.getByLabel("End Date").fill("2026-11-30");
+  await page.getByRole("button", { name: "Apply Range" }).click();
+  await expect(page).toHaveURL(/start=2026-11-01&end=2026-11-30/);
+
+  // Top table has Date, Staff, Cars, Service, Taka columns and populated rows
+  const workTable = main(page).locator("table").first();
+  await expect(workTable.locator("thead")).toContainText(/Date.*Staff.*Cars.*Service.*Taka/s);
+  expect(await workTable.locator("tbody tr").count()).toBeGreaterThan(0);
+
+  // Single Staff Daily Breakdown sits below the table with date, cars, services & value
+  const breakdown = main(page).locator("#single-staff-breakdown");
+  await expect(breakdown.getByRole("heading", { name: "Single Staff Daily Breakdown" })).toBeVisible();
+  const dailyTable = breakdown.locator("table");
+  await expect(dailyTable.locator("thead")).toContainText(/Date.*Cars Worked.*Services Provided.*Value of Service/s);
+  expect(await dailyTable.locator("tbody tr").count()).toBeGreaterThan(0);
+
+  // Expand the first day's car details and verify car items show up
+  const firstDayRow = dailyTable.locator("tbody tr").first();
+  await firstDayRow.getByRole("button", { name: /^View \d+ cars?$/ }).click();
+  const hideBtn = firstDayRow.getByRole("button", { name: "Hide car details" });
+  await expect(hideBtn).toHaveAttribute("aria-expanded", "true");
+  expect(await firstDayRow.locator("ul li").count()).toBeGreaterThan(0);
+
+  // Switch to another active technician via 1-click pill
+  const pills = breakdown.locator("button[aria-pressed]");
+  const pillCount = await pills.count();
+  if (pillCount > 1) {
+    const secondPill = pills.nth(1);
+    await secondPill.click();
+    await expect(secondPill).toHaveAttribute("aria-pressed", "true");
+    await expect(dailyTable.locator("tbody tr").first()).toBeVisible();
+  }
 });

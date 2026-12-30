@@ -387,7 +387,7 @@ export function SaleMemoClient({
       saleId: null,
       memoId: null,
       syncState: "idle",
-      staffId: staff[0] ? String(staff[0].staffId) : "",
+      staffId: "",
       extraStaffIds: [],
       customerMobile: "01",
       carName: "",
@@ -407,7 +407,7 @@ export function SaleMemoClient({
       serviceRates: {},
       returningHint: null,
     }),
-    [staff]
+    []
   );
 
   const [rows, setRows] = useState<MemoRowState[]>(() => [makeBlankRow(1)]);
@@ -566,12 +566,17 @@ export function SaleMemoClient({
     );
   }, [sheet]);
 
-  /** Counts a paid row as a sale, or takes it out again. */
+  /** Counts a paid row as a sale, or takes it out again. Returns null if skipped because Confirm & Save started. */
   const requestLive = useCallback(
-    async (method: "POST" | "DELETE", row: MemoRowState): Promise<LiveResult> => {
+    async (method: "POST" | "DELETE", row: MemoRowState): Promise<LiveResult | null> => {
       shareRows();
       try {
+        let skipped = false;
         const res = await sheet.act(async () => {
+          if (finalizingRef.current) {
+            skipped = true;
+            return null;
+          }
           const resp = await fetch("/api/sales/live", {
             method,
             headers: { "Content-Type": "application/json" },
@@ -585,6 +590,7 @@ export function SaleMemoClient({
           if (result.ok) sheet.setRev(row.key, result.sheetRev);
           return result;
         });
+        if (skipped) return null;
         return res ?? { ok: false, error: "Could not save this row. Check the connection." };
       } catch {
         return { ok: false, error: "Could not reach server to count live sale." };
@@ -611,6 +617,7 @@ export function SaleMemoClient({
 
       if (isPaid) patchRow(uid, { syncState: "syncing" });
       const res = await requestLive(isPaid ? "POST" : "DELETE", latest);
+      if (res === null) return;
       if (!res.ok) {
         patchRow(uid, { syncState: "error" });
         if (latest.syncState !== "error") toast(res.error, "error"); // said once, then retried quietly
@@ -923,7 +930,14 @@ export function SaleMemoClient({
     try {
       clearRowTimer(uid);
       dirtyUidsRef.current.delete(uid);
-      if (drainingPromiseRef.current) {
+      const initial = rowsRef.current.find((r) => r.uid === uid);
+      if (!initial) {
+        setRemoveTargetUid(null);
+        return;
+      }
+      const needsSheetLock =
+        initial.saleId !== null || sheet.rev(initial.key) !== null || rowHasContent(initial);
+      if (needsSheetLock && drainingPromiseRef.current) {
         await drainingPromiseRef.current;
       }
       const target = rowsRef.current.find((r) => r.uid === uid);
@@ -947,7 +961,6 @@ export function SaleMemoClient({
         .join(", ");
       const resolvedColor = (target.isCustomColor ? target.customColor : target.color).trim();
 
-      shareRows();
       const removeOnServer = async () => {
         const rev = sheet.rev(target.key);
         const resp = await fetch("/api/sales/removed", {
@@ -984,7 +997,13 @@ export function SaleMemoClient({
         if (result.ok) sheet.forget(target.key);
         return result;
       };
-      const res = await sheet.act(removeOnServer).catch(() => null);
+      let res: { ok: boolean; error?: string; nextMemoId?: number } | null;
+      if (needsSheetLock) {
+        shareRows();
+        res = await sheet.act(removeOnServer).catch(() => null);
+      } else {
+        res = await removeOnServer().catch(() => null);
+      }
 
       if (!res?.ok) {
         toast(res ? (res.error ?? "Could not remove row.") : "Could not reach server to log removal. Check connection.", "error");
@@ -1441,7 +1460,7 @@ export function SaleMemoClient({
           ? "Cannot close bills yet: every Due row requires an authorized Reference (Rafsun, Hamid, Ikti, or Karim) and an uploaded Due bill photo."
           : missingAccountHolder
             ? "Select whose account received payment (Rafsun, Ikti, Karim, or Hamid) on every Accounts Pay row."
-            : "Complete all highlighted required fields (mobile must be 11 digits starting with 01 or left as 01; discount cannot exceed the total; paid cannot exceed net payable).",
+            : "Complete all highlighted required fields — select a staff member, vehicle, color, and service on every row (mobile must be 11 digits starting with 01 or left as 01; discount cannot exceed the total; paid cannot exceed net payable).",
         "error"
       );
       return;
@@ -1546,6 +1565,14 @@ export function SaleMemoClient({
 
       shareRows();
       let res: Awaited<ReturnType<typeof createSaleMemoAction>> | null;
+      const abortFinalize = () => {
+        finalizingRef.current = false;
+        for (const r of rowsRef.current) {
+          if (isPaidStatus(r.paymentStatus) && r.saleId === null && buildValidatedRowPayload(r)) {
+            syncRowNow(r.uid);
+          }
+        }
+      };
       try {
         res = await sheet.act(async () =>
           JSON.stringify([saleDateRef.current, rowsRef.current.map(sharedData)]) === shown
@@ -1553,11 +1580,11 @@ export function SaleMemoClient({
             : { ok: false, error: "The sheet was just changed on another device. Check the rows, then save again." }
         );
       } catch (err) {
-        finalizingRef.current = false;
+        abortFinalize();
         throw err;
       }
       if (!res?.ok) {
-        finalizingRef.current = false;
+        abortFinalize();
         if (!res) throw new Error("The sheet could not be sent.");
         toast(res.error, "error");
         void sheet.poll();
@@ -1854,7 +1881,14 @@ export function SaleMemoClient({
                               id={`staff-${row.uid}`}
                               value={row.staffId}
                               options={staffOptions}
-                              placeholder="Select staff"
+                              placeholder="Select staff *"
+                              leadingPlaceholder={
+                                <Users
+                                  className="h-3.5 w-3.5"
+                                  style={{ color: "var(--fg-muted)" }}
+                                  aria-hidden="true"
+                                />
+                              }
                               invalid={invalidKeys.has(`${row.uid}:staffId`)}
                               searchable
                               searchPlaceholder="Search staff..."
@@ -2222,10 +2256,18 @@ export function SaleMemoClient({
                                           if (!nextId) return;
                                           updateRow(
                                             row.uid,
-                                            (r) =>
-                                              r.staffId === nextId || r.extraStaffIds.includes(nextId)
+                                            (r) => {
+                                              if (!r.staffId) {
+                                                return {
+                                                  ...r,
+                                                  staffId: nextId,
+                                                  extraStaffIds: r.extraStaffIds.filter((id) => id !== nextId),
+                                                };
+                                              }
+                                              return r.staffId === nextId || r.extraStaffIds.includes(nextId)
                                                 ? r
-                                                : { ...r, extraStaffIds: [...r.extraStaffIds, nextId] },
+                                                : { ...r, extraStaffIds: [...r.extraStaffIds, nextId] };
+                                            },
                                             { syncImmediate: true }
                                           );
                                         }}

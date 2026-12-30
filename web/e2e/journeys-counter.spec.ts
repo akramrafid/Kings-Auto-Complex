@@ -36,7 +36,9 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
   await keyboard.type("white");
   await tab();
   await keyboard.type("Metro-Ga 11-0001");
-  await tab(2); // staff, left as it is
+  await tab();
+  await keyboard.type("Sumon Sarkar");
+  await tab();
   await keyboard.type("01712345678");
   await tab();
   await keyboard.type("Full Wash (Sedan)"); // ৳500
@@ -52,7 +54,9 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
   await keyboard.type("black");
   await tab();
   await keyboard.type("Metro-Ga 11-0001");
-  await tab(2); // staff, left as it is
+  await tab();
+  await keyboard.type("Sumon Sarkar");
+  await tab();
   await keyboard.type("01712345678");
   await tab();
   await keyboard.type("Half Wash (Sedan)"); // ৳350
@@ -66,7 +70,9 @@ test("a memo typed only on the keyboard reaches the list, the dues and the state
   await keyboard.type("silver");
   await tab();
   await keyboard.type("Metro-Ga 11-0001");
-  await tab(2); // staff, left as it is
+  await tab();
+  await keyboard.type("Sumon Sarkar");
+  await tab();
   await keyboard.type("01712345678");
   await tab();
   await keyboard.type("Full Wash (SUV)"); // ৳700, left unpaid
@@ -125,6 +131,7 @@ test("a memo refuses gaps, and takes a custom colour, a part payment and removed
   await page.keyboard.press("Control+Enter");
   await expect(page.getByRole("status").filter({ hasText: "Complete all highlighted" })).toBeVisible();
   await expect(page.getByLabel("Row 1 Car Name")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByLabel("Row 1 Staff")).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByRole("dialog")).toBeHidden();
 
   await page.getByLabel("Row 1 Car Name").fill("Toyota Noah");
@@ -133,6 +140,7 @@ test("a memo refuses gaps, and takes a custom colour, a part payment and removed
   await expect(page.getByRole("option")).toHaveCount(18); // 17 presets + custom
   await page.getByRole("option", { name: "+ Custom..." }).click();
   await colour.fill("Champagne");
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
   await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
   await pick(page, "Row 1 Payment Status", "Cash Paid");
   await page.getByLabel("Row 1 Amount Paid").fill("200");
@@ -614,6 +622,7 @@ test("ten cars and an empty last row: Confirm & Save closes the day and signing 
   for (let row = 1; row <= 10; row++) {
     await page.getByLabel(`Row ${row} Car Name`).fill(`Closing Car ${row}`);
     await pick(page, `Row ${row} Vehicle Color`, "Black");
+    await pick(page, `Row ${row} Staff`, "Sumon Sarkar");
     await pick(page, `Row ${row} Service`, /^Full Wash \(Sedan\)/); // ৳500
     if (row % 2) await pick(page, `Row ${row} Payment Status`, "Cash Paid"); // the others stay unpaid: customer dues
     await page.getByRole("button", { name: "Add Row" }).click();
@@ -641,6 +650,7 @@ async function fillCar(page: Page, name: string) {
   await page.goto("/sales/new");
   await page.getByLabel("Row 1 Car Name").fill(name);
   await pick(page, "Row 1 Vehicle Color", "Black");
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
   await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
 }
 
@@ -666,13 +676,15 @@ test("a paid car without a color says what is missing, and is counted once it ha
   await page.getByLabel("Row 1 Car Name").fill("Colorless Car");
   await pick(page, "Row 1 Service", /^Full Wash \(Sedan\)/); // ৳500
   await pick(page, "Row 1 Payment Status", "bKash Paid");
-  await expect(main(page).getByText("Not counted: add color")).toBeVisible();
+  await expect(main(page).getByText("Not counted: add color, staff")).toBeVisible();
   await expect(main(page)).toContainText("1 paid car (৳ 500.00) not on Dashboard yet");
   // The note doesn't push the row's buttons off the sheet
   const sheet = (await main(page).locator("table").first().locator("..").boundingBox())!;
   const remove = (await page.getByRole("button", { name: "Remove row 1" }).boundingBox())!;
   expect(remove.x + remove.width).toBeLessThanOrEqual(sheet.x + sheet.width);
   await pick(page, "Row 1 Vehicle Color", "Black");
+  await expect(main(page).getByText("Not counted: add staff")).toBeVisible();
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
   await expect(main(page).getByText("Counted", { exact: true })).toBeVisible();
   await expect(main(page)).not.toContainText("not on Dashboard yet");
   await removeCar(page);
@@ -826,6 +838,7 @@ test("search opens the one memo, and a due paid later shows on the ledger, the i
   await page.goto("/sales/new");
   await page.getByLabel("Row 1 Car Name").fill("Paid Later Car");
   await pick(page, "Row 1 Vehicle Color", /^White$/);
+  await pick(page, "Row 1 Staff", "Sumon Sarkar");
   await pick(page, "Row 1 Service", /Full Wash \(Sedan\)/);
   const memo = (await main(page).getByText(/^#\d+$/).first().innerText()).trim().slice(1);
   await page.getByRole("button", { name: "Confirm & Save" }).click();

@@ -9,7 +9,7 @@ import { collectDuePayment, listDueCollectionsForDate, listDues, updateDueBillIm
 import { createExpenses, deleteExpense, getExpenseById, listExpensesRange, updateExpense, upsertLiveExpenseRow } from "@/server/expenses";
 import { createJobcard, deleteJobcard, getJobcardDetail, listJobcards } from "@/server/jobcards";
 import { getReportRangePref, saveReportRangePref } from "@/server/prefs";
-import { getDashboardData, getMonthlyStatement, getTodayPaymentBreakdown, globalSearch } from "@/server/reports";
+import { getDashboardData, getMonthlyStatement, getStaffWiseReport, getTodayPaymentBreakdown, globalSearch } from "@/server/reports";
 import { createSalaryPayment, deleteSalaryPayment, getSalaryById, getSalaryPeriodSummary } from "@/server/salary";
 import { createSaleMemo, deleteSale, listRemovedSales, listSalesByService, listSalesRange, listSalesToday, lookupVehicleByMobile, removeCounterRowAndLog, upsertLiveSaleRow } from "@/server/sales";
 import { buyStock, deleteStock, getItemStockInfo, listStocks } from "@/server/stock";
@@ -1080,4 +1080,132 @@ it("takes a due bill as a PDF, and refuses a page that only calls itself one", a
   const due = (await listDues(db, { reference: "Karim" })).items.find((d) => d.dueId === saved.dueIds[0]);
   expect(due?.billImage).toBe(pdf);
   expect((await updateDueBillImage(db, { dueId: saved.dueIds[0]!, billImage: fake })).ok).toBe(false);
+});
+
+it("builds staff-wise report with custom range, multi-service, co-staff, due value, and per-date single-staff breakdown", async () => {
+  const day1 = "2026-12-20";
+  const day2 = "2026-12-21";
+  const staffA = await createStaff(db, {
+    staffName: "Rafiq Report Tech",
+    joinDate: "2026-01-01",
+    fatherName: "",
+    nid: "",
+    address: "",
+    mobile: "",
+    monthlySalary: 15000,
+    dutyDays: 30,
+  });
+  const staffB = await createStaff(db, {
+    staffName: "Karim Co-Tech",
+    joinDate: "2026-01-01",
+    fatherName: "",
+    nid: "",
+    address: "",
+    mobile: "",
+    monthlySalary: 12000,
+    dutyDays: 30,
+  });
+  const svcWash = await createService(db, { serviceName: "Report Wash", serviceCharge: 600 });
+  const svcPolish = await createService(db, { serviceName: "Report Polish", serviceCharge: 1400 });
+  const duePhoto = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+
+  // Day 1: Staff A solo paid car with ৳100 discount (net ৳500), plus Staff A + Staff B shared multi-service car (৳2,000)
+  await createSaleMemo(db, {
+    saleDate: day1,
+    rows: [
+      {
+        staffId: staffA,
+        customerMobile: "01711000111",
+        carName: "Toyota Axio Solo",
+        color: "white",
+        carReg: "DH-1111",
+        serviceId: svcWash,
+        grossTotal: 600,
+        discountAmount: 100,
+        amountPaid: 500,
+        paymentStatus: "cash",
+      },
+      {
+        staffId: staffA,
+        staffIds: [staffA, staffB],
+        customerMobile: "01711000222",
+        carName: "Honda CR-V Shared",
+        color: "black",
+        carReg: "DH-2222",
+        serviceId: svcWash,
+        serviceIds: [svcWash, svcPolish],
+        grossTotal: 2000,
+        discountAmount: 0,
+        amountPaid: 2000,
+        paymentStatus: "bkash",
+      },
+    ],
+  });
+
+  // Day 2: Staff A solo Due bill (paid ৳0 at counter, service value ৳1,400)
+  await createSaleMemo(db, {
+    saleDate: day2,
+    rows: [
+      {
+        staffId: staffA,
+        customerMobile: "01711000333",
+        carName: "Toyota Premio Due",
+        color: "silver",
+        carReg: "DH-3333",
+        serviceId: svcPolish,
+        grossTotal: 1400,
+        discountAmount: 0,
+        amountPaid: 0,
+        paymentStatus: "due",
+        dueReference: "Rafsun",
+        dueBillImage: duePhoto,
+      },
+    ],
+  });
+
+  const report = await getStaffWiseReport(db, { startDate: day1, endDate: day2 });
+
+  // Top table has 3 unique cars (no double-counting co-staffed CR-V)
+  expect(report.totalCars).toBe(3);
+  expect(report.totalServices).toBe(4);
+  expect(report.workingDays).toBe(2);
+  expect(report.activeStaffWorked).toBe(2);
+  expect(report.grandServiceValue).toBe("3900.00");
+  expect(report.grandPaidTotal).toBe("2500.00");
+  expect(report.entries).toHaveLength(3);
+
+  // Staff A worked 2 dates, 3 cars (1 shared), 4 services, total value ৳3,900
+  const sumA = report.staffSummaries.find((s) => s.staffId === staffA);
+  expect(sumA).toBeDefined();
+  expect(sumA).toMatchObject({
+    staffName: "Rafiq Report Tech",
+    daysWorked: 2,
+    carCount: 3,
+    sharedCarCount: 1,
+    serviceCount: 4,
+    totalValue: "3900.00",
+  });
+  expect(sumA!.days.map((d) => ({ date: d.date, cars: d.carCount, value: d.totalValue }))).toEqual([
+    { date: day2, cars: 1, value: "1400.00" },
+    { date: day1, cars: 2, value: "2500.00" },
+  ]);
+  const sharedCarForA = sumA!.days[1]!.cars.find((c) => c.carName === "Honda CR-V Shared");
+  expect(sharedCarForA?.coStaffNames).toEqual(["Karim Co-Tech"]);
+
+  // Staff B co-worked 1 date, 1 shared car, 2 services, full value ৳2,000, proportional service split ৳600 + ৳1,400
+  const sumB = report.staffSummaries.find((s) => s.staffId === staffB);
+  expect(sumB).toBeDefined();
+  expect(sumB).toMatchObject({
+    staffName: "Karim Co-Tech",
+    daysWorked: 1,
+    carCount: 1,
+    sharedCarCount: 1,
+    serviceCount: 2,
+    totalValue: "2000.00",
+  });
+  expect(sumB!.serviceBreakdown).toEqual([
+    { serviceName: "Report Polish", count: 1, value: "1400.00" },
+    { serviceName: "Report Wash", count: 1, value: "600.00" },
+  ]);
+  expect(sumB!.days[0]!.cars[0]!.coStaffNames).toEqual(["Rafiq Report Tech"]);
 });
