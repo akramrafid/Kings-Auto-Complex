@@ -6,6 +6,7 @@ import { todayInDhaka } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { listCarNames, listServices, listStaff } from "@/server/catalog";
 import { listDueCollectionsForDate } from "@/server/dues";
+import { userRequiresCounterRemovalOtp } from "@/server/removal-otp";
 import { getNextMemoId, listRecentSaleIds } from "@/server/sales";
 import { loadSheet } from "@/server/sheets";
 import { PageHeader } from "@/components/ui/page-header";
@@ -47,7 +48,7 @@ export default async function NewSaleMemoPage() {
         todayDueCollections={todayDueCollections}
         initialSheet={initialSheet}
         carNames={carNames}
-        requireRemovalOtp={session.username.toLowerCase() === "admin"}
+        requireRemovalOtp={userRequiresCounterRemovalOtp(session.username)}
         staff={staff.map((s) => ({ staffId: s.staffId, staffName: s.staffName }))}
         services={services.map((sv) => ({
           serviceId: sv.serviceId,

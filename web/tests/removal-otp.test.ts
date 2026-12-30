@@ -40,29 +40,29 @@ afterEach(async () => {
 });
 
 describe("counter removal email OTP", () => {
-  it("requires OTP only for @admin on rows with content, never for @rafsun or blank rows", () => {
+  it("requires OTP for both @admin and @rafsun on rows with content, never on blank rows", () => {
     expect(requiresCounterRemovalOtp("admin", SAMPLE_TARGET)).toBe(true);
     expect(requiresCounterRemovalOtp("ADMIN", SAMPLE_TARGET)).toBe(true);
-    expect(requiresCounterRemovalOtp("rafsun", SAMPLE_TARGET)).toBe(false);
-    expect(requiresCounterRemovalOtp("Rafsun", SAMPLE_TARGET)).toBe(false);
+    expect(requiresCounterRemovalOtp("rafsun", SAMPLE_TARGET)).toBe(true);
+    expect(requiresCounterRemovalOtp("Rafsun", SAMPLE_TARGET)).toBe(true);
     expect(requiresCounterRemovalOtp("e2e", SAMPLE_TARGET)).toBe(false);
 
-    // Blank accidental row on @admin does not trigger OTP spam
-    expect(
-      requiresCounterRemovalOtp("admin", {
-        saleDate: "2026-12-30",
-        customerMobile: "01",
-        carName: "",
-        color: "",
-        carReg: "",
-        serviceNames: "",
-        staffNames: "",
-        grossTotal: 0,
-        discountAmount: 0,
-        amountPaid: 0,
-        paymentStatus: "unpaid",
-      })
-    ).toBe(false);
+    // Blank accidental rows do not trigger OTP spam for either account
+    const blankRow: RemovalOtpTarget = {
+      saleDate: "2026-12-30",
+      customerMobile: "01",
+      carName: "",
+      color: "",
+      carReg: "",
+      serviceNames: "",
+      staffNames: "",
+      grossTotal: 0,
+      discountAmount: 0,
+      amountPaid: 0,
+      paymentStatus: "unpaid",
+    };
+    expect(requiresCounterRemovalOtp("admin", blankRow)).toBe(false);
+    expect(requiresCounterRemovalOtp("rafsun", blankRow)).toBe(false);
   });
 
   it("masks recipient emails cleanly and fails closed when Resend env vars are missing", async () => {

@@ -33,12 +33,19 @@ export interface RemovalOtpTarget {
   paymentStatus?: string;
 }
 
+const OTP_REQUIRED_USERS = new Set(["admin", "rafsun"]);
+
+/** Accounts that require an owner email OTP before removing filled counter rows. */
+export function userRequiresCounterRemovalOtp(username: string): boolean {
+  return OTP_REQUIRED_USERS.has(username.trim().toLowerCase());
+}
+
 /**
  * True when removing this row from New Sale Memo requires an owner email OTP.
- * Rafsun removes directly; @admin requires email verification for any non-blank row.
+ * Both @admin and @rafsun require email verification for any non-blank row.
  */
 export function requiresCounterRemovalOtp(username: string, target: RemovalOtpTarget): boolean {
-  if (username.trim().toLowerCase() !== "admin") return false;
+  if (!userRequiresCounterRemovalOtp(username)) return false;
   const mobile = (target.customerMobile ?? "").trim();
   const hasContent = Boolean(
     (target.saleId && target.saleId > 0) ||
@@ -238,7 +245,7 @@ export async function issueRemovalOtp(
     return {
       ok: false,
       error:
-        "Email verification is not configured yet. Add RESEND_API_KEY and REMOVAL_OTP_TO in environment variables, or ask Rafsun to remove this entry.",
+        "Email verification is not configured yet. Add RESEND_API_KEY and REMOVAL_OTP_TO in environment variables.",
       status: 503,
     };
   }
