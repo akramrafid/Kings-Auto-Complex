@@ -66,6 +66,7 @@ export function SaleBillPrintModal({
   onClose,
 }: SaleBillPrintModalProps) {
   const paperRef = useRef<HTMLElement>(null);
+  const customerNameInputRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<BillPrintMode>(initialMode);
   const [selectedUid, setSelectedUid] = useState<number | null>(
     initialRowUid ?? openedRows[0]?.uid ?? null
@@ -78,6 +79,7 @@ export function SaleBillPrintModal({
   );
   const [busy, setBusy] = useState<"save" | "download" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [customerNameMissing, setCustomerNameMissing] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
 
   const rows = source.rows;
@@ -176,11 +178,25 @@ export function SaleBillPrintModal({
     return true;
   };
 
+  const requireCustomerName = (): boolean => {
+    if (draft.customerName.trim()) {
+      setCustomerNameMissing(false);
+      return true;
+    }
+    setCustomerNameMissing(true);
+    setProblem("Customer's name is required before printing or downloading the invoice.");
+    customerNameInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    customerNameInputRef.current?.focus();
+    return false;
+  };
+
   const printBill = async () => {
+    if (!requireCustomerName()) return;
     if (await saveChanges()) window.print();
   };
 
   const downloadBill = async () => {
+    if (!requireCustomerName()) return;
     if (!(await saveChanges())) return;
     const paper = paperRef.current;
     if (!paper) return;
@@ -215,11 +231,13 @@ export function SaleBillPrintModal({
     const latest = rows.map((r) => (r.uid === saved?.uid ? saved : r));
     setMode(nextMode);
     setSelectedUid(nextUid);
+    setCustomerNameMissing(false);
     setDraft(buildDraftFromSource(nextMode, latest, nextUid, saved ? draft.saleDate : source.saleDate));
   };
 
   const resetDraft = () => {
     setProblem(null);
+    setCustomerNameMissing(false);
     setDraft(buildDraftFromSource(mode, rows, selectedUid, source.saleDate));
   };
 
@@ -672,16 +690,29 @@ export function SaleBillPrintModal({
             {/* BILL TO */}
             <div className="space-y-0.5 min-w-0">
               <div className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#9a6d00] mb-1.5">
-                Bill To
+                Bill To <span className="no-print text-[#dc2626]" aria-hidden="true">*</span>
               </div>
               <input
+                ref={customerNameInputRef}
                 type="text"
+                required
+                aria-required="true"
                 aria-label="Customer"
+                aria-invalid={customerNameMissing || undefined}
                 value={draft.customerName}
-                onChange={(e) => setDraft((p) => ({ ...p, customerName: e.target.value }))}
-                placeholder="Customer name (optional)"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setDraft((p) => ({ ...p, customerName: next }));
+                  if (customerNameMissing && next.trim()) {
+                    setCustomerNameMissing(false);
+                    setProblem(null);
+                  }
+                }}
+                placeholder="Customer name *"
                 className={`kac-bill-edit w-full font-semibold text-[#111214] ${
-                  !draft.customerName.trim() ? "paper:hidden" : ""
+                  customerNameMissing
+                    ? "rounded border border-[#dc2626] bg-[#fef2f2] px-1.5 py-0.5 ring-2 ring-[#dc2626]/20"
+                    : ""
                 }`}
               />
               <input

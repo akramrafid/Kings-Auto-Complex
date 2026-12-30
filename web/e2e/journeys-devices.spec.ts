@@ -61,6 +61,13 @@ test("two laptops share one open sheet, a new service and an edited invoice", as
   await invoice.getByLabel("Account holder").click();
   await page.getByRole("option", { name: "Karim" }).click();
   await expect(invoice.getByLabel("Amount paid")).toHaveValue("1500.00");
+  // Customer name is mandatory before printing or downloading
+  const customerInput = invoice.getByLabel("Customer", { exact: true });
+  await invoice.getByRole("button", { name: "Download" }).click();
+  await expect(invoice.getByRole("alert")).toContainText("Customer's name is required");
+  await expect(customerInput).toHaveAttribute("aria-invalid", "true");
+  await customerInput.fill("Mr. Tanvir Ahmed");
+  await expect(customerInput).not.toHaveAttribute("aria-invalid", "true");
   if (process.env.SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("invoice.png") });
   const download = page.waitForEvent("download", { timeout: 30_000 });
   await invoice.getByRole("button", { name: "Download" }).click();

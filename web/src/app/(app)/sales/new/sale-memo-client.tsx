@@ -23,6 +23,7 @@ import {
   Check,
   UserCheck,
   Keyboard,
+  Car,
   Users,
   X,
   Banknote,
@@ -56,7 +57,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DueCollectionsTable } from "@/components/ui/due-collections-table";
 import { DatePickerField } from "@/components/ui/calendar-range-select";
 import { PaymentStatusSelect } from "@/components/ui/payment-status-select";
-import { PremiumSelect, type PremiumSelectOption } from "@/components/ui/premium-select";
+import { PremiumCombobox, PremiumSelect, type PremiumSelectOption } from "@/components/ui/premium-select";
 import { RemoveReasonDialog } from "@/components/ui/remove-reason-dialog";
 import { SaleBillPrintModal } from "@/components/ui/sale-bill-print-modal";
 import { SheetDateNotice } from "@/components/ui/sheet-date-notice";
@@ -508,6 +509,16 @@ export function SaleMemoClient({
         leading: <StaffAvatar name={st.staffName} />,
       })),
     [staff]
+  );
+
+  const carOptions = useMemo<PremiumSelectOption[]>(
+    () =>
+      carNames.map((name) => ({
+        value: name,
+        label: name,
+        leading: <StaffAvatar name={name} />,
+      })),
+    [carNames]
   );
 
   const colorOptions = useMemo<PremiumSelectOption[]>(
@@ -1832,18 +1843,25 @@ export function SaleMemoClient({
                             <label htmlFor={`car-${row.uid}`} className="sr-only">
                               Row {rowNum} Car Name
                             </label>
-                            <input
+                            <PremiumCombobox
                               id={`car-${row.uid}`}
-                              type="text"
-                              list="known-cars"
-                              autoComplete="off"
                               value={row.carName}
-                              aria-invalid={invalidKeys.has(`${row.uid}:carName`) || undefined}
-                              onChange={(e) =>
-                                updateRow(row.uid, (r) => ({ ...r, carName: e.target.value }))
-                              }
-                              className="kac-input kac-input-compact"
+                              options={carOptions}
                               placeholder="Vehicle name (e.g. Noah)"
+                              leadingPlaceholder={
+                                <Car
+                                  className="h-3.5 w-3.5"
+                                  style={{ color: "var(--fg-muted)" }}
+                                  aria-hidden="true"
+                                />
+                              }
+                              leadingSelected={(val) => <StaffAvatar name={val} />}
+                              invalid={invalidKeys.has(`${row.uid}:carName`)}
+                              minMenuWidth={220}
+                              listboxLabel="Saved Vehicles"
+                              onChange={(nextCar) =>
+                                updateRow(row.uid, (r) => ({ ...r, carName: nextCar }))
+                              }
                             />
                           </div>
                           <div className="grid grid-cols-2 gap-1.5">
@@ -3139,12 +3157,6 @@ export function SaleMemoClient({
           onClose={() => setServiceDialog(null)}
         />
       ) : null}
-
-      <datalist id="known-cars">
-        {carNames.map((name) => (
-          <option key={name} value={name} />
-        ))}
-      </datalist>
 
       <ConfirmDialog
         open={confirmOpen}
