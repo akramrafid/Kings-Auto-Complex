@@ -6,6 +6,7 @@ import { ACCOUNT_PAY_HOLDERS, DUE_REFERENCES } from "@/lib/constants";
 import { isValidIsoDate } from "@/lib/dates";
 import { getDb } from "@/lib/db";
 import { userMessage } from "@/lib/errors";
+import { requiresCounterRemovalOtp, verifyAndConsumeRemovalOtp } from "@/server/removal-otp";
 import { removeCounterRowAndLog } from "@/server/sales";
 
 const removeCounterSchema = z.object({
@@ -31,6 +32,8 @@ const removeCounterSchema = z.object({
   paymentStatus: z.enum(["unpaid", "due", "cash", "bkash", "nagad", "card", "account"]).default("unpaid"),
   dueReference: z.enum(DUE_REFERENCES).nullable().optional(),
   accountHolder: z.enum(ACCOUNT_PAY_HOLDERS).nullable().optional(),
+  otpId: z.coerce.number().int().positive().nullable().optional(),
+  otpCode: z.string().trim().max(12).nullable().optional(),
 });
 
 const NO_STORE = { headers: { "Cache-Control": "private, no-store" } } as const;
@@ -79,9 +82,23 @@ export async function POST(request: NextRequest) {
 
   try {
     const db = await getDb();
-    const removedBy = session.displayName
+    const needsOtp = requiresCounterRemovalOtp(session.username, parsed.data);
+    if (needsOtp) {
+      const check = await verifyAndConsumeRemovalOtp(db, {
+        username: session.username,
+        otpId: parsed.data.otpId,
+        otpCode: parsed.data.otpCode,
+        target: parsed.data,
+      });
+      if (!check.ok) {
+        return NextResponse.json({ ok: false, error: check.error }, { status: check.status, ...NO_STORE });
+      }
+    }
+
+    const baseRemovedBy = session.displayName
       ? `${session.displayName} (@${session.username})`
       : `@${session.username}`;
+    const removedBy = needsOtp ? `${baseRemovedBy} · Email Verified` : baseRemovedBy;
     const res = await removeCounterRowAndLog(db, {
       ...parsed.data,
       removedBy,
@@ -92,6 +109,7 @@ export async function POST(request: NextRequest) {
     revalidatePath("/reports/removed");
     revalidatePath("/reports/monthly");
     revalidatePath("/reports/month-to-month");
+    revalidatePath("/reports/staff");
     return NextResponse.json({ ok: true, removedId: res.removedId, nextMemoId: res.nextMemoId }, NO_STORE);
   } catch (err) {
     return NextResponse.json({ ok: false, error: userMessage(err) }, { status: 500, ...NO_STORE });

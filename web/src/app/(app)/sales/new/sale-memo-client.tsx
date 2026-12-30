@@ -329,6 +329,7 @@ export function SaleMemoClient({
   todayDueCollections,
   initialSheet,
   carNames,
+  requireRemovalOtp = false,
   staff,
   services: savedServices,
 }: {
@@ -338,6 +339,7 @@ export function SaleMemoClient({
   todayDueCollections?: TodayDueCollectionsSummary;
   initialSheet: SheetSnapshot;
   carNames: string[];
+  requireRemovalOtp?: boolean;
   staff: StaffOption[];
   services: ServiceOption[];
 }) {
@@ -923,9 +925,86 @@ export function SaleMemoClient({
     setRemoveTargetUid(uid);
   };
 
-  const handleConfirmRemoveRow = async (reason: string) => {
+  const buildRemovalRowSnapshot = (target: MemoRowState) => {
+    const calc = computeRow(target);
+    const serviceNames = Array.from(
+      new Set([target.serviceId, ...target.extraServiceIds].filter(Boolean))
+    )
+      .map((id) => services.find((s) => String(s.serviceId) === id)?.serviceName.trim())
+      .filter((name): name is string => Boolean(name))
+      .join(", ");
+    const staffNames = Array.from(
+      new Set([target.staffId, ...target.extraStaffIds].filter(Boolean))
+    )
+      .map((id) => staff.find((s) => String(s.staffId) === id)?.staffName.trim())
+      .filter((name): name is string => Boolean(name))
+      .join(", ");
+    const resolvedColor = (target.isCustomColor ? target.customColor : target.color).trim();
+    return {
+      saleDate: saleDateRef.current,
+      saleId: target.saleId,
+      customerMobile: target.customerMobile.trim(),
+      carName: target.carName.trim(),
+      color: resolvedColor,
+      carReg: target.carReg.trim(),
+      serviceNames,
+      staffNames,
+      grossTotal: Number(calc.gross.toFixed(2)),
+      discountAmount: Number(calc.discAmt.toFixed(2)),
+      amountPaid: Number(calc.paid.toFixed(2)),
+      paymentStatus: target.paymentStatus,
+      dueReference:
+        target.paymentStatus === "due" && isDueReference(target.dueReference)
+          ? target.dueReference
+          : null,
+      accountHolder:
+        target.paymentStatus === "account" && isAccountPayHolder(target.accountHolder)
+          ? target.accountHolder
+          : null,
+    };
+  };
+
+  const handleRequestRemoveOtp = async (reason: string) => {
     const uid = removeTargetUid;
-    if (uid === null || removingRow) return;
+    if (uid === null) return { ok: false as const, error: "Row is no longer selected." };
+    const target = rowsRef.current.find((r) => r.uid === uid);
+    if (!target) return { ok: false as const, error: "Row is no longer on the sheet." };
+    const snap = buildRemovalRowSnapshot(target);
+    try {
+      const resp = await fetch("/api/sales/removed/otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...snap,
+          sheetKey: sheet.rev(target.key) === null ? null : target.key,
+          reason,
+        }),
+      });
+      const data = (await resp.json().catch(() => null)) as
+        | { ok: true; otpId: number; maskedTo: string; expiresInSeconds: number }
+        | { ok: false; error?: string }
+        | null;
+      if (!resp.ok || !data || !data.ok) {
+        return {
+          ok: false as const,
+          error: (data && !data.ok && data.error) || "Could not send verification email. Try again.",
+        };
+      }
+      return data;
+    } catch {
+      return {
+        ok: false as const,
+        error: "Could not reach server to send verification code. Check connection.",
+      };
+    }
+  };
+
+  const handleConfirmRemoveRow = async (
+    reason: string,
+    otp?: { otpId: number; otpCode: string }
+  ): Promise<string | null> => {
+    const uid = removeTargetUid;
+    if (uid === null || removingRow) return null;
     setRemovingRow(true);
     try {
       clearRowTimer(uid);
@@ -933,7 +1012,7 @@ export function SaleMemoClient({
       const initial = rowsRef.current.find((r) => r.uid === uid);
       if (!initial) {
         setRemoveTargetUid(null);
-        return;
+        return null;
       }
       const needsSheetLock =
         initial.saleId !== null || sheet.rev(initial.key) !== null || rowHasContent(initial);
@@ -943,54 +1022,23 @@ export function SaleMemoClient({
       const target = rowsRef.current.find((r) => r.uid === uid);
       if (!target) {
         setRemoveTargetUid(null);
-        return;
+        return null;
       }
 
-      const calc = computeRow(target);
-      const serviceNames = Array.from(
-        new Set([target.serviceId, ...target.extraServiceIds].filter(Boolean))
-      )
-        .map((id) => services.find((s) => String(s.serviceId) === id)?.serviceName.trim())
-        .filter((name): name is string => Boolean(name))
-        .join(", ");
-      const staffNames = Array.from(
-        new Set([target.staffId, ...target.extraStaffIds].filter(Boolean))
-      )
-        .map((id) => staff.find((s) => String(s.staffId) === id)?.staffName.trim())
-        .filter((name): name is string => Boolean(name))
-        .join(", ");
-      const resolvedColor = (target.isCustomColor ? target.customColor : target.color).trim();
-
+      const snap = buildRemovalRowSnapshot(target);
       const removeOnServer = async () => {
         const rev = sheet.rev(target.key);
         const resp = await fetch("/api/sales/removed", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            saleDate: saleDateRef.current,
+            ...snap,
             memoId: null,
-            saleId: target.saleId,
             sheetKey: rev === null ? null : target.key,
             sheetRev: rev,
             reason,
-            customerMobile: target.customerMobile.trim(),
-            carName: target.carName.trim(),
-            color: resolvedColor,
-            carReg: target.carReg.trim(),
-            serviceNames,
-            staffNames,
-            grossTotal: Number(calc.gross.toFixed(2)),
-            discountAmount: Number(calc.discAmt.toFixed(2)),
-            amountPaid: Number(calc.paid.toFixed(2)),
-            paymentStatus: target.paymentStatus,
-            dueReference:
-              target.paymentStatus === "due" && isDueReference(target.dueReference)
-                ? target.dueReference
-                : null,
-            accountHolder:
-              target.paymentStatus === "account" && isAccountPayHolder(target.accountHolder)
-                ? target.accountHolder
-                : null,
+            otpId: otp?.otpId ?? null,
+            otpCode: otp?.otpCode ?? null,
           }),
         });
         const result = (await resp.json()) as { ok: boolean; error?: string; nextMemoId?: number };
@@ -1006,9 +1054,15 @@ export function SaleMemoClient({
       }
 
       if (!res?.ok) {
-        toast(res ? (res.error ?? "Could not remove row.") : "Could not reach server to log removal. Check connection.", "error");
+        const msg = res
+          ? (res.error ?? "Could not remove row.")
+          : "Could not reach server to log removal. Check connection.";
+        if (otp) {
+          return msg;
+        }
+        toast(msg, "error");
         void sheet.poll();
-        return;
+        return null;
       }
 
       lastSyncedSignatureRef.current.delete(uid);
@@ -1027,7 +1081,13 @@ export function SaleMemoClient({
       }
 
       setRemoveTargetUid(null);
-      toast("Entry removed and saved under Reports → Removed Data.", "success");
+      toast(
+        otp
+          ? "Code verified — entry removed and saved under Reports → Removed Data."
+          : "Entry removed and saved under Reports → Removed Data.",
+        "success"
+      );
+      return null;
     } finally {
       setRemovingRow(false);
     }
@@ -3042,6 +3102,9 @@ export function SaleMemoClient({
               .filter(Boolean)
               .join(" · ")
           : undefined;
+        const needsEmailOtp = Boolean(
+          requireRemovalOtp && target && (target.saleId !== null || rowHasContent(target))
+        );
         return (
           <RemoveReasonDialog
             open={target !== null}
@@ -3049,6 +3112,7 @@ export function SaleMemoClient({
             summary={targetSummary}
             confirmLabel="Remove Row"
             pending={removingRow}
+            otpMode={needsEmailOtp ? { requestCode: handleRequestRemoveOtp } : undefined}
             onConfirm={handleConfirmRemoveRow}
             onCancel={() => setRemoveTargetUid(null)}
           />

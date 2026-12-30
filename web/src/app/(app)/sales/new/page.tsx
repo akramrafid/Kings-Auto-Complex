@@ -14,7 +14,7 @@ import { SaleMemoClient } from "./sale-memo-client";
 export const metadata = { title: "New Sale Memo" };
 
 export default async function NewSaleMemoPage() {
-  await requireWritePageSession("/sales");
+  const session = await requireWritePageSession("/sales");
   const db = await getDb();
   const today = todayInDhaka();
   const [nextMemoId, recentSaleIds, todayDueCollections, staff, services, carNames, initialSheet] = await Promise.all([
@@ -47,6 +47,7 @@ export default async function NewSaleMemoPage() {
         todayDueCollections={todayDueCollections}
         initialSheet={initialSheet}
         carNames={carNames}
+        requireRemovalOtp={session.username.toLowerCase() === "admin"}
         staff={staff.map((s) => ({ staffId: s.staffId, staffName: s.staffName }))}
         services={services.map((sv) => ({
           serviceId: sv.serviceId,

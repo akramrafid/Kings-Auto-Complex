@@ -38,7 +38,7 @@ const globalForDb = globalThis as unknown as {
   __kacInitPromise?: Promise<Db>;
 };
 
-const APP_SCHEMA_VERSION = "v13-due-discount";
+const APP_SCHEMA_VERSION = "v14-removal-otp";
 
 const PERF_INDEXES_SQL = `
   CREATE INDEX IF NOT EXISTS idx_kac_sale_date ON main_sale(sale_date, payment_status, sale_total);
@@ -195,6 +195,20 @@ const APP_SCHEMA_SQL = `
   );
 
   CREATE INDEX IF NOT EXISTS idx_app_removed_sale_date ON app_removed_sale(removed_date DESC, id DESC);
+
+  CREATE TABLE IF NOT EXISTS app_removal_otp (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL,
+    target_hash TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_app_removal_otp_user ON app_removal_otp(username, created_at DESC);
 `;
 
 function toPlainRow<T>(columns: string[], row: Row): T {
