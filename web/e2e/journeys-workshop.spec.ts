@@ -245,3 +245,16 @@ test("staff-wise report opens from Reports Hub, filters custom dates, and shows 
     await expect(dailyTable.locator("tbody tr").first()).toBeVisible();
   }
 });
+
+test("monthly statement payments received supports custom date-to-date range", async ({ page }) => {
+  await page.goto("/reports/monthly?start=2026-11-01&end=2026-11-30");
+  const paymentsGroup = main(page).getByRole("group", { name: "Payments received period" });
+  await paymentsGroup.getByRole("button", { name: "Custom" }).click();
+  await expect(main(page)).toContainText("Payments Received (01 Nov 2026 – 30 Nov 2026)");
+
+  await page.getByLabel("From Date").fill("2026-11-01");
+  await page.getByLabel("To Date").fill("2026-11-10");
+  await main(page).getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(main(page)).toContainText("Payments Received (01 Nov 2026 – 10 Nov 2026)");
+  await expect(main(page).getByText("Total Received (Sales + Dues Collected)")).toBeVisible();
+});

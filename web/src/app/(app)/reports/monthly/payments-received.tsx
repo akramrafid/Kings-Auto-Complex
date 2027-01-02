@@ -1,16 +1,22 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useTransition } from "react";
+import { getPaymentsReceivedRangeAction } from "@/app/actions/reports";
+import { DateRangePicker } from "@/components/ui/calendar-range-select";
+import { Calendar } from "@/components/ui/icons";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ACCOUNT_PAY_HOLDERS } from "@/lib/constants";
-import { formatDateDisplay, formatMonthName } from "@/lib/dates";
+import { formatDateDisplay, formatMonthName, isValidIsoDate } from "@/lib/dates";
 import { formatTaka, toDecimal } from "@/lib/money";
 import type { PaymentsReceived, ReceivedPeriod } from "@/server/reports";
 
-const PERIODS: Array<{ value: ReceivedPeriod; label: string }> = [
+type ActiveTab = ReceivedPeriod | "custom";
+
+const PERIODS: Array<{ value: ActiveTab; label: string }> = [
   { value: "daily", label: "Daily" },
   { value: "monthly", label: "Monthly" },
   { value: "yearly", label: "Yearly" },
+  { value: "custom", label: "Custom" },
 ];
 
 const METHODS = [
@@ -24,17 +30,80 @@ const METHODS = [
 export function PaymentsReceivedTable({
   today,
   received,
+  initialCustomStart,
+  initialCustomEnd,
+  initialCustomReceived,
 }: {
   today: string;
   received: Record<ReceivedPeriod, PaymentsReceived>;
+  initialCustomStart: string;
+  initialCustomEnd: string;
+  initialCustomReceived: PaymentsReceived;
 }) {
-  const [period, setPeriod] = useState<ReceivedPeriod>("daily");
-  const totals = received[period];
+  const [period, setPeriod] = useState<ActiveTab>("daily");
+  const baseKey = `${initialCustomStart}|${initialCustomEnd}`;
+  const [syncedKey, setSyncedKey] = useState(baseKey);
+  const [customStart, setCustomStart] = useState(initialCustomStart);
+  const [customEnd, setCustomEnd] = useState(initialCustomEnd);
+  const [appliedRange, setAppliedRange] = useState({
+    start: initialCustomStart,
+    end: initialCustomEnd,
+  });
+  const [customReceived, setCustomReceived] = useState<PaymentsReceived>(initialCustomReceived);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  if (syncedKey !== baseKey) {
+    setSyncedKey(baseKey);
+    setCustomStart(initialCustomStart);
+    setCustomEnd(initialCustomEnd);
+    setAppliedRange({ start: initialCustomStart, end: initialCustomEnd });
+    setCustomReceived(initialCustomReceived);
+    setCustomError(null);
+  }
+
+  const applyCustomRange = (nextStart: string, nextEnd: string) => {
+    if (!isValidIsoDate(nextStart) || !isValidIsoDate(nextEnd)) {
+      setCustomError("Select valid start and end dates.");
+      return;
+    }
+    if (nextStart > nextEnd) {
+      setCustomError("End date must be on or after start date.");
+      return;
+    }
+    setCustomError(null);
+    setCustomStart(nextStart);
+    setCustomEnd(nextEnd);
+    startTransition(async () => {
+      try {
+        const res = await getPaymentsReceivedRangeAction({
+          startDate: nextStart,
+          endDate: nextEnd,
+        });
+        if (!res.ok) {
+          setCustomError(res.error);
+          return;
+        }
+        setAppliedRange({ start: nextStart, end: nextEnd });
+        setCustomReceived(res.data);
+      } catch {
+        setCustomError("Could not load payments for this date range. Try again.");
+      }
+    });
+  };
+
+  const totals = period === "custom" ? customReceived : received[period];
   const year = today.slice(0, 4);
+  const customRangeLabel =
+    appliedRange.start === appliedRange.end
+      ? formatDateDisplay(appliedRange.start)
+      : `${formatDateDisplay(appliedRange.start)} – ${formatDateDisplay(appliedRange.end)}`;
+
   const heading = {
     daily: `Payments Received Today (${formatDateDisplay(today)})`,
     monthly: `Payments Received This Month (${formatMonthName(today)} ${year})`,
     yearly: `Payments Received This Year (${year})`,
+    custom: `Payments Received (${customRangeLabel})`,
   }[period];
 
   return (
@@ -51,8 +120,11 @@ export function PaymentsReceivedTable({
                     type="button"
                     aria-pressed={period === p.value}
                     onClick={() => setPeriod(p.value)}
-                    className="kac-tab py-1 px-2.5 text-xs normal-case tracking-normal cursor-pointer"
+                    className="kac-tab py-1 px-2.5 text-xs normal-case tracking-normal cursor-pointer inline-flex items-center gap-1"
                   >
+                    {p.value === "custom" ? (
+                      <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : null}
                     {p.label}
                   </button>
                 ))}
@@ -61,7 +133,62 @@ export function PaymentsReceivedTable({
           </th>
         </tr>
       </thead>
-      <tbody>
+      <tbody className={isPending ? "opacity-60 transition-opacity" : "transition-opacity"}>
+        {period === "custom" ? (
+          <tr className="no-print" style={{ backgroundColor: "var(--bg-subtle)" }}>
+            <td colSpan={2} className="py-3">
+              <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  applyCustomRange(customStart, customEnd);
+                }}
+              >
+                <DateRangePicker
+                  startId="payments-custom-start"
+                  endId="payments-custom-end"
+                  startLabel="From Date"
+                  endLabel="To Date"
+                  startValue={customStart}
+                  endValue={customEnd}
+                  onStartChange={(val) => {
+                    setCustomStart(val);
+                    if (customError) setCustomError(null);
+                  }}
+                  onEndChange={(val) => {
+                    setCustomEnd(val);
+                    if (customError) setCustomError(null);
+                  }}
+                  onRangeChange={(nextStart, nextEnd) => {
+                    setCustomStart(nextStart);
+                    setCustomEnd(nextEnd);
+                    if (customError) setCustomError(null);
+                  }}
+                  onApply={(nextStart, nextEnd) => applyCustomRange(nextStart, nextEnd)}
+                  applyLabel="Show Totals"
+                  required
+                  compact
+                />
+                <button
+                  type="submit"
+                  disabled={isPending}
+                  className="kac-btn kac-btn-primary kac-btn-sm h-9 px-3 text-xs shrink-0"
+                >
+                  {isPending ? "Loading..." : "Apply"}
+                </button>
+              </form>
+              {customError ? (
+                <p
+                  role="alert"
+                  className="mt-1.5 text-xs font-medium"
+                  style={{ color: "var(--danger-fg)" }}
+                >
+                  {customError}
+                </p>
+              ) : null}
+            </td>
+          </tr>
+        ) : null}
         {METHODS.map((method) => (
           <tr key={method.value}>
             <td>

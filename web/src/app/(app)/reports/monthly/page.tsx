@@ -9,7 +9,11 @@ import {
 import { getDb } from "@/lib/db";
 import { formatTaka, toDecimal } from "@/lib/money";
 import { getReportRangePref } from "@/server/prefs";
-import { getMonthlyStatement, getPaymentsReceived } from "@/server/reports";
+import {
+  getMonthlyStatement,
+  getPaymentBreakdownInRange,
+  getPaymentsReceived,
+} from "@/server/reports";
 import { PageHeader } from "@/components/ui/page-header";
 import { DateRangeBar } from "@/components/ui/date-range-bar";
 import { PrintLetterhead } from "@/components/ui/print-letterhead";
@@ -31,9 +35,10 @@ export default async function MonthlyStatementPage({
 
   const { startDate, endDate } = resolveDateRangeParams(params, saved);
 
-  const [stmt, received] = await Promise.all([
+  const [stmt, received, initialCustomReceived] = await Promise.all([
     getMonthlyStatement(db, { startDate, endDate, today }),
     getPaymentsReceived(db, today),
+    getPaymentBreakdownInRange(db, startDate, endDate),
   ]);
   const monthlyProfitDec = toDecimal(stmt.monthlyProfit);
   const todayProfitDec = toDecimal(stmt.todayProfit);
@@ -183,7 +188,13 @@ export default async function MonthlyStatementPage({
           </div>
 
           <div>
-            <PaymentsReceivedTable today={today} received={received} />
+            <PaymentsReceivedTable
+              today={today}
+              received={received}
+              initialCustomStart={startDate}
+              initialCustomEnd={endDate}
+              initialCustomReceived={initialCustomReceived}
+            />
           </div>
         </div>
       </div>
