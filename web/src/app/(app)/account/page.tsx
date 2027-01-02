@@ -1,12 +1,17 @@
 import React from "react";
 import { minPasswordLength, requirePageSession } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { getDatabaseSummary } from "@/server/backup";
 import { PageHeader } from "@/components/ui/page-header";
 import { ChangePasswordForm } from "./account-form";
+import { DatabaseSyncCard } from "./database-sync-card";
 
 export const metadata = { title: "Account Security" };
 
 export default async function AccountPage() {
   const session = await requirePageSession();
+  const db = await getDb();
+  const dbSummary = await getDatabaseSummary(db);
 
   return (
     <div>
@@ -57,6 +62,8 @@ export default async function AccountPage() {
             </div>
           </dl>
         </section>
+
+        <DatabaseSyncCard initialSummary={dbSummary} readOnly={session.readOnly} />
       </div>
     </div>
   );

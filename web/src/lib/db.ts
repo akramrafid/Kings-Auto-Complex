@@ -26,8 +26,15 @@ export interface DbExecutor {
   exec(sql: string): Promise<void>;
 }
 
+export type DbMode = "local" | "turso" | "turso-replica";
+
 export interface Db extends DbExecutor {
   readonly isRemote: boolean;
+  readonly mode: DbMode;
+  readonly localPath?: string;
+  readonly syncIntervalSec?: number;
+  /** Pulls latest frames from Turso Cloud into the local SQLite replica (no-op in other modes). */
+  sync?(): Promise<{ ok: true; syncedAt: string } | { ok: false; error: string }>;
   transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
@@ -257,16 +264,39 @@ function makeLibSqlExecutor(
 }
 
 class LibSqlDb implements Db {
-  readonly isRemote = true;
+  readonly isRemote: boolean;
+  readonly mode: "turso" | "turso-replica";
+  readonly localPath?: string;
+  readonly syncIntervalSec?: number;
   private readonly client: Client;
   private readonly execOps: DbExecutor;
 
-  constructor(url: string, authToken?: string) {
-    this.client = createClient({
-      url,
-      authToken: authToken || undefined,
-    });
+  constructor(
+    client: Client,
+    options: { mode: "turso" | "turso-replica"; localPath?: string; syncIntervalSec?: number }
+  ) {
+    this.client = client;
+    this.mode = options.mode;
+    // In replica mode, reads hit local SQLite while writes replicate through Turso Cloud
+    this.isRemote = true;
+    this.localPath = options.localPath;
+    this.syncIntervalSec = options.syncIntervalSec;
     this.execOps = makeLibSqlExecutor(this.client, true);
+  }
+
+  async sync(): Promise<{ ok: true; syncedAt: string } | { ok: false; error: string }> {
+    if (this.mode !== "turso-replica") {
+      return { ok: true, syncedAt: new Date().toISOString() };
+    }
+    try {
+      await this.client.sync();
+      return { ok: true, syncedAt: new Date().toISOString() };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not sync local replica with Turso.",
+      };
+    }
   }
 
   get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> {
@@ -324,12 +354,15 @@ class LibSqlDb implements Db {
 
 class LocalSqliteDb implements Db {
   readonly isRemote = false;
+  readonly mode: DbMode = "local";
+  readonly localPath?: string;
   private readonly raw: DatabaseSync;
   private readonly rawExec: DbExecutor;
   private txTail: Promise<void> = Promise.resolve();
 
-  constructor(raw: DatabaseSync) {
+  constructor(raw: DatabaseSync, localPath?: string) {
     this.raw = raw;
+    this.localPath = localPath;
     this.rawExec = {
       get: async <T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined> =>
         this.raw.prepare(sql).get(...(args as SQLInputValue[])) as T | undefined,
@@ -438,8 +471,7 @@ class LocalSqliteDb implements Db {
   }
 }
 
-function resolveDatabasePath(): string {
-  const configured = process.env.DATABASE_PATH?.trim() || "../data/db.work.sqlite3";
+function resolveFilePath(configured: string): string {
   if (path.isAbsolute(configured)) {
     return configured;
   }
@@ -451,11 +483,65 @@ function resolveDatabasePath(): string {
 
   // Fallback when invoked from repo root rather than web/
   const candidateFromWeb = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "web", configured);
-  if (fs.existsSync(/*turbopackIgnore: true*/ candidateFromWeb)) {
+  if (
+    fs.existsSync(/*turbopackIgnore: true*/ candidateFromWeb) ||
+    fs.existsSync(/*turbopackIgnore: true*/ path.dirname(candidateFromWeb))
+  ) {
     return candidateFromWeb;
   }
 
   return candidateFromCwd;
+}
+
+function resolveDatabasePath(): string {
+  const configured = process.env.DATABASE_PATH?.trim() || "../data/db.work.sqlite3";
+  return resolveFilePath(configured);
+}
+
+export function resolveReplicaPath(rawPath: string): string {
+  const configured = rawPath.trim();
+  if (path.isAbsolute(configured)) return configured;
+  // Prefer resolving relative to web/ if invoked from repo root (when web/package.json exists)
+  const webRoot = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "web");
+  if (
+    !fs.existsSync(/*turbopackIgnore: true*/ path.resolve(/*turbopackIgnore: true*/ process.cwd(), "next.config.ts")) &&
+    fs.existsSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ webRoot, "next.config.ts"))
+  ) {
+    return path.resolve(/*turbopackIgnore: true*/ webRoot, configured);
+  }
+  return path.resolve(/*turbopackIgnore: true*/ process.cwd(), configured);
+}
+
+export function parseSyncIntervalSec(raw: string | undefined): number {
+  const parsed = Number(raw?.trim() ?? "");
+  if (!Number.isFinite(parsed) || parsed < 5) return 15;
+  return Math.min(3600, Math.floor(parsed));
+}
+
+export function resolveConfiguredDbMode(env: Record<string, string | undefined> = process.env): {
+  mode: DbMode;
+  tursoUrl: string;
+  replicaPath: string;
+  syncIntervalSec: number;
+} {
+  const tursoUrl = env.TURSO_DATABASE_URL?.trim() ?? "";
+  const isVercel = env.VERCEL === "1";
+  const replicaRaw = !isVercel ? (env.TURSO_LOCAL_REPLICA_PATH?.trim() ?? "") : "";
+  const isCloudTurso = /^libsql:\/\//i.test(tursoUrl) || /^https:\/\//i.test(tursoUrl);
+  const syncIntervalSec = parseSyncIntervalSec(env.TURSO_SYNC_INTERVAL_SEC);
+
+  if (tursoUrl && replicaRaw && isCloudTurso) {
+    return {
+      mode: "turso-replica",
+      tursoUrl,
+      replicaPath: resolveReplicaPath(replicaRaw),
+      syncIntervalSec,
+    };
+  }
+  if (tursoUrl) {
+    return { mode: "turso", tursoUrl, replicaPath: "", syncIntervalSec };
+  }
+  return { mode: "local", tursoUrl: "", replicaPath: "", syncIntervalSec };
 }
 
 /**
@@ -537,26 +623,96 @@ export async function ensureAppSchema(db: Db): Promise<void> {
 export async function openDatabaseAt(dbPath: string): Promise<Db> {
   const { DatabaseSync: NodeDatabaseSync } = await import("node:sqlite");
   const raw = new NodeDatabaseSync(dbPath);
-  const db = new LocalSqliteDb(raw);
+  const db = new LocalSqliteDb(raw, dbPath);
   await ensureAppSchema(db);
   return db;
 }
 
 /**
- * Opens a remote Turso / libSQL database over HTTPS.
+ * Opens a remote Turso / libSQL database over HTTPS (Vercel & pure cloud mode).
  */
 export async function openTursoDatabase(url: string, authToken?: string): Promise<Db> {
-  const db = new LibSqlDb(url, authToken);
+  const client = createClient({
+    url,
+    authToken: authToken || undefined,
+  });
+  const db = new LibSqlDb(client, { mode: "turso" });
   await ensureAppSchema(db);
   return db;
 }
 
+/**
+ * Opens a Turso Embedded Replica on the local Shop PC:
+ * reads run against a real local SQLite file on disk (~1ms) while writes sync live with Turso Cloud.
+ */
+export async function openTursoReplicaDatabase(
+  replicaPath: string,
+  syncUrl: string,
+  authToken?: string,
+  syncIntervalSec = 15
+): Promise<Db> {
+  const standalonePath = process.env.DATABASE_PATH?.trim()
+    ? resolveFilePath(process.env.DATABASE_PATH.trim())
+    : "";
+  if (
+    standalonePath &&
+    path.resolve(replicaPath).toLowerCase() === path.resolve(standalonePath).toLowerCase()
+  ) {
+    throw new Error(
+      `TURSO_LOCAL_REPLICA_PATH ("${replicaPath}") must be a dedicated file separate from DATABASE_PATH (e.g. ../data/turso-replica.sqlite3).`
+    );
+  }
+
+  fs.mkdirSync(/*turbopackIgnore: true*/ path.dirname(replicaPath), { recursive: true });
+  const existedBefore = fs.existsSync(/*turbopackIgnore: true*/ replicaPath);
+  const { createClient: createNativeClient } = await import("@libsql/client");
+  const fileUrl = `file:${replicaPath.replace(/\\/g, "/")}`;
+  const safeInterval = parseSyncIntervalSec(String(syncIntervalSec));
+  const client = createNativeClient({
+    url: fileUrl,
+    syncUrl,
+    authToken: authToken || undefined,
+    syncInterval: safeInterval,
+    readYourWrites: true,
+    timeout: 5000,
+  });
+
+  const db = new LibSqlDb(client, {
+    mode: "turso-replica",
+    localPath: replicaPath,
+    syncIntervalSec: safeInterval,
+  });
+
+  let synced = false;
+  try {
+    await client.sync();
+    synced = true;
+  } catch (err) {
+    if (!existedBefore) {
+      client.close();
+      throw new Error(
+        `Could not download initial local replica from Turso (${err instanceof Error ? err.message : "network error"}). Check internet and TURSO_AUTH_TOKEN.`
+      );
+    }
+    // Existing synced replica on disk: allow read-capable startup even if internet is briefly down
+    console.warn("[db] Turso replica initial sync failed; serving from existing local replica until online:", err);
+  }
+
+  if (synced) {
+    await ensureAppSchema(db);
+  }
+  return db;
+}
+
 export async function getDb(): Promise<Db> {
-  const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
+  const cfg = resolveConfiguredDbMode();
   const tursoToken = process.env.TURSO_AUTH_TOKEN?.trim();
-  const baseKey = tursoUrl
-    ? `turso:${tursoUrl}:${tursoToken ? "auth" : "noauth"}`
-    : `file:${resolveDatabasePath()}`;
+  const baseKey =
+    cfg.mode === "turso-replica"
+      ? `turso-replica:${cfg.replicaPath}:${cfg.tursoUrl}:${cfg.syncIntervalSec}:${tursoToken ? "auth" : "noauth"}`
+      : cfg.mode === "turso"
+        ? `turso:${cfg.tursoUrl}:${tursoToken ? "auth" : "noauth"}`
+        : `file:${resolveDatabasePath()}`;
   const dbKey = `${baseKey}#${APP_SCHEMA_VERSION}`;
 
   if (globalForDb.__kacDb && globalForDb.__kacDbKey === dbKey) {
@@ -579,8 +735,19 @@ export async function getDb(): Promise<Db> {
 
   globalForDb.__kacDbKey = dbKey;
   const initPromise = (async () => {
-    if (tursoUrl) {
-      const db = await openTursoDatabase(tursoUrl, tursoToken);
+    if (cfg.mode === "turso-replica") {
+      const db = await openTursoReplicaDatabase(
+        cfg.replicaPath,
+        cfg.tursoUrl,
+        tursoToken,
+        cfg.syncIntervalSec
+      );
+      globalForDb.__kacDb = db;
+      return db;
+    }
+
+    if (cfg.mode === "turso") {
+      const db = await openTursoDatabase(cfg.tursoUrl, tursoToken);
       globalForDb.__kacDb = db;
       return db;
     }

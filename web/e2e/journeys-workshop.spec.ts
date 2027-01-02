@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { amount, countPrints, printedPages } from "./helpers";
 
@@ -257,4 +258,17 @@ test("monthly statement payments received supports custom date-to-date range", a
   await main(page).getByRole("button", { name: "Apply", exact: true }).click();
   await expect(main(page)).toContainText("Payments Received (01 Nov 2026 – 10 Nov 2026)");
   await expect(main(page).getByText("Total Received (Sales + Dues Collected)")).toBeVisible();
+});
+
+test("account page shows database status and downloads a verified local SQLite backup", async ({ page }, testInfo) => {
+  await page.goto("/account");
+  await expect(main(page).getByRole("heading", { name: "Database & Local Copy" })).toBeVisible();
+  const downloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+  await main(page).getByRole("button", { name: "Download Local Backup (.sqlite3)" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^kings-auto-backup-\d{8}-\d{6}\.sqlite3$/);
+  const saved = testInfo.outputPath("backup.sqlite3");
+  await download.saveAs(saved);
+  const header = fs.readFileSync(saved).subarray(0, 16).toString("utf8");
+  expect(header).toBe("SQLite format 3\0");
 });

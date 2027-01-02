@@ -17,6 +17,7 @@
     "test:watch": "vitest",
     "owner:create": "node scripts/create-owner.mjs",
     "turso:upload": "node scripts/turso-upload.mjs",
+    "db:backup": "node scripts/backup.mjs",
     "test:e2e": "next build && playwright test"
   },
   "dependencies": {

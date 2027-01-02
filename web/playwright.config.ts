@@ -28,9 +28,9 @@ export default defineConfig({
   webServer: online
     ? [
         { command: `${prepare} && node tests/turso-stand-in.ts ${DATABASE_PATH} ${TURSO_PORT}`, url: turso, env: { DATABASE_PATH } },
-        { command: start, url, env: { TURSO_DATABASE_URL: turso } },
+        { command: start, url, env: { TURSO_DATABASE_URL: turso, TURSO_LOCAL_REPLICA_PATH: "" } },
       ]
-    : { command: `${prepare} && ${start}`, url, env: { DATABASE_PATH, TURSO_DATABASE_URL: "" } },
+    : { command: `${prepare} && ${start}`, url, env: { DATABASE_PATH, TURSO_DATABASE_URL: "", TURSO_LOCAL_REPLICA_PATH: "" } },
   projects: [
     { name: "login", testMatch: "login.spec.ts" },
     // One after another, because the tests add to the same totals and type on the same open sheet
